@@ -71,10 +71,12 @@ function caseRecord(overrides: Partial<AnnualReturnCase> = {}): AnnualReturnCase
 
 function dependencies(companyIds: string[], cases: AnnualReturnCase[] = [caseRecord()]) {
   const listCases = vi.fn(async () => cases);
+  const listCasePage = vi.fn(async () => ({ cases, nextCursor: "next-page" }));
   return {
     listCases,
+    listCasePage,
     deps: {
-      repository: { listCases },
+      repository: { listCases, listCasePage },
       listCompanyIds: vi.fn(async () => companyIds),
     },
   };
@@ -88,33 +90,43 @@ function dependencies(companyIds: string[], cases: AnnualReturnCase[] = [caseRec
  */
 describe("listClientPortalCasesForActor", () => {
   it("returns the client's own cases as summaries", async () => {
-    const { deps, listCases } = dependencies([COMPANY_A]);
+    const { deps, listCasePage } = dependencies([COMPANY_A]);
 
-    await expect(listClientPortalCasesForActor(deps)).resolves.toEqual([
-      expect.objectContaining({
-        id: CASE_A,
-        companyName: "Harbour Holdings Limited",
-        outstandingRequiredItems: 1,
-        paymentStatus: "Payment pending",
-      }),
-    ]);
-    expect(listCases).toHaveBeenCalledWith({ companyIds: [COMPANY_A] });
+    await expect(listClientPortalCasesForActor(deps)).resolves.toEqual({
+      cases: [
+        expect.objectContaining({
+          id: CASE_A,
+          companyName: "Harbour Holdings Limited",
+          outstandingRequiredItems: 1,
+          paymentStatus: "Payment pending",
+        }),
+      ],
+      nextCursor: "next-page",
+    });
+    expect(listCasePage).toHaveBeenCalledWith({ companyIds: [COMPANY_A], limit: 50 });
   });
 
   // An empty membership list must not become an unscoped read.
   it("returns nothing, and queries nothing, when the client has no memberships", async () => {
-    const { deps, listCases } = dependencies([]);
+    const { deps, listCasePage } = dependencies([]);
 
-    await expect(listClientPortalCasesForActor(deps)).resolves.toEqual([]);
-    expect(listCases).not.toHaveBeenCalled();
+    await expect(listClientPortalCasesForActor(deps)).resolves.toEqual({
+      cases: [],
+      nextCursor: null,
+    });
+    expect(listCasePage).not.toHaveBeenCalled();
   });
 
   it("scopes to every company the client belongs to", async () => {
-    const { deps, listCases } = dependencies([COMPANY_A, COMPANY_B]);
+    const { deps, listCasePage } = dependencies([COMPANY_A, COMPANY_B]);
 
-    await listClientPortalCasesForActor(deps);
+    await listClientPortalCasesForActor(deps, "cursor");
 
-    expect(listCases).toHaveBeenCalledWith({ companyIds: [COMPANY_A, COMPANY_B] });
+    expect(listCasePage).toHaveBeenCalledWith({
+      companyIds: [COMPANY_A, COMPANY_B],
+      cursor: "cursor",
+      limit: 50,
+    });
   });
 });
 
@@ -196,6 +208,10 @@ describe("getClientPortalCaseForActor", () => {
 
     await getClientPortalCaseForActor({ caseId: CASE_A }, deps);
 
-    expect(listCases).toHaveBeenCalledWith({ companyIds: [COMPANY_A] });
+    expect(listCases).toHaveBeenCalledWith({
+      companyIds: [COMPANY_A],
+      caseIds: [CASE_A],
+      limit: 1,
+    });
   });
 });
