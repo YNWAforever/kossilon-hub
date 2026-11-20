@@ -40,6 +40,32 @@ export type RequestAccessQueueRow = {
   status: RequestAccessStatus;
 };
 
+export const requestAccessIdSchema = z.object({ id: z.string().uuid() }).strict();
+
+export const requestAccessQueueInputSchema = z
+  .object({
+    queue: z.enum(["pending", "awaiting-onboarding"]).default("pending"),
+    cursor: z
+      .object({
+        createdAt: z.iso
+          .datetime()
+          .max(40)
+          .refine((date) => !date.startsWith("0000")),
+        id: z.string().uuid(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export type RequestAccessQueueInput = z.output<typeof requestAccessQueueInputSchema>;
+export type RequestAccessQueuePage = {
+  available: boolean;
+  completionAvailable: boolean;
+  rows: RequestAccessQueueRow[];
+  nextCursor: RequestAccessQueueInput["cursor"] | null;
+};
+
 export const requestAccessDecisionSchema = z
   .object({
     id: z.string().uuid(),

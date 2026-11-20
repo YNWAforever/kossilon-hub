@@ -13,14 +13,9 @@ This runbook validates one firm environment without printing secrets or provisio
 npm.cmd run verify:firm -- --dry-run
 ```
 
-## REQUIRES EXPLICIT APPROVAL: Migration rehearsal
+## Migration rehearsal
 
-```powershell
-$env:DATABASE_URL = "<approved staging connection string>"
-npm.cmd run db:migrate
-```
-
-Approval is required to use any staging or production `DATABASE_URL`, run migrations outside an isolated local database, or rotate a secret.
+Run `npm.cmd run db:migrate` against an isolated database with this repository's ordinary migration lineage. Use the [pilot integrations runbook](pilot-integrations.md#onboarding-completion-migration) for a deployment with the reconciled historical ledger. Obtain approval before using staging or production credentials or applying a hosted migration.
 
 - After migration 0020 is applied, confirm an active `sla_policies` row exists with
   `work_type = 'corporate_change_request'` (seeded automatically by `npm run db:seed`
@@ -29,23 +24,16 @@ Approval is required to use any staging or production `DATABASE_URL`, run migrat
   Without it, creating a corporate change request fails with "No active SLA policy
   exists for work type corporate_change_request."
 
-## REQUIRES EXPLICIT APPROVAL: Render and deploy
+## Release on Vercel
 
-Approval is required before deploying to any hosted runtime.
+1. Confirm the target project and current commit using [the environment map](environments.md) and `/api/version`. Record the operator and the last compatible Vercel deployment ID for rollback.
+2. Verify the redacted bindings for the agreed pilot scope in Vercel. Put any approved credential changes in the provider dashboard.
+3. Pass the Node 22 and 24 CI matrix. An authorized merge to `main` starts the Vercel deployments through Git integration.
+4. Verify both deployed revisions and data modes, then run the [release checks](releases.md). Observe the scheduled smoke and a platform-verified maintenance tick. Use the rollback steps in the same runbook if a critical journey fails.
 
-1. Render `wrangler.template.jsonc` into `wrangler.jsonc`. Six values must be
-   real, not placeholders: `FIRM_ID`, `NEON_AUTH_URL`, `WOZTELL_API_BASE_URL`,
-   `WOZTELL_CHANNEL_ID`, `EMAIL_FROM`, `RESEND_FROM`.
-   `scripts/validate-firm-runtime.ts` rejects a file whose placeholders survive.
-2. Set every secret through `wrangler secret put` or the provider dashboard.
-   Secrets never belong in the rendered file, in source control, or in a chat
-   transcript.
-3. Re-run the gate against the rendered file: `npm.cmd run verify:firm`.
-4. Deploy: `npx wrangler deploy`.
+## Cloudflare Worker parity
 
-Rendering `WOZTELL_API_BASE_URL` and `WOZTELL_CHANNEL_ID` is routing
-configuration and does not enable sending. Sending requires the auth secret,
-which is a separate decision and a separate approval.
+Use the Worker build and validator in CI to exercise the scheduled entry point. `wrangler.template.jsonc` and `verify:firm` also support a separately authorized Worker environment. Keep that environment separate from the production and demo Vercel projects.
 
 ## Runtime health
 
@@ -133,7 +121,7 @@ it does **not** verify Meta approval — nothing in this repository can.
 
 **Error logging:** If a template is missing or unapproved, WOZTELL rejects the send and
 the dispatcher logs it as `console.error("notification dispatch failed", {...})` to the
-Cloudflare Worker logs (viewable via `wrangler tail`). The application UI has no way to
+Vercel runtime logs (`wrangler tail` applies to a separately provisioned Worker). The application UI has no way to
 detect this — sweep failures are invisible there because the screen reading
 `notification_outbox` filters on `idempotency_key like 'follow-up:%'`, and the
 `redactExpired` cleanup nulls error columns after 90 days. Permanently unapproved templates

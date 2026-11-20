@@ -73,8 +73,7 @@ Then confirm `/api/version` reports the rolled-back SHA and run:
 npm.cmd run smoke:prod
 ```
 
-There is no schema or data migration to reverse for app-only releases. Database rollbacks are
-covered by `docs/runbooks/backup-restore.md` and need explicit approval.
+For a release that applies onboarding migration 0084, rehearse the [compatible rollback build](pilot-integrations.md#onboarding-completion-migration) before the migration. Retain the added schema and completion receipts when rolling back the application. Database recovery follows the [backup runbook](backup-restore.md).
 
 ## Failure modes and what to do
 

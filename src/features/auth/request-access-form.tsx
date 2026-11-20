@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/field";
 import { submitRequestAccessRequest } from "@/features/onboarding/server-fns";
+import { administratorMailto } from "./administrator-contact";
 
 type Locale = "zh-HK" | "en";
 type FormState = "idle" | "submitting" | "success" | "error";
@@ -225,9 +226,12 @@ export function RequestAccessForm({ locale }: { locale: Locale }) {
       </label>
 
       {error && (
-        <p role="alert" className="text-xs leading-5 text-status-red-text">
-          {error}
-        </p>
+        <div className="text-xs leading-5 text-status-red-text">
+          <p role="alert">{error}</p>
+          <a className="underline" href={administratorMailto(locale, "access")}>
+            {en ? "Email the administrator" : "電郵公司管理員"}
+          </a>
+        </div>
       )}
 
       <Button

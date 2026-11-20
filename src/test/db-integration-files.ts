@@ -51,6 +51,7 @@ export const DB_INTEGRATION_TEST_FILES = [
   "src/features/incorporation/checklist-recovery.integration.test.ts",
   "src/features/incorporation/read-page.integration.test.ts",
   "src/features/notifications/outbox.integration.test.ts",
+  "src/features/onboarding/repository.integration.test.ts",
   "src/features/operations/repository.integration.test.ts",
   "src/features/operations/app-role-inventory.integration.test.ts",
   "src/features/operations/release-catalog.test.ts",

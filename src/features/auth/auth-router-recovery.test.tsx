@@ -118,6 +118,11 @@ async function mountRouter(path = "/documents", hydratedLogin = false, beforeRen
     path: "/login",
     component: hydratedLogin ? HydratedLogin : LoginPage,
   });
+  const englishLogin = createRoute({
+    getParentRoute: () => root,
+    path: "/en/login",
+    component: () => <LoginPage locale="en" />,
+  });
   const today = createRoute({
     getParentRoute: () => root,
     path: "/today",
@@ -132,7 +137,7 @@ async function mountRouter(path = "/documents", hydratedLogin = false, beforeRen
     }),
   );
   const router = createRouter({
-    routeTree: root.addChildren([documents, next, login, today]),
+    routeTree: root.addChildren([documents, next, login, englishLogin, today]),
     history,
     context: { queryClient, dataMode: "production", actor: null },
     defaultPendingMinMs: 0,
@@ -187,9 +192,43 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("REVIEW-3 actual router auth recovery", () => {
+  it.each([
+    {
+      path: "/login",
+      help: "忘記密碼？請電郵公司管理員。",
+      retry: "重新要求登入連結",
+      submit: "以電郵傳送登入連結",
+    },
+    {
+      path: "/en/login",
+      help: "Forgot your password? Email the administrator.",
+      retry: "Request a new sign-in link",
+      submit: "Email me a magic link",
+    },
+  ])("shows recovery actions in the locale of $path", async ({ path, help, retry, submit }) => {
+    rpc.client.getSession.mockResolvedValue({ data: null, error: null });
+    vi.stubEnv("VITE_AUTH_METHODS", "password,magic-link");
+    await mountRouter(`${path}?error=expired`);
+    expect(screen.getByRole("link", { name: help }).getAttribute("href")).toMatch(/^mailto:/);
+    fireEvent.click(await screen.findByRole("button", { name: retry }));
+    expect(screen.getByRole("button", { name: submit })).toBeTruthy();
+    expect(rpc.client.signIn.magicLink).not.toHaveBeenCalled();
+  });
+
+  it("offers administrator email for expired links when magic links are disabled", async () => {
+    rpc.client.getSession.mockResolvedValue({ data: null, error: null });
+    vi.stubEnv("VITE_AUTH_METHODS", "password");
+    await mountRouter("/en/login?error=expired");
+    const contact = await screen.findByRole("link", {
+      name: /^Email the administrator$/,
+    });
+    expect(contact.getAttribute("href")).toMatch(/^mailto:/);
+    expect(screen.queryByRole("button", { name: "Request a new sign-in link" })).toBeNull();
+  });
   it.each(["pending", "rejected", "timeout", "timeout while error"] as const)(
     "retains sign-out through root error Retry while remote sign-out is %s",
     async (outcome) => {

@@ -1,5 +1,4 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
-import { z } from "zod";
 
 import { createMemoryRateLimiter } from "@/features/auth/rate-limit";
 import type { AuthenticatedActor } from "@/features/auth/types";
@@ -7,8 +6,10 @@ import type { AuthenticatedActor } from "@/features/auth/types";
 import {
   normalizeRequestAccess,
   requestAccessDecisionSchema,
+  requestAccessIdSchema,
+  requestAccessQueueInputSchema,
   requestAccessSubmissionSchema,
-  type RequestAccessQueueRow,
+  type RequestAccessQueuePage,
   type RequestAccessResult,
 } from "./types";
 
@@ -86,23 +87,18 @@ const adminContext = createServerOnlyFn(async () => {
   return { actor, repository: repositoryModule.createRequestAccessRepositoryForRequest() };
 });
 
-type RequestAccessQueueResult = {
-  available: boolean;
-  rows: RequestAccessQueueRow[];
-};
-
-/**
- * Pending request queue for the admin screen. Admin-only and read-only.
- * Returns `available:false` (empty list) until migration 0083 is applied, so the
- * screen can explain the state instead of erroring.
- */
+/** Review and onboarding queues are both Admin-only. Pending review works on schema 0083. */
 export const listRequestAccessQueue = createServerFn({ method: "GET" })
-  .validator(z.object({}).strict())
-  .handler(async (): Promise<RequestAccessQueueResult> => {
+  .validator(requestAccessQueueInputSchema)
+  .handler(async ({ data }): Promise<RequestAccessQueuePage> => {
     const { repository } = await adminContext();
     try {
-      if (!(await repository.tableExists())) return { available: false, rows: [] };
-      return { available: true, rows: await repository.listPending() };
+      const available = await repository.tableExists();
+      const completionAvailable = available && (await repository.completionAvailable());
+      const page = available
+        ? await repository.listPage(data, completionAvailable)
+        : { rows: [], nextCursor: null };
+      return { available, completionAvailable, ...page };
     } finally {
       await repository.close().catch(() => undefined);
     }
@@ -122,3 +118,18 @@ export const decideRequestAccess = createServerFn({ method: "POST" })
       await repository.close().catch(() => undefined);
     }
   });
+
+export const completeRequestAccessOnboarding = createServerFn({ method: "POST" })
+  .validator(requestAccessIdSchema)
+  .handler(
+    async ({ data }): Promise<{ ok: true } | { ok: false; code: "unavailable" | "not-found" }> => {
+      const { actor, repository } = await adminContext();
+      try {
+        if (!(await repository.completionAvailable())) return { ok: false, code: "unavailable" };
+        const completed = await repository.completeOnboarding(data.id, actor.authUserId);
+        return completed ? { ok: true } : { ok: false, code: "not-found" };
+      } finally {
+        await repository.close().catch(() => undefined);
+      }
+    },
+  );

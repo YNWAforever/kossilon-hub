@@ -13,7 +13,7 @@ npm run rehearse:rollback      # verifies the rollback candidate + capability pa
 Latest machine receipts: [`pilot-signoff-latest.json`](../releases/pilot-signoff-latest.json),
 [`rollback-rehearsal-latest.json`](../releases/rollback-rehearsal-latest.json).
 
-## Current verified facts
+## Earlier verification receipts
 
 | Fact                 | Value                                                                                                                                                                                                                                                                                           |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -28,23 +28,18 @@ Latest machine receipts: [`pilot-signoff-latest.json`](../releases/pilot-signoff
 
 ## Sign-off checklist
 
-| #   | Requirement                            | Status                      | Evidence / next step                                                                                                                                                                                                |
-| --- | -------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | CI + auto-deploy + post-deploy smoke   | **YES**                     | GitHub Actions `CI`; smoke workflow green on every main merge                                                                                                                                                       |
-| 2   | Deployment identity                    | **YES**                     | `/api/version` sha matches deployed commit                                                                                                                                                                          |
-| 3   | Scheduler liveness + platform evidence | **YES**                     | `/api/health` platform-verified; five-minute Vercel cron                                                                                                                                                            |
-| 4   | Alert delivery                         | **YES**                     | `ops-alert` issue path exercised (issue #171 simulated; #176 real outage, both closed)                                                                                                                              |
-| 5   | Rollback rehearsal                     | **YES**                     | `npm run rehearse:rollback` — candidate version/health/login verified, read-only                                                                                                                                    |
-| 6   | Capability-pause rehearsal             | **YES**                     | migration 0083 staged; `/request-access` fallback proven (`form=false`)                                                                                                                                             |
-| 7   | Integration states honest              | **PARTIAL**                 | `/api/capabilities` + `/operations` report bindings; R2/docs configured; email/WhatsApp/scanner unconfigured. Staff-facing nav hiding for WhatsApp/scanner is **not yet implemented** — see `pilot-integrations.md` |
-| 8   | Request-access persistence             | **NO — owner approval**     | migration `db/pending-migrations/0083…`; apply procedure in `pilot-integrations.md`                                                                                                                                 |
-| 9   | Admin invite / role-team provisioning  | **NO — design + Neon Auth** | review queue exists (approve/reject); actual invitation call not wired                                                                                                                                              |
-| 10  | `FIRM_ID` / `EMAIL_FROM` provisioning  | **NO — owner values**       | `pilot-integrations.md` §3                                                                                                                                                                                          |
-| 11  | Backup/restore drill                   | **YES (DB restore)**        | Executed 2026-11-10: branch created from production, restored data verified, branch deleted (receipt in `docs/releases/backup-drill-latest.json`). **R2 object restore + DB/R2 pairing remain unexercised.**        |
-| 12  | Authenticated UAT re-run               | **NO — invited accounts**   | audit UC99–UC118 + P1 findings; portal/readiness code fixes already landed, runtime proof missing                                                                                                                   |
+Use the exact candidate SHA in each evidence record. Refresh hosted evidence before signing off.
 
-Do not start the staff pilot while rows 8–12 are “NO”. Rows 7–12 each need an owner decision or an approved
-resource; they are not code caveats.
+| Requirement | Evidence at sign-off |
+|---|---|
+| CI and deployment | Green Node 22 and 24 CI, both Vercel hosts serving the intended revision and data mode, and a successful scheduled smoke. |
+| Scheduler and alert delivery | A fresh platform-verified tick and an approved alert rehearsal received by the named operator. |
+| Compatible rollback | A Vercel deployment ID that serves the login and accepts the schema in use. For 0084, follow the [onboarding migration steps](pilot-integrations.md#onboarding-completion-migration). |
+| Intake and access | A synthetic intake, review, invitation and role or company assignment. The second operator can locate the approved request after reload. |
+| Filing and client view | A completed synthetic filing and a successful portal journey for two separately provisioned clients. |
+| Providers and recovery | Verify each enabled channel with a test recipient. If files are in scope, verify the scanner and rehearse recovery of an object and its matching database record. Keep the [database restore receipt](../releases/backup-drill-latest.json) alongside new evidence. |
+
+Before starting a paid pilot, confirm the scope with the owner and complete the first-firm exercise. Record a passing test for each capability included in the pilot.
 
 ## The one thing to check every morning
 
@@ -67,7 +62,7 @@ healthy.
 
 ## Pausing a capability
 
-A capability is paused by **removing its binding**, not by deleting rows or reversing migrations.
+Pause provider capabilities through their bindings. Preserve application records and migration history during a pause.
 
 | To pause                   | Remove                                             | What happens                                                                                       |
 | -------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -75,10 +70,24 @@ A capability is paused by **removing its binding**, not by deleting rows or reve
 | AI analysis tier           | AI provider binding                                | Tier 3 skipped; tiers 1–2 still run; no finding disappears.                                        |
 | WhatsApp sending           | `WOZTELL_ACCESS_TOKEN`                             | Dispatch fails loudly; outbox retains rows; no loss, no double send.                               |
 | Email sending              | `RESEND_API_KEY`                                   | Same shape as WhatsApp.                                                                            |
-| Request-access persistence | keep migration 0083 staged (do not apply)          | Public page shows mailto fallback; admin queue shows “not enabled yet”; no row can be written.     |
+| Onboarding completion | Use the compatible rollback build documented for 0084 | Open approvals and intake records remain in the database. Track unfinished invitations in the operator checklist while the completion UI is unavailable. |
 
 `/api/capabilities` and `/operations` are the source of truth for what is paused/configured. Never fake a capability
 as enabled.
+
+## First-firm acceptance exercise
+
+Name the firm operator, release owner and support contact. Record the deployment, commit SHA, role and observed result for every step. Use synthetic company, document and contact data in the approved pilot environment.
+
+| Owner | Exercise | Expected result |
+|---|---|---|
+| Intake operator and Admin | Follow the demo link to the matching production intake in both languages. Submit a synthetic request, approve it and reload as a second Admin. Send the invitation, assign the intended role or companies and record completion. | The approved request survives reload. Completion records the first Admin and time. The invited staff and client accounts reach their permitted landing pages. The help link reaches the monitored support contact. |
+| Manager, staff and reviewer | Create a filing, confirm its deadline, assign the work, receive required evidence and payment proof, then record the filing reference and complete it. | Every step shows the expected owner and status. Missing evidence blocks completion. The case history records the handoffs. |
+| Client and operator | Open a later-page filing, return through its link after sign-out and view a valid second company. Repeat with a separate Client account. Exercise a temporary read failure, an empty list and an unavailable case. | Each client sees their own filings. Loading more preserves prior rows, retry recovers the failed request, and the missing state stays generic. Staff details remain private. |
+| Operations | Observe a real Vercel maintenance tick and scheduled smoke. Verify alert receipt through the approved alert rehearsal. | The named operator can identify the candidate, follow the failure to its run and restore the compatible deployment if needed. |
+| Document owner | If files are in scope, upload, quarantine, scan, review and download a harmless sample. Restore its database row and bytes to an isolated target. Measure elapsed time and compare the checksum. | A genuine provider verdict releases the file. The restored record resolves to matching bytes. A metadata-only trial leaves file-backed acceptance open. |
+
+Record which reminders the operator sends manually and which channels were tested with authorized test recipients. Before widening the launch, repeat onboarding for another firm using the intended isolation model and agree on support response, pricing, retention and export terms.
 
 ## Rollback
 

@@ -1,51 +1,53 @@
+import type { Sql, TransactionSql } from "postgres";
 import type {
   NormalizedRequestAccess,
   RequestAccessDecision,
+  RequestAccessQueueInput,
+  RequestAccessQueuePage,
   RequestAccessQueueRow,
 } from "./types";
 
-export type RequestAccessRepository = {
-  /** Whether migration 0083 has been applied on this database. */
-  tableExists: () => Promise<boolean>;
-  create: (input: NormalizedRequestAccess) => Promise<{ id: string | null; duplicate: boolean }>;
-  /** Pending requests, oldest first. Admin-only caller (see server-fns). */
-  listPending: (limit?: number) => Promise<RequestAccessQueueRow[]>;
-  /**
-   * Move one pending request to approved/rejected. Returns null when the row is
-   * gone or already decided, so the screen can say "refresh" instead of silently
-   * overwriting another reviewer's decision.
-   */
-  decide: (input: RequestAccessDecision & { reviewer: string }) => Promise<{ id: string } | null>;
-  close: () => Promise<void>;
+const QUEUE_PAGE_SIZE = 50;
+
+type RequestAccessRow = {
+  id: string;
+  created_at: string;
+  name: string;
+  email: string;
+  firm: string;
+  team: string | null;
+  message: string | null;
+  status: RequestAccessQueueRow["status"];
 };
 
-type SqlClientLike = {
-  <T = unknown>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T>;
-  end?: (options?: { timeout?: number }) => Promise<void>;
-};
-
-/**
- * The public request-access queue.
- *
- * Kept separate from the firm repositories because it is actor-free: a visitor
- * is not signed in and there is no firm runtime env. It deliberately reads only
- * its own table and exposes no list method to the public server function.
- */
+/** Repositories are actor-free. The server functions authorize all queue reads and decisions. */
 export function createRequestAccessRepository(options: {
-  sql: SqlClientLike;
+  sql: Sql | TransactionSql;
   ownsClient?: boolean;
-}): RequestAccessRepository {
+}) {
   const { sql } = options;
 
   return {
     async tableExists() {
-      const rows = await sql<{ present: boolean }[]>`
+      const [row] = await sql<{ present: boolean }[]>`
         select to_regclass('public.request_access_requests') is not null as present
       `;
-      return rows[0]?.present === true;
+      return row?.present === true;
     },
 
-    async create(input) {
+    async completionAvailable() {
+      const [row] = await sql<{ present: boolean }[]>`
+        select count(*) = 2 as present
+        from pg_attribute
+        where attrelid = to_regclass('public.request_access_requests')
+          and attnum > 0 and not attisdropped
+          and ((attname = 'onboarding_completed_at' and atttypid = 'timestamptz'::regtype)
+            or (attname = 'onboarding_completed_by' and atttypid = 'text'::regtype))
+      `;
+      return row?.present === true;
+    },
+
+    async create(input: NormalizedRequestAccess) {
       try {
         const rows = await sql<{ id: string }[]>`
           insert into request_access_requests (name, email, firm, team, message)
@@ -60,49 +62,74 @@ export function createRequestAccessRepository(options: {
       }
     },
 
-    async listPending(limit = 100) {
-      const rows = await sql<
-        {
-          id: string;
-          created_at: string | Date;
-          name: string;
-          email: string;
-          firm: string;
-          team: string | null;
-          message: string | null;
-          status: RequestAccessQueueRow["status"];
-        }[]
-      >`
-        select id, created_at, name, email, firm, team, message, status
+    async listPage(
+      input: RequestAccessQueueInput,
+      completionAvailable: boolean,
+    ): Promise<Pick<RequestAccessQueuePage, "rows" | "nextCursor">> {
+      const state = input.queue === "pending" ? sql`status = 'pending'` : sql`status = 'approved'`;
+      const incomplete =
+        input.queue === "awaiting-onboarding" && completionAvailable
+          ? sql`and onboarding_completed_at is null`
+          : sql``;
+      const after = input.cursor
+        ? sql`and (created_at, id) > (${input.cursor.createdAt}::text::timestamptz, ${input.cursor.id}::uuid)`
+        : sql``;
+      const result = await sql<RequestAccessRow[]>`
+        select id, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at,
+          name, email, firm, team, message, status
         from request_access_requests
-        where status = 'pending'
-        order by created_at asc
-        limit ${limit}
+        where ${state} ${incomplete} ${after}
+        order by request_access_requests.created_at asc, id asc
+        limit ${QUEUE_PAGE_SIZE + 1}
       `;
-      return rows.map((row) => ({
-        id: row.id,
-        createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
-        name: row.name,
-        email: row.email,
-        firm: row.firm,
-        team: row.team,
-        message: row.message,
-        status: row.status,
-      }));
+      const page = result.slice(0, QUEUE_PAGE_SIZE);
+      const last = page.at(-1);
+      return {
+        rows: page.map((row) => ({
+          id: row.id,
+          createdAt: row.created_at,
+          name: row.name,
+          email: row.email,
+          firm: row.firm,
+          team: row.team,
+          message: row.message,
+          status: row.status,
+        })),
+        nextCursor:
+          last && result.length > QUEUE_PAGE_SIZE
+            ? { createdAt: last.created_at, id: last.id }
+            : null,
+      };
     },
 
-    async decide(input) {
-      const rows = await sql<{ id: string }[]>`
+    async decide(input: RequestAccessDecision & { reviewer: string }) {
+      const [row] = await sql<{ id: string }[]>`
         update request_access_requests
         set status = ${input.status}, reviewed_by = ${input.reviewer}, reviewed_at = now()
         where id = ${input.id} and status = 'pending'
         returning id
       `;
-      return rows[0]?.id ? { id: rows[0].id } : null;
+      return row ?? null;
+    },
+
+    async completeOnboarding(id: string, actor: string): Promise<boolean> {
+      const [updated] = await sql<{ id: string }[]>`
+        update request_access_requests
+        set onboarding_completed_at = greatest(clock_timestamp(), reviewed_at),
+            onboarding_completed_by = ${actor}
+        where id = ${id} and status = 'approved' and onboarding_completed_at is null
+        returning id
+      `;
+      if (updated) return true;
+      const [existing] = await sql<{ id: string }[]>`
+        select id from request_access_requests
+        where id = ${id} and status = 'approved' and onboarding_completed_at is not null
+      `;
+      return Boolean(existing);
     },
 
     async close() {
-      if (options.ownsClient && sql.end) await sql.end({ timeout: 5 });
+      if (options.ownsClient && "end" in sql) await sql.end({ timeout: 5 });
     },
   };
 }

@@ -16,6 +16,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { StatusPill } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
+import { administratorMailto } from "@/features/auth/administrator-contact";
 import { useAuth } from "@/features/auth/auth-context-neon";
 import { authMethodsFor } from "@/features/auth/auth-methods";
 import { roleLabel } from "@/features/auth/role-labels";
@@ -69,9 +70,7 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
   useEffect(() => {
     if (new URLSearchParams(window.location.search).has("error")) {
       setCallbackError(
-        locale === "en"
-          ? "That sign-in link is expired or invalid. Request a new one."
-          : "登入連結已過期或無效，請重新要求登入連結。",
+        locale === "en" ? "That sign-in link is expired or invalid." : "登入連結已過期或無效。",
       );
     }
   }, [locale]);
@@ -486,15 +485,17 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
                       )}
                     </Button>
                   </div>
-                  <a
-                    href={requestAccessPath}
-                    className="mt-2 inline-block text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                  >
-                    {t(
-                      "Forgot your password? Contact your administrator.",
-                      "忘記密碼？請聯絡公司管理員。",
-                    )}
-                  </a>
+                  {!demoAuth && (
+                    <a
+                      href={administratorMailto(locale, "sign-in")}
+                      className="mt-2 inline-block text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                    >
+                      {t(
+                        "Forgot your password? Email the administrator.",
+                        "忘記密碼？請電郵公司管理員。",
+                      )}
+                    </a>
+                  )}
                 </div>
               )}
 
@@ -504,7 +505,33 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
                   role="alert"
                 >
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{error || authIssue?.message || callbackError}</span>
+                  <div>
+                    <p>{error || authIssue?.message || callbackError}</p>
+                    {!error &&
+                      !authIssue &&
+                      callbackError &&
+                      !demoAuth &&
+                      (magicLinkEnabled ? (
+                        <button
+                          type="button"
+                          className="font-medium underline"
+                          onClick={() => {
+                            changeMode("magic-link");
+                            setCallbackError(null);
+                            document.getElementById("login-email")?.focus();
+                          }}
+                        >
+                          {t("Request a new sign-in link", "重新要求登入連結")}
+                        </button>
+                      ) : (
+                        <a
+                          className="font-medium underline"
+                          href={administratorMailto(locale, "sign-in")}
+                        >
+                          {t("Email the administrator", "電郵公司管理員")}
+                        </a>
+                      ))}
+                  </div>
                 </div>
               )}
 
