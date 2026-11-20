@@ -102,7 +102,7 @@ function PortalRoute() {
     queryFn: () => getAnnualReturnCase({ data: { id: productionCaseId! } }),
     // getAnnualReturnCase resolves a staff actor, so firing it for a Client is a
     // guaranteed Forbidden. The client branch below has its own scoped read.
-    enabled: Boolean(productionCaseId) && actor?.role !== "Client",
+    enabled: dataMode === "production" && Boolean(productionCaseId) && actor?.role !== "Client",
     retry: false,
   });
   const [warning, setWarning] = useState<string | undefined>();
@@ -132,9 +132,11 @@ function PortalRoute() {
               重新選擇案件
             </Link>
           </Button>
-          <Button asChild>
-            <Link to="/today">返回今日工作</Link>
-          </Button>
+          {actor?.role !== "Client" ? (
+            <Button asChild>
+              <Link to="/today">返回今日工作</Link>
+            </Button>
+          ) : null}
         </main>
       );
     // A Client sign-in gets its own companies' cases. Every other read in this
@@ -626,9 +628,12 @@ function ClientPortalCaseView({ caseItem }: { caseItem: ClientPortalCaseDetail }
 function ClientPortalView({ caseId }: { caseId?: string }) {
   const { actor } = Route.useRouteContext();
   const actorScope = JSON.stringify(actor);
-  const casesQuery = useQuery({
+  const casesQuery = useInfiniteQuery({
     queryKey: ["client-portal", "cases", actorScope],
-    queryFn: () => listClientPortalCases({ data: {} }),
+    queryFn: ({ pageParam }) => listClientPortalCases({ data: { cursor: pageParam } }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    enabled: !caseId,
     retry: false,
   });
   const caseQuery = useQuery({
@@ -642,13 +647,22 @@ function ClientPortalView({ caseId }: { caseId?: string }) {
     if (caseQuery.isPending) {
       return <div className="p-6 text-sm text-muted-foreground">正在載入您的周年申報…</div>;
     }
-    if (caseQuery.data && !caseQuery.isError) {
-      return <ClientPortalCaseView caseItem={caseQuery.data} />;
+    if (caseQuery.isError) {
+      return (
+        <main className="flex-1 space-y-3 p-6">
+          <PageHeader eyebrow="客戶入口" title="未能讀取周年申報" />
+          <p role="alert">未能載入這宗周年申報，請重試。</p>
+          <Button disabled={caseQuery.isFetching} onClick={() => void caseQuery.refetch()}>
+            重試
+          </Button>
+        </main>
+      );
     }
+    if (caseQuery.data) return <ClientPortalCaseView caseItem={caseQuery.data} />;
     return (
       <main className="flex-1 space-y-3 p-6">
         <PageHeader eyebrow="客戶入口" title="找不到周年申報" />
-        <p className="text-sm text-muted-foreground">此周年申報並不屬於您公司的申報。</p>
+        <p className="text-sm text-muted-foreground">無法開啟這宗周年申報。請返回列表選擇案件。</p>
         <Button asChild>
           <Link to="/portal">返回您的周年申報</Link>
         </Button>
@@ -660,20 +674,24 @@ function ClientPortalView({ caseId }: { caseId?: string }) {
     return <div className="p-6 text-sm text-muted-foreground">正在載入您的周年申報…</div>;
   }
 
-  const cases = casesQuery.isError ? [] : (casesQuery.data ?? []);
+  const cases = casesQuery.data?.pages.flatMap((page) => page.cases) ?? [];
+  const listFailed = casesQuery.isError && !casesQuery.isFetchNextPageError;
 
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader eyebrow="客戶入口" title="您的周年申報" subtitle="我們正為貴公司準備的周年申報" />
-      {casesQuery.isError ? (
+      {listFailed ? (
         <p role="alert">
           未能讀取您的周年申報。
-          <Button variant="link" onClick={() => void casesQuery.refetch()}>
+          <Button
+            variant="link"
+            disabled={casesQuery.isFetching}
+            onClick={() => void casesQuery.refetch()}
+          >
             重試
           </Button>
         </p>
-      ) : null}
-      {cases.length === 0 ? (
+      ) : cases.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           貴公司暫未有周年申報記錄。申報到期前，您的公司秘書會與您聯絡。
         </p>
@@ -714,6 +732,22 @@ function ClientPortalView({ caseId }: { caseId?: string }) {
           ))}
         </ul>
       )}
+      {!listFailed && casesQuery.hasNextPage ? (
+        <div className="space-y-2">
+          {casesQuery.isFetchNextPageError ? <p role="alert">未能載入更多周年申報。</p> : null}
+          <Button
+            variant="outline"
+            disabled={casesQuery.isFetching}
+            onClick={() => void casesQuery.fetchNextPage({ cancelRefetch: false })}
+          >
+            {casesQuery.isFetchingNextPage
+              ? "正在載入…"
+              : casesQuery.isFetchNextPageError
+                ? "重試載入更多"
+                : "載入更多"}
+          </Button>
+        </div>
+      ) : null}
     </main>
   );
 }

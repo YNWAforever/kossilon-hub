@@ -1,6 +1,7 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
+import { parseEntityId } from "@/lib/entity-id";
 import type { AnnualReturnRepository } from "./repository";
 import type { AnnualReturnCase, AnnualReturnStatus, PaymentStatus } from "./types";
 import { awaitingInternalReview, outstandingForClient } from "./outstanding";
@@ -58,8 +59,16 @@ export type ClientPortalCaseDetail = {
   } | null;
 };
 
+export type ClientPortalCasePage = {
+  cases: ClientPortalCaseSummary[];
+  nextCursor: string | null;
+};
+
+const CLIENT_PORTAL_PAGE_SIZE = 50;
+const caseListInput = z.object({ cursor: z.string().min(1).max(4096).optional() }).strict();
+
 export type ClientPortalDependencies = {
-  repository: Pick<AnnualReturnRepository, "listCases">;
+  repository: Pick<AnnualReturnRepository, "listCases" | "listCasePage">;
   listCompanyIds(): Promise<string[]>;
 };
 
@@ -82,15 +91,17 @@ function toSummary(case_: AnnualReturnCase): ClientPortalCaseSummary {
 
 export async function listClientPortalCasesForActor(
   dependencies: ClientPortalDependencies,
-): Promise<ClientPortalCaseSummary[]> {
+  cursor?: string,
+): Promise<ClientPortalCasePage> {
   const companyIds = await dependencies.listCompanyIds();
+  if (companyIds.length === 0) return { cases: [], nextCursor: null };
 
-  // No memberships means no cases. Passing an empty array through to the filter
-  // would be an unscoped read, so it short-circuits instead.
-  if (companyIds.length === 0) return [];
-
-  const cases = await dependencies.repository.listCases({ companyIds });
-  return cases.map(toSummary);
+  const { cases, nextCursor } = await dependencies.repository.listCasePage({
+    companyIds,
+    ...(cursor ? { cursor } : {}),
+    limit: CLIENT_PORTAL_PAGE_SIZE,
+  });
+  return { cases: cases.map(toSummary), nextCursor };
 }
 
 export async function getClientPortalCaseForActor(
@@ -102,8 +113,11 @@ export async function getClientPortalCaseForActor(
 
   // Filtered by membership rather than fetched by id and checked afterwards, so a
   // case outside the client's companies is not read at all.
-  const cases = await dependencies.repository.listCases({ companyIds });
-  const case_ = cases.find((candidate) => candidate.id === input.caseId);
+  const [case_] = await dependencies.repository.listCases({
+    companyIds,
+    caseIds: [input.caseId],
+    limit: 1,
+  });
   return case_ ? toClientDetail(case_) : null;
 }
 
@@ -147,13 +161,26 @@ function toClientDetail(case_: AnnualReturnCase): ClientPortalCaseDetail {
   };
 }
 
-const loadClientPortalDependencies = createServerOnlyFn(async () => {
-  const [{ getRequest }, { listActiveClientCompanyIds }, { createAnnualReturnRepository }] =
-    await Promise.all([
-      import("@tanstack/react-start/server"),
-      import("@/features/auth/neon-auth-server"),
-      import("./repository"),
-    ]);
+const loadClientPortalDependencies = createServerOnlyFn(async (cursor?: string) => {
+  const [
+    { getRequest },
+    { listActiveClientCompanyIds },
+    { createAnnualReturnRepository, decodeCaseCursor },
+  ] = await Promise.all([
+    import("@tanstack/react-start/server"),
+    import("@/features/auth/neon-auth-server"),
+    import("./repository"),
+  ]);
+  if (cursor !== undefined) {
+    const position = decodeCaseCursor(cursor);
+    if (
+      !position ||
+      !parseEntityId(position.id) ||
+      !z.iso.date().safeParse(position.dueDate).success
+    ) {
+      throw new Error("Invalid client portal page cursor.");
+    }
+  }
   const request = getRequest();
   return {
     repository: createAnnualReturnRepository(),
@@ -163,8 +190,9 @@ const loadClientPortalDependencies = createServerOnlyFn(async () => {
 
 async function withClientPortalDependencies<T>(
   handler: (dependencies: ClientPortalDependencies) => Promise<T>,
+  cursor?: string,
 ): Promise<T> {
-  const dependencies = await loadClientPortalDependencies();
+  const dependencies = await loadClientPortalDependencies(cursor);
 
   try {
     return await handler(dependencies);
@@ -174,8 +202,13 @@ async function withClientPortalDependencies<T>(
 }
 
 export const listClientPortalCases = createServerFn({ method: "GET" })
-  .validator(z.undefined().or(z.object({}).strict()))
-  .handler(() => withClientPortalDependencies(listClientPortalCasesForActor));
+  .validator(caseListInput.optional())
+  .handler(({ data }) =>
+    withClientPortalDependencies(
+      (dependencies) => listClientPortalCasesForActor(dependencies, data?.cursor),
+      data?.cursor,
+    ),
+  );
 
 export const getClientPortalCase = createServerFn({ method: "GET" })
   .validator(z.object({ caseId: z.string().guid() }).strict())
