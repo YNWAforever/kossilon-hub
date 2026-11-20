@@ -512,8 +512,8 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
                       callbackError &&
                       !demoAuth &&
                       (magicLinkEnabled ? (
-                        <button
-                          type="button"
+                        <Button
+                          variant="link"
                           className="font-medium underline"
                           onClick={() => {
                             changeMode("magic-link");
@@ -522,7 +522,7 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
                           }}
                         >
                           {t("Request a new sign-in link", "重新要求登入連結")}
-                        </button>
+                        </Button>
                       ) : (
                         <a
                           className="font-medium underline"

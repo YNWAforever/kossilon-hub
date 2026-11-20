@@ -281,22 +281,18 @@ describe("firm deployment runbook", () => {
     "utf8",
   );
 
-  /**
-   * The runbook used to jump from the migration rehearsal to a section opening
-   * "After the deploy", with nothing in between that deploys anything.
-   */
-  it("documents rendering the template before the deploy", () => {
-    expect(runbook).toContain("wrangler.template.jsonc");
-    expect(runbook).toContain("## REQUIRES EXPLICIT APPROVAL: Render and deploy");
-  });
-
-  it("orders render-and-deploy after the migration rehearsal and before runtime health", () => {
-    const rehearsal = runbook.indexOf("## REQUIRES EXPLICIT APPROVAL: Migration rehearsal");
-    const deploy = runbook.indexOf("## REQUIRES EXPLICIT APPROVAL: Render and deploy");
+  it("puts the Vercel release and rollback path before Worker parity", () => {
+    const rehearsal = runbook.indexOf("## Migration rehearsal");
+    const deploy = runbook.indexOf("## Release on Vercel");
+    const parity = runbook.indexOf("## Cloudflare Worker parity");
     const health = runbook.indexOf("## Runtime health");
 
     expect(rehearsal).toBeGreaterThanOrEqual(0);
     expect(deploy).toBeGreaterThan(rehearsal);
-    expect(health).toBeGreaterThan(deploy);
+    expect(parity).toBeGreaterThan(deploy);
+    expect(health).toBeGreaterThan(parity);
+    expect(runbook.slice(deploy, parity)).toContain("rollback");
+    expect(runbook.slice(deploy, parity)).not.toContain("wrangler deploy");
+    expect(runbook.slice(parity, health)).toContain("wrangler.template.jsonc");
   });
 });
