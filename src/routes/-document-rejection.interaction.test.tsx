@@ -28,7 +28,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 }));
 vi.mock("../features/annual-return/client-portal-server-fns", () => ({
   getClientPortalCase: f.cases,
-  listClientPortalCases: async () => [],
+  listClientPortalCases: async () => ({ cases: [], nextCursor: null }),
 }));
 vi.mock("../features/annual-return/server-fns", () => ({
   getAnnualReturnCase: vi.fn(),
@@ -166,7 +166,7 @@ it("does not expose another client's cached reason after role scope changes", as
   const client = await view();
   await screen.findByText("QA-rejected.pdf");
   f.actor.authUserId = "QA-UC149-Client-B";
-  f.cases.mockRejectedValue(new Error("Forbidden"));
+  f.cases.mockResolvedValue(null);
   await act(async () => {
     await client.invalidateQueries();
   });

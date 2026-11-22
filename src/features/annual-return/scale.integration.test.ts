@@ -1,6 +1,10 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createSqlClient } from "@/server/db/client";
 import { createAnnualReturnRepository } from "./repository";
+import {
+  getClientPortalCaseForActor,
+  listClientPortalCasesForActor,
+} from "./client-portal-server-fns";
 import { createClientRepository } from "@/features/clients/repository";
 import { createDocumentRepository } from "@/features/documents/repository";
 const url = process.env.TEST_DATABASE_URL;
@@ -10,6 +14,58 @@ afterAll(async () => {
 });
 const rollback = new Error("Owned scale fixture rollback");
 describe.skipIf(!url)("SQL operational view scale", () => {
+  it("pages client filings across the former 200-case boundary and reads detail independently", async () => {
+    await expect(
+      sql!.begin(async (tx) => {
+        const key = crypto.randomUUID();
+        const owner = "20000000-0000-0000-0000-000000000001";
+        const companies = await tx<{ id: string }[]>`
+        insert into companies(company_name,cr_number,br_number,incorporation_date,
+          annual_return_basis_date,registered_office,company_secretary,status,assigned_owner_id,assigned_team_id)
+        select 'Synthetic client portfolio', ${key}||n, ${key}||n, '2020-01-01',
+          '2026-09-01', 'Local', 'Local', 'active', ${owner}::uuid,
+          '10000000-0000-0000-0000-000000000001'::uuid
+        from generate_series(1,217) n returning id`;
+        const ids = companies.map(({ id }) => id);
+        const cases = await tx<{ id: string; company_id: string }[]>`
+        insert into annual_return_cases(company_id,return_year,made_up_date,filing_due_date,current_status,risk_level,owner_id)
+        select id,2026,'2026-09-01','2026-10-01','Documents pending','green',${owner}::uuid
+        from companies where id=any(${ids}::uuid[]) returning id,company_id`;
+        const repository = createAnnualReturnRepository({ sql: tx });
+        for (const eligibleCount of [199, 200, 216]) {
+          const companyIds = ids.slice(0, eligibleCount);
+          const memberships = { repository, listCompanyIds: async () => companyIds };
+          const expected = cases
+            .filter((row) => companyIds.includes(row.company_id))
+            .map((row) => row.id)
+            .sort();
+          const listed: string[] = [];
+          let cursor: string | undefined;
+          for (let index = 0; index < 6; index++) {
+            const page = await listClientPortalCasesForActor(memberships, cursor);
+            expect(page.cases.length).toBeLessThanOrEqual(50);
+            listed.push(...page.cases.map((row) => row.id));
+            cursor = page.nextCursor ?? undefined;
+            if (!cursor) break;
+          }
+          expect(cursor).toBeUndefined();
+          expect(listed).toEqual(expected);
+          const lastCaseId = expected.at(-1)!;
+          await expect(
+            getClientPortalCaseForActor({ caseId: lastCaseId }, memberships),
+          ).resolves.toMatchObject({ id: lastCaseId, companyName: "Synthetic client portfolio" });
+          const outside = cases.find((row) => !companyIds.includes(row.company_id))!;
+          await expect(
+            getClientPortalCaseForActor({ caseId: outside.id }, memberships),
+          ).resolves.toBeNull();
+          await expect(
+            getClientPortalCaseForActor({ caseId: crypto.randomUUID() }, memberships),
+          ).resolves.toBeNull();
+        }
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+  });
   it("rejects invalid cursors and oversized pages instead of silently resetting", async () => {
     await expect(
       createClientRepository({ sql: sql! }).listClientPage({ limit: 201 }),

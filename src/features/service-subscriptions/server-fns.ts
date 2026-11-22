@@ -66,6 +66,7 @@ const addSubscriptionSchema = z.object({
 });
 
 const renewSubscriptionSchema = z.object({
+  expectedRenewalDate: z.iso.date(),
   subscriptionId: z.string().guid(),
   companyId: z.string().guid(),
 });

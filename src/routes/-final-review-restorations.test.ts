@@ -85,7 +85,8 @@ describe("final review architecture restorations", () => {
     // renders both modes; this only pins that the branch is still there.
     expect(dashboardSource).toContain("loadDashboardData(");
     expect(dashboardSource).toContain('context.dataMode === "demo"');
-    expect(dashboardSource).toContain("buildDailyDigest");
+    expect(dashboardSource).toContain("digest.headline");
+    expect(dashboardSource).toContain("digest.items.map");
     expect(dashboardSource).toContain("優先處理");
     // Phase C: no AI claim over a deterministic ranker.
     expect(dashboardSource).not.toContain("AI daily digest");

@@ -7,6 +7,7 @@ import type {
   AnnualReturnStatus as DemoStatus,
 } from "@/lib/annual-return-store";
 import { getAnnualReturnCases, getRiskLevel } from "@/lib/annual-return-store";
+import { buildDailyDigest } from "@/lib/daily-digest";
 import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 
 // Fabricating figures here is what demo mode is for. The rule this codebase
@@ -98,7 +99,7 @@ type MetricsInput = Pick<
 export function demoDashboardMetrics(
   demoCases: MetricsInput[],
   today = new Date(),
-): AnnualReturnDashboardMetrics {
+): Omit<AnnualReturnDashboardMetrics, "digest"> {
   const open = demoCases.filter((demoCase) => demoCase.status !== "filed");
 
   const missingRequired = (demoCase: MetricsInput) =>
@@ -139,7 +140,18 @@ export function demoDashboardMetrics(
 // demo mode ignores it — matching the call signature here rather than a
 // zero-arg function keeps this a drop-in replacement.
 export const demoDashboardDependencies = {
-  getAnnualReturnDashboardMetrics: async () => demoDashboardMetrics(getAnnualReturnCases()),
+  getAnnualReturnDashboardMetrics: async () => {
+    const now = new Date();
+    const cases = getAnnualReturnCases();
+    return {
+      ...demoDashboardMetrics(cases, now),
+      digest: buildDailyDigest({
+        annualReturnCases: cases.map((c) => toDashboardCase(c, now)),
+        now,
+        maxItems: 4,
+      }),
+    };
+  },
   listAnnualReturnCases: async (_input: { data: { activeOnly?: boolean; limit?: number } }) =>
     getAnnualReturnCases().map((demoCase) => toDashboardCase(demoCase)),
 };

@@ -21,7 +21,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 }));
 vi.mock("../features/annual-return/client-portal-server-fns", () => ({
   getClientPortalCase: state.cases,
-  listClientPortalCases: async () => [],
+  listClientPortalCases: async () => ({ cases: [], nextCursor: null }),
 }));
 vi.mock("../features/annual-return/server-fns", () => ({
   getAnnualReturnCase: vi.fn(),
@@ -70,6 +70,6 @@ it("does not render accountA's cached case or filenames for accountB's Forbidden
   });
   await waitFor(() => expect(screen.queryByText("A private.pdf")).toBeNull());
   expect(screen.queryByText("A private company")).toBeNull();
-  await screen.findByText("找不到周年申報");
+  await screen.findByRole("heading", { name: "未能讀取周年申報" });
   expect(state.docs).toHaveBeenCalledTimes(1);
 });
