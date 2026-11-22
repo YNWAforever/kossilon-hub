@@ -152,6 +152,8 @@ describe.skipIf(!url)("whole authorised scope operational metrics", () => {
           `METRICS_SCOPE_5001 duration_ms=${(performance.now() - start).toFixed(2)} cpu_us=${JSON.stringify(process.cpuUsage(cpu))} rss_delta_bytes=${process.memoryUsage().rss - memory.rss} heap_delta_bytes=${process.memoryUsage().heapUsed - memory.heapUsed}`,
         );
         expect(metrics.overdue).toBe(5001);
+        expect(metrics.digest.counts).toEqual({ critical: 5001, high: 0, medium: 0 });
+        expect(metrics.digest.items).toHaveLength(4);
         expect(metrics.assignedToMe).toBe(5001);
         await tx`update annual_return_cases set filing_due_date='2028-01-01' where company_id=${companyIds[5000]}`;
         const rare = await repository.listCasePage({ companyIds, risk: "green", limit: 1 });

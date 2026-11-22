@@ -111,7 +111,8 @@ export async function getClientPortalCaseForActor(
   const companyIds = await dependencies.listCompanyIds();
   if (companyIds.length === 0) return null;
 
-  // Scope the single lookup to the client's companies before hydrating the case.
+  // Filtered by membership rather than fetched by id and checked afterwards, so a
+  // case outside the client's companies is not read at all.
   const [case_] = await dependencies.repository.listCases({
     companyIds,
     caseIds: [input.caseId],

@@ -15,7 +15,8 @@ import {
   type RequirementInstanceDraft,
 } from "./requirement-template";
 import { shouldChaseClient } from "./outstanding";
-import { caseScopeSql, countScopedCases, type ScopedCaseMetrics } from "./case-scope";
+import { buildDailyDigest, type DigestCase, type DailyDigest } from "@/lib/daily-digest";
+import { caseRiskSql, caseScopeSql, countScopedCases, type ScopedCaseMetrics } from "./case-scope";
 import { attachCaseReadiness } from "./readiness-repository";
 import {
   listWorkView as queryWorkView,
@@ -288,6 +289,7 @@ export function decodeCaseCursor(
 }
 
 export type AnnualReturnDashboardMetrics = ScopedCaseMetrics & {
+  digest: DailyDigest;
   dueIn7: number;
   dueIn30: number;
   overdue: number;
@@ -1416,14 +1418,26 @@ export function createAnnualReturnRepository(
     currentUserId: string,
     scope: CaseFilters = {},
   ): Promise<AnnualReturnDashboardMetrics> {
-    const metrics = await countScopedCases(
-      sql,
-      scope,
-      toHongKongBusinessDate(today),
-      currentUserId,
-    );
+    const day = toHongKongBusinessDate(today);
+    const metrics = await countScopedCases(sql, scope, day, currentUserId);
+    const candidates = await sql<(DigestCase & { missingRequired: number })[]>`
+      select arc.id, c.company_name as "companyName", arc.current_status as "currentStatus",
+             arc.filing_due_date::text as "filingDueDate", ${caseRiskSql(sql, day)} as "riskLevel",
+             docs.missing as "missingRequired"
+      from annual_return_cases arc join companies c on c.id = arc.company_id
+      cross join lateral (
+        select count(*)::int as missing from annual_return_checklist_items i
+        where i.case_id = arc.id and i.required and i.status <> 'Verified'
+      ) docs
+      where ${caseScopeSql(sql, { ...scope, activeOnly: true }, day)}
+        and (arc.filing_due_date <= ${day}::date + 30 or docs.missing > 0)`;
     return {
       ...metrics,
+      digest: buildDailyDigest({
+        annualReturnCases: candidates,
+        now: new Date(`${day}T00:00:00+08:00`),
+        maxItems: 4,
+      }),
       overdue: metrics.overdueCases,
       missingDocuments: metrics.missingDocumentCount,
     };

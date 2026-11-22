@@ -224,7 +224,12 @@ export function createServiceSubscriptionRepository(
         throw new Error("Cannot renew a subscription that is not Active.");
       }
 
-      const nextRenewalDate = oneYearLater(current.renewalDate);
+      const nextRenewalDate = oneYearLater(input.expectedRenewalDate);
+      // A second confirmation of the same period may arrive after the first commit.
+      if (current.renewalDate === nextRenewalDate) return current;
+      if (current.renewalDate !== input.expectedRenewalDate) {
+        throw new Error("Subscription renewal date has changed.");
+      }
 
       await tx`
         update service_subscriptions

@@ -17,14 +17,15 @@ export type DashboardDataErrorKind = "forbidden" | "unavailable";
 
 export type DashboardData = {
   actorScopeKey?: string;
-  metrics: AnnualReturnDashboardMetrics;
+  metrics: Omit<AnnualReturnDashboardMetrics, "digest">;
+  digest: AnnualReturnDashboardMetrics["digest"] | null;
   upcomingAnnualReturns: DashboardCase[];
   annualReturnDataAvailable: boolean;
   annualReturnDataError: string | null;
   annualReturnDataErrorKind: DashboardDataErrorKind | null;
 };
 
-const fallbackAnnualReturnMetrics: AnnualReturnDashboardMetrics = {
+const fallbackAnnualReturnMetrics: DashboardData["metrics"] = {
   businessDate: "",
   total: 0,
   activeCases: 0,
@@ -74,8 +75,10 @@ export async function loadDashboardData(
       dependencies.listAnnualReturnCases({ data: { activeOnly: true, limit: 8 } }),
     ]);
 
+    const { digest, ...counts } = metrics;
     return {
-      metrics,
+      digest,
+      metrics: counts,
       upcomingAnnualReturns: annualReturnCases
         .filter((case_) => case_.currentStatus !== "Completed" && case_.currentStatus !== "Filed")
         .slice(0, 8),
@@ -90,6 +93,7 @@ export async function loadDashboardData(
     const { kind, message } = describeAnnualReturnError(error);
 
     return {
+      digest: null,
       metrics: fallbackAnnualReturnMetrics,
       upcomingAnnualReturns: [],
       annualReturnDataAvailable: false,
@@ -113,6 +117,7 @@ export function dashboardDataForActor(
   if (data.actorScopeKey === dashboardActorScopeKey(actor)) return data;
   return {
     ...data,
+    digest: null,
     metrics: fallbackAnnualReturnMetrics,
     upcomingAnnualReturns: [],
     annualReturnDataAvailable: false,
