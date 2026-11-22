@@ -11,6 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { hongKongBusinessDate } from "@/lib/hong-kong-time";
+import { oneYearLater } from "@/lib/date-math";
 import { DeadlinePill } from "@/components/deadline-pill";
 import {
   SERVICE_TYPE_DEFAULT_FEES,
@@ -27,9 +29,7 @@ import {
 type Props = { companyId: string };
 
 function defaultRenewalDate(): string {
-  const oneYearFromNow = new Date();
-  oneYearFromNow.setUTCFullYear(oneYearFromNow.getUTCFullYear() + 1);
-  return oneYearFromNow.toISOString().slice(0, 10);
+  return oneYearLater(hongKongBusinessDate());
 }
 
 export function ServiceSubscriptionsSection({ companyId }: Props) {
@@ -44,13 +44,16 @@ export function ServiceSubscriptionsSection({ companyId }: Props) {
   });
 
   const renewMutation = useMutation({
-    mutationFn: (subscriptionId: string) =>
-      renewServiceSubscription({ data: { subscriptionId, companyId } }),
+    mutationFn: (period: { subscriptionId: string; expectedRenewalDate: string }) =>
+      renewServiceSubscription({ data: { ...period, companyId } }),
     onSuccess: () => {
       toast.success("已更新續期。");
       void queryClient.invalidateQueries({ queryKey });
     },
-    onError: () => toast.error("未能為訂閱續期，請再試一次。"),
+    onError: () => {
+      toast.error("未能為訂閱續期，請核對最新續期日期。");
+      void queryClient.invalidateQueries({ queryKey });
+    },
   });
 
   const cancelMutation = useMutation({
@@ -73,7 +76,7 @@ export function ServiceSubscriptionsSection({ companyId }: Props) {
     <section className="rounded-lg border bg-card p-4">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-semibold">服務訂閱</h2>
-        {offeredTypes.length > 0 ? (
+        {subscriptionsQuery.isSuccess && offeredTypes.length > 0 ? (
           <Button size="sm" onClick={() => setIsAddOpen(true)}>
             新增訂閱
           </Button>
@@ -105,8 +108,16 @@ export function ServiceSubscriptionsSection({ companyId }: Props) {
               <div className="flex shrink-0 gap-2">
                 <Button
                   size="sm"
-                  disabled={renewMutation.isPending && renewMutation.variables === subscription.id}
-                  onClick={() => renewMutation.mutate(subscription.id)}
+                  disabled={
+                    renewMutation.isPending &&
+                    renewMutation.variables?.subscriptionId === subscription.id
+                  }
+                  onClick={() =>
+                    renewMutation.mutate({
+                      subscriptionId: subscription.id,
+                      expectedRenewalDate: subscription.renewalDate,
+                    })
+                  }
                 >
                   標記已續期
                 </Button>
@@ -124,7 +135,7 @@ export function ServiceSubscriptionsSection({ companyId }: Props) {
             ) : null}
           </div>
         ))}
-        {!subscriptionsQuery.isPending && subscriptions.length === 0 ? (
+        {subscriptionsQuery.isSuccess && subscriptions.length === 0 ? (
           <p className="py-3 text-sm text-muted-foreground">未有服務訂閱紀錄。</p>
         ) : null}
       </div>
@@ -155,7 +166,7 @@ function AddSubscriptionDialog({
 }) {
   const [serviceType, setServiceType] = useState<ServiceType | "">("");
   const [fee, setFee] = useState("");
-  const [renewalDate, setRenewalDate] = useState(defaultRenewalDate());
+  const [renewalDate, setRenewalDate] = useState(defaultRenewalDate);
   const [saving, setSaving] = useState(false);
 
   // Resets on every open, not just after a successful submit — otherwise
@@ -179,7 +190,7 @@ function AddSubscriptionDialog({
         data: {
           companyId,
           serviceType,
-          fee: Number.parseInt(fee, 10),
+          fee: Number(fee),
           renewalDate,
         },
       });

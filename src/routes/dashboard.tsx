@@ -27,7 +27,6 @@ import { demoDashboardDependencies } from "@/features/dashboard/demo-dashboard-d
 import type { DashboardCase } from "@/features/dashboard/types";
 import { annualReturnStatusLabel } from "@/features/annual-return/labels";
 import {
-  buildDailyDigest,
   DAILY_DIGEST_KIND_LABELS,
   DAILY_DIGEST_SEVERITY_LABELS,
   digestTone,
@@ -60,6 +59,7 @@ function DashboardPage() {
   const {
     metrics: realMetrics,
     upcomingAnnualReturns,
+    digest,
     annualReturnDataAvailable,
     annualReturnDataError,
     annualReturnDataErrorKind,
@@ -75,10 +75,6 @@ function DashboardPage() {
   const upcoming = upcomingAnnualReturns;
   const firstName = session?.name.split(" ")[0];
   const greeting = firstName ? `早晨，${firstName}` : "早晨";
-  const digest = buildDailyDigest({
-    annualReturnCases: upcoming,
-    maxItems: 4,
-  });
 
   return (
     <main className="flex-1 space-y-6 p-6">
@@ -167,66 +163,68 @@ function DashboardPage() {
         />
       </section>
 
-      <section className="rounded-xl border border-border bg-card">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary/10">
-              <ListChecks className="h-4 w-4 text-primary" />
+      {digest && (
+        <section className="rounded-xl border border-border bg-card">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary/10">
+                <ListChecks className="h-4 w-4 text-primary" />
+              </div>
+              <div>
+                <h2 className="font-display text-base font-semibold text-foreground">優先處理</h2>
+                <p className="text-xs text-muted-foreground">{digest.headline}</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  按申報到期日、風險程度及欠缺的必要文件排序；案件資料不經任何 AI 模型處理。
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="font-display text-base font-semibold text-foreground">優先處理</h2>
-              <p className="text-xs text-muted-foreground">{digest.headline}</p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                按申報到期日、風險程度及欠缺的必要文件排序；案件資料不經任何 AI 模型處理。
-              </p>
+            <div className="flex flex-wrap gap-1.5">
+              <StatusPill tone="red" className="!py-0.5 !text-[10px]">
+                {digest.counts.critical} 項{DAILY_DIGEST_SEVERITY_LABELS.critical}
+              </StatusPill>
+              <StatusPill tone="orange" className="!py-0.5 !text-[10px]">
+                {digest.counts.high} 項{DAILY_DIGEST_SEVERITY_LABELS.high}
+              </StatusPill>
+              <StatusPill tone="yellow" className="!py-0.5 !text-[10px]">
+                {digest.counts.medium} 項{DAILY_DIGEST_SEVERITY_LABELS.medium}
+              </StatusPill>
             </div>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            <StatusPill tone="red" className="!py-0.5 !text-[10px]">
-              {digest.counts.critical} 項{DAILY_DIGEST_SEVERITY_LABELS.critical}
-            </StatusPill>
-            <StatusPill tone="orange" className="!py-0.5 !text-[10px]">
-              {digest.counts.high} 項{DAILY_DIGEST_SEVERITY_LABELS.high}
-            </StatusPill>
-            <StatusPill tone="yellow" className="!py-0.5 !text-[10px]">
-              {digest.counts.medium} 項{DAILY_DIGEST_SEVERITY_LABELS.medium}
-            </StatusPill>
-          </div>
-        </div>
 
-        {digest.items.length === 0 ? (
-          <div className="px-5 py-4 text-sm text-muted-foreground">
-            周年申報暫無需要優先處理的工作。
-          </div>
-        ) : (
-          <ul className="divide-y divide-border">
-            {digest.items.map((item) => (
-              // Phones put severity and action on one line and give the title the
-              // full width below; three columns left about a word per line.
-              <li
-                key={item.id}
-                className="grid grid-cols-[auto_auto] items-start justify-between gap-x-3 gap-y-2 px-5 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
-              >
-                <StatusPill tone={digestTone(item.severity)} className="justify-self-start">
-                  {DAILY_DIGEST_SEVERITY_LABELS[item.severity]}
-                </StatusPill>
-                <div className="col-span-2 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-semibold text-foreground">{item.title}</p>
-                    <span className="text-[11px] text-muted-foreground">
-                      {DAILY_DIGEST_KIND_LABELS[item.kind]}
-                    </span>
+          {digest.items.length === 0 ? (
+            <div className="px-5 py-4 text-sm text-muted-foreground">
+              周年申報暫無需要優先處理的工作。
+            </div>
+          ) : (
+            <ul className="divide-y divide-border">
+              {digest.items.map((item) => (
+                // Phones put severity and action on one line and give the title the
+                // full width below; three columns left about a word per line.
+                <li
+                  key={item.id}
+                  className="grid grid-cols-[auto_auto] items-start justify-between gap-x-3 gap-y-2 px-5 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+                >
+                  <StatusPill tone={digestTone(item.severity)} className="justify-self-start">
+                    {DAILY_DIGEST_SEVERITY_LABELS[item.severity]}
+                  </StatusPill>
+                  <div className="col-span-2 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-foreground">{item.title}</p>
+                      <span className="text-[11px] text-muted-foreground">
+                        {DAILY_DIGEST_KIND_LABELS[item.kind]}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{item.detail}</p>
                   </div>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{item.detail}</p>
-                </div>
-                <div className="col-start-2 row-start-1 justify-self-end sm:col-start-3">
-                  <DigestActionLink item={item} />
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+                  <div className="col-start-2 row-start-1 justify-self-end sm:col-start-3">
+                    <DigestActionLink item={item} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {/* Upcoming AR table */}
       <section className="grid grid-cols-1 gap-6">

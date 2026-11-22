@@ -101,13 +101,18 @@ describe.skipIf(!databaseUrl)("service subscriptions integration", () => {
             actorId: owner.id,
           });
 
-          const renewed = await repository.renewSubscription({
+          const period = {
+            expectedRenewalDate: created.renewalDate,
             subscriptionId: created.id,
             companyId: company.id,
             actorId: owner.id,
-          });
-
+          };
+          const renewed = await repository.renewSubscription(period);
           expect(renewed.renewalDate).toBe("2027-08-01");
+          expect((await repository.renewSubscription(period)).renewalDate).toBe("2027-08-01");
+          await expect(
+            repository.renewSubscription({ ...period, expectedRenewalDate: "2024-08-01" }),
+          ).rejects.toThrow("date has changed");
 
           throw new Error("rollback service subscription integration fixture");
         }),
@@ -155,6 +160,7 @@ describe.skipIf(!databaseUrl)("service subscriptions integration", () => {
 
           await expect(
             repository.renewSubscription({
+              expectedRenewalDate: created.renewalDate,
               subscriptionId: created.id,
               companyId: company.id,
               actorId: owner.id,

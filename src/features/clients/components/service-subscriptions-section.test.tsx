@@ -71,6 +71,14 @@ describe("ServiceSubscriptionsSection", () => {
     cleanup();
   });
 
+  it("withholds empty-state and add actions after a failed initial read", async () => {
+    serverFns.listServiceSubscriptions.mockRejectedValue(new Error("offline"));
+    renderSection();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("未有服務訂閱紀錄。")).toBeNull();
+    expect(screen.queryByRole("button", { name: "新增訂閱" })).toBeNull();
+  });
+
   it("renders each subscription with its fee and renewal date", async () => {
     serverFns.listServiceSubscriptions.mockResolvedValue([secretarySubscription]);
 
@@ -111,7 +119,11 @@ describe("ServiceSubscriptionsSection", () => {
 
     await waitFor(() =>
       expect(serverFns.renewServiceSubscription).toHaveBeenCalledWith({
-        data: { subscriptionId: secretarySubscription.id, companyId },
+        data: {
+          subscriptionId: secretarySubscription.id,
+          companyId,
+          expectedRenewalDate: secretarySubscription.renewalDate,
+        },
       }),
     );
   });
@@ -165,6 +177,29 @@ describe("ServiceSubscriptionsSection", () => {
     expect((screen.getByLabelText("費用（HKD）") as HTMLInputElement).value).toBe("2800");
   });
 
+  it.each(["2026-11-22T07:59:59+08:00", "2026-11-22T08:00:00+08:00"])(
+    "submits the full fee and business-date anniversary at %s",
+    async (instant) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(instant));
+        serverFns.listServiceSubscriptions.mockResolvedValue([]);
+        renderSection();
+        fireEvent.click(await screen.findByRole("button", { name: "新增訂閱" }));
+        fireEvent.change(screen.getByLabelText("服務"), { target: { value: "secretary" } });
+        fireEvent.change(screen.getByLabelText("費用（HKD）"), { target: { value: "2e3" } });
+        fireEvent.click(screen.getByRole("button", { name: "新增訂閱" }));
+        await waitFor(() =>
+          expect(serverFns.addServiceSubscription).toHaveBeenCalledWith({
+            data: { companyId, serviceType: "secretary", fee: 2000, renewalDate: "2027-11-22" },
+          }),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("only disables the row being acted on, not every subscription's buttons", async () => {
     serverFns.listServiceSubscriptions.mockResolvedValue([
       secretarySubscription,
@@ -184,7 +219,11 @@ describe("ServiceSubscriptionsSection", () => {
 
     await waitFor(() =>
       expect(serverFns.renewServiceSubscription).toHaveBeenCalledWith({
-        data: { subscriptionId: secretarySubscription.id, companyId },
+        data: {
+          subscriptionId: secretarySubscription.id,
+          companyId,
+          expectedRenewalDate: secretarySubscription.renewalDate,
+        },
       }),
     );
     await waitFor(() => {

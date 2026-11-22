@@ -3,8 +3,10 @@ import type { AuthenticatedActor } from "@/features/auth/types";
 import type { DashboardCase } from "@/features/dashboard/types";
 import { demoDashboardDependencies } from "./demo-dashboard-data";
 import { resetAnnualReturnCasesForTest } from "@/lib/annual-return-store";
+import { buildDailyDigest } from "@/lib/daily-digest";
 import { loadDashboardData, dashboardActorScopeKey, dashboardDataForActor } from "./dashboard-data";
 
+const digest = buildDailyDigest({ annualReturnCases: [] });
 const metrics = {
   businessDate: "2026-10-01",
   total: 9,
@@ -44,7 +46,7 @@ describe("dashboard data loader", () => {
       annualReturnCase({ id: "filed-1", currentStatus: "Filed" }),
     ]);
     const data = await loadDashboardData({
-      getAnnualReturnDashboardMetrics: async () => metrics,
+      getAnnualReturnDashboardMetrics: async () => ({ ...metrics, digest }),
       listAnnualReturnCases,
     });
 
@@ -117,6 +119,7 @@ describe("dashboard data loader", () => {
       listAnnualReturnCases: async () => [],
     });
 
+    expect(data.digest).toBeNull();
     expect(data.upcomingAnnualReturns).toEqual([]);
     expect(data.metrics).toEqual({
       businessDate: "",
@@ -145,7 +148,7 @@ describe("dashboard data loader", () => {
     };
     const data = {
       ...(await loadDashboardData({
-        getAnnualReturnDashboardMetrics: async () => metrics,
+        getAnnualReturnDashboardMetrics: async () => ({ ...metrics, digest }),
         listAnnualReturnCases: async () => [annualReturnCase({})],
       })),
       actorScopeKey: dashboardActorScopeKey(actor),

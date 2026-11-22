@@ -28,6 +28,7 @@ export type AddSubscriptionInput = {
 };
 
 export type RenewSubscriptionInput = {
+  expectedRenewalDate: string;
   subscriptionId: string;
   companyId: string;
   actorId: string;

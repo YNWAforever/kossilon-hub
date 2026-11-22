@@ -39,8 +39,14 @@ export type DailyDigest = {
   generatedAt: string;
 };
 
+export type DigestCase = Pick<
+  DashboardCase,
+  "id" | "companyName" | "currentStatus" | "filingDueDate" | "riskLevel"
+> &
+  (Pick<DashboardCase, "checklist"> | { missingRequired: number });
+
 export type BuildDailyDigestInput = {
-  annualReturnCases: DashboardCase[];
+  annualReturnCases: DigestCase[];
   now?: Date;
   maxItems?: number;
 };
@@ -61,8 +67,8 @@ const severityWeight: Record<DailyDigestSeverity, number> = {
  * digest is read. Same primitive as the deadline pill so the two never disagree
  * on the same screen.
  */
-function daysUntil(dueDate: string, now: Date): number {
-  return daysBetween(hongKongBusinessDate(now), dueDate);
+function daysUntil(dueDate: string, businessDate: string): number {
+  return daysBetween(businessDate, dueDate);
 }
 
 function dueLabel(daysLeft: number): string {
@@ -86,12 +92,13 @@ function annualReturnRiskWeight(riskLevel: RiskLevel): number {
   }
 }
 
-function missingRequiredCount(case_: DashboardCase): number {
+function missingRequiredCount(case_: DigestCase): number {
+  if ("missingRequired" in case_) return case_.missingRequired;
   return case_.checklist.filter((item) => item.required && item.status !== "Verified").length;
 }
 
 function annualReturnSeverity(
-  case_: DashboardCase,
+  case_: DigestCase,
   daysLeft: number,
   missingRequired: number,
 ): DailyDigestSeverity | null {
@@ -114,8 +121,8 @@ function annualReturnSeverity(
   return null;
 }
 
-function annualReturnItem(case_: DashboardCase, now: Date): DailyDigestItem | null {
-  const daysLeft = daysUntil(case_.filingDueDate, now);
+function annualReturnItem(case_: DigestCase, businessDate: string): DailyDigestItem | null {
+  const daysLeft = daysUntil(case_.filingDueDate, businessDate);
   const missingRequired = missingRequiredCount(case_);
   const severity = annualReturnSeverity(case_, daysLeft, missingRequired);
 
@@ -146,7 +153,7 @@ function compareItems(a: DailyDigestItem, b: DailyDigestItem): number {
     return b.score - a.score;
   }
 
-  return a.title.localeCompare(b.title);
+  return a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
 }
 
 export function digestTone(severity: DailyDigestSeverity): StatusTone {
@@ -166,8 +173,9 @@ export function buildDailyDigest({
   now = new Date(),
   maxItems = 5,
 }: BuildDailyDigestInput): DailyDigest {
+  const businessDate = hongKongBusinessDate(now);
   const candidates = annualReturnCases
-    .map((case_) => annualReturnItem(case_, now))
+    .map((case_) => annualReturnItem(case_, businessDate))
     .filter((item): item is DailyDigestItem => item !== null)
     .sort(compareItems);
 

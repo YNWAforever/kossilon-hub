@@ -114,6 +114,8 @@ describe("dashboard at both data modes", () => {
     productionFailure.error = new Error("boom");
 
     expect(outage).toContain("周年申報資料暫時無法載入");
+    expect(outage).not.toContain("周年申報暫無需要優先處理的工作。");
+    expect(outage).not.toContain("未發現需優先處理的工作");
     expect(forbidden).toContain("你沒有權限查看周年申報資料");
     expect(forbidden).toContain("請重新登入");
   });
