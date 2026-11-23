@@ -15,8 +15,9 @@ pilot; no client data is collected here.”
 
 Optional rating: “How clear was the demo?” 1–5.
 
-Owner action: create the form, send the link in the follow-up email, and keep responses out of the demo workspace. If no
-form tool is available, use the note field on the production request-access form and reply from the owner inbox.
+**Where it goes.** Send these five questions as the body of the same-day follow-up email and ask for a reply. Replies land in the monitored support inbox, which is already the contact address shown in the app, so no form has to be built and no separate tool holds prospect answers. If a form tool is added later, link it here and keep the email route as the fallback.
+
+**Consent.** Asking for a pilot conversation and a work email in that reply is the consent to follow up. Do not add a prospect to any list from a demo session without a reply.
 
 ## Request a pilot conversation
 
@@ -61,7 +62,7 @@ review and follow up. Share the response time the owner has agreed to.
 
 > 多謝今日時間。兩條 link 方便你同同事再睇：
 > 示範：https://kossilon-hub-demo.vercel.app/
-> 兩分鐘意見： [feedback form link]
+> 兩分鐘意見：直接回覆呢封電郵（五條問題如下），或者電郵 willylai@fimmick.com
 >
 > 你提到最想解決 [workflow]。我哋可以喺 pilot 用你哋真實嘅個案流程試兩星期；想知你 prefer 邊個時間傾？
 

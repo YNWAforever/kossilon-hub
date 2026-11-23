@@ -13,6 +13,7 @@ Internal enablement pack for showing ComSec OS to potential customers. The demo 
 | Guided script                 | [guided-script-15min.md](guided-script-15min.md)                                                                         |
 | Security & FAQ one-pager      | [security-faq.md](security-faq.md)                                                                                       |
 | Feedback form + outreach copy | [feedback-and-outreach.md](feedback-and-outreach.md)                                                                     |
+| Pilot scope for prospects     | [pilot-scope.md](pilot-scope.md)                                                                                         |
 
 Do **not** share production `/demo` (it is the “demo is not enabled here” page) or the production workspace.
 
