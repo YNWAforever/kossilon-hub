@@ -18,8 +18,7 @@ payments and client collaboration into one case record with clear ownership.
   and demo actions are read-only.
 - **Transport.** Both deployments use HTTPS with HSTS and deny frame embedding. Production login enforces a Content Security Policy. The demo login uses the policy in report-only mode.
 - **Verification.** The release process includes unit and database tests, browser and accessibility checks, dependency audits and a check against the deployed revision.
-- **Recovery:** a restore-branch drill from production data has been executed and passed; database backups/restore
-  procedures exist. Object-storage restore is documented but not yet exercised end-to-end.
+- **Recovery:** a database restore drill from production data has been executed and passed, and a restore-point branch is created before any schema change. Object-storage restore is documented but not yet exercised end to end, so do not promise file-level recovery until that drill has a receipt.
 
 ## FAQ
 
@@ -42,7 +41,10 @@ No certification or formal compliance attestation is claimed here. We can descri
 security questionnaire as part of a pilot. Ask legal/owner before making any certification statement.
 
 **Which integrations are live?**
-Production exposes deployment and scheduler health. Email reminders, WhatsApp delivery and document scanning depend on the firm's configuration and a successful acceptance check. The pilot agreement lists the channels and document workflows available to the firm.
+In the current configuration reminders are manual: the workspace shows what is due, who owns it and what evidence is missing, and your team sends the client message through its own email or WhatsApp while recording the outcome on the case. Automatic email, WhatsApp and document scanning are switched on only for a firm after those services are configured and one test delivery or scan succeeds. The pilot agreement names exactly which channels are on for you.
+
+**Are reminders automatic?**
+Not by default. The pilot is built around the operator seeing the work and sending the message themselves. If you later enable an email or WhatsApp channel, each one is proven with a test recipient before it carries real client traffic, and the agreement records which channels are automatic.
 
 **Is WhatsApp part of the product?**
 The chase/inbox experience is designed; sending requires a configured WOZTELL channel and approved templates. It is not
