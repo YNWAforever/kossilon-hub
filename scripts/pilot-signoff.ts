@@ -115,9 +115,9 @@ async function main() {
       "FIRM_ID production slug approval",
       "EMAIL_FROM / RESEND_FROM sender approval",
       "WhatsApp (WOZTELL) scope and templates",
-      "Migration 0083 apply approval (request-access form + admin queue)",
       "Neon Auth invite wiring",
       "Backup/restore drill (Neon credentials + approved target)",
+      "Object-and-row restore drill receipt (file bytes plus database row)",
     ],
   };
   console.log(JSON.stringify(receipt, null, 2));
