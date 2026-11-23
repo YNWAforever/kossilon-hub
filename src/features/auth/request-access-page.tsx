@@ -1,12 +1,10 @@
 import { ArrowLeft, Mail } from "lucide-react";
 
+import { administratorMailto } from "@/features/auth/administrator-contact";
 import { RequestAccessForm } from "@/features/auth/request-access-form";
 import { PRODUCT_NAME } from "@/lib/brand";
 
 type RequestAccessLocale = "zh-HK" | "en";
-
-const ACCESS_MAILTO =
-  "mailto:willylai@fimmick.com?subject=ComSec%20OS%20%E5%B7%A5%E4%BD%9C%E7%A9%BA%E9%96%93%E9%96%8B%E9%80%9A%E7%94%B3%E8%AB%8B";
 
 /**
  * Public request-access page. There is no self-service signup: access is granted
@@ -95,7 +93,7 @@ export function RequestAccessPage({
             <>
               <a
                 className="mt-8 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-                href={ACCESS_MAILTO}
+                href={administratorMailto(locale, "access")}
               >
                 <Mail className="h-4 w-4" aria-hidden="true" />
                 {en ? "Email the administrator" : "電郵公司管理員"}

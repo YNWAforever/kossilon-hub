@@ -11,12 +11,12 @@ import { createRequestAccessRepository } from "./repository";
  * import inside a server-fn handler.
  */
 export function createRequestAccessRepositoryForRequest() {
-  return createRequestAccessRepository({ sql: getSqlClient() as never });
+  return createRequestAccessRepository({ sql: getSqlClient() });
 }
 
 export function createRequestAccessRepositoryForDatabase(databaseUrl?: string) {
   return createRequestAccessRepository({
-    sql: (databaseUrl ? createSqlClient(databaseUrl) : getSqlClient()) as never,
+    sql: databaseUrl ? createSqlClient(databaseUrl) : getSqlClient(),
     ownsClient: Boolean(databaseUrl),
   });
 }

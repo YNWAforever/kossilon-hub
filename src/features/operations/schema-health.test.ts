@@ -189,6 +189,7 @@ describe("reviewed historical lineage", () => {
     ...EXPECTED_MIGRATIONS.filter((id) => id < "0034"),
     ...HISTORICAL_MIGRATIONS,
     "0083_request_access_requests.sql",
+    "0084_request_access_onboarding_completion.sql",
   ]);
   const receipt = {
     id: HISTORICAL_RELEASE_RECEIPT.id,

@@ -46,18 +46,14 @@ These values are deployment configuration, not documentation. They are **not** i
 Approval rule: production env changes are their own reviewed operation, followed by a deploy and the post-deploy
 smoke run. No feature PR may carry them.
 
-### Pending migration approval — request-access queue
+### Onboarding completion migration
 
-`db/pending-migrations/0083_request_access_requests.sql` and its code are merged, but the migration is **not
-applied**. `/request-access` keeps the mailto fallback and the admin queue shows "not enabled" until it is.
+Migration 0083 backs the public form and review queue. Migration 0084 adds completion to the manual invitation handoff. Approved requests are visible to administrators before and after 0084. The **Mark onboarding complete** action appears when the completion columns are available. For existing approvals, confirm the invitation and assignment before recording completion.
 
-Do **not** move a migration into `db/migrations/` (or add it to `EXPECTED_MIGRATIONS`/`schema.sql`) before it is
-applied: the maintenance/write schema guard reads the expected ledger and returns `503 start_or_record`, stopping
-the five-minute tick. This happened on 2026-11-09 and was reverted by staging the file here.
-
-To apply it (one reviewed operation): move the file to `db/migrations/`, add the table to `src/server/db/schema.sql`
-and the ID to `EXPECTED_MIGRATIONS` in the same PR, run the approved forward migration against production, then
-deploy. Verify `/request-access` renders the form, submit one test request, approve it in Admin, delete the test row.
+1. Release the compatibility-only change from [PR #226](https://github.com/YNWAforever/kossilon-hub/pull/226). Verify that its build accepts the current ledger and the ledger with 0084. Record the resulting production Vercel deployment ID as the rollback target for the onboarding release.
+2. In an approved isolated rehearsal, verify the base schema, health and request queue. For an ordinary migration lineage use `db:migrate`. For the reconciled historical lineage, review a transaction containing only [0084](../../db/migrations/0084_request_access_onboarding_completion.sql) and its new ledger entry. Verify the existing release receipt and catalog first, use the shared schema advisory lock, and verify the new columns, constraint and indexes in the transaction. The ordinary migrator refuses the historical ledger.
+3. Verify that the approved record survives the upgrade, completion records the first administrator and time, and the write guard and maintenance run still succeed. Confirm both the rollout and rollback builds against the rehearsed catalog.
+4. Obtain authorization for the specific hosted migration and its release window. Use an approved direct database connection. After applying 0084, confirm maintenance, the public form and pending review, then check the new handoff with an approved synthetic request. Keep the schema and completion receipts if application rollback is needed.
 
 ## 4. Scheduler verification policy
 

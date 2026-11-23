@@ -72,4 +72,10 @@ it("does not render accountA's cached case or filenames for accountB's Forbidden
   expect(screen.queryByText("A private company")).toBeNull();
   await screen.findByRole("heading", { name: "未能讀取周年申報" });
   expect(state.docs).toHaveBeenCalledTimes(1);
+
+  state.cases.mockResolvedValueOnce(null);
+  await act(async () => screen.getByRole("button", { name: "重試" }).click());
+  await screen.findByRole("heading", { name: "找不到周年申報" });
+  expect(screen.queryByText("A private company")).toBeNull();
+  expect(state.docs).toHaveBeenCalledTimes(1);
 });

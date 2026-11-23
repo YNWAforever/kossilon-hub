@@ -176,6 +176,7 @@ const loadClientPortalDependencies = createServerOnlyFn(async (cursor?: string) 
     if (
       !position ||
       !parseEntityId(position.id) ||
+      position.dueDate.startsWith("0000") ||
       !z.iso.date().safeParse(position.dueDate).success
     ) {
       throw new Error("Invalid client portal page cursor.");

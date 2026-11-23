@@ -69,6 +69,9 @@ describe("RequestAccessForm", () => {
     fillRequiredFields();
     fireEvent.click(screen.getByRole("button", { name: "送出申請" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("暫時未能使用"));
+    expect(screen.getByRole("link", { name: "電郵公司管理員" }).getAttribute("href")).toMatch(
+      /^mailto:/,
+    );
   });
 
   it("renders in English", () => {

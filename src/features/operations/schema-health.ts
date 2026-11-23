@@ -76,6 +76,7 @@ export const EXPECTED_MIGRATIONS = [
   "0081_handoff_attempt_idempotency.sql",
   "0082_case_template_snapshots.sql",
   "0083_request_access_requests.sql",
+  "0084_request_access_onboarding_completion.sql",
 ] as const;
 
 export const ONBOARDING_COMPLETION_MIGRATION = "0084_request_access_onboarding_completion.sql";

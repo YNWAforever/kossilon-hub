@@ -84,6 +84,7 @@ function AdminPage() {
 function ProductionAdminConsole() {
   const { session, isCurrentUserAdmin } = useAuth();
   const { actor } = Route.useRouteContext();
+  const actorScope = JSON.stringify({ actor, sessionId: session?.id, role: session?.role });
 
   if (!isCurrentUserAdmin) {
     return (
@@ -114,10 +115,8 @@ function ProductionAdminConsole() {
 
   return (
     <div className="space-y-6">
-      <ProductionStaffAdmin
-        actorScope={JSON.stringify({ actor, sessionId: session?.id, role: session?.role })}
-      />
-      <RequestAccessQueue />
+      <ProductionStaffAdmin actorScope={actorScope} />
+      <RequestAccessQueue key={actorScope} actorScope={actorScope} />
       <IntegrationSetupPanel />
     </div>
   );

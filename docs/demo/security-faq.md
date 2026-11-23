@@ -16,10 +16,8 @@ payments and client collaboration into one case record with clear ownership.
   is enforced server-side, not only by hiding UI.
 - **Demo data:** the public demo uses fictional fixtures (`@kossilon.test`). No real client data is stored in the demo,
   and demo actions are read-only.
-- **Transport:** HTTPS with HSTS; strict content-security policy enforced, frame embedding denied, MIME sniffing blocked,
-  strict referrer policy and restricted browser permissions.
-- **Quality:** CI runs unit, database and browser journeys on every change; accessibility (WCAG A/AA) and dependency
-  audits are part of the pipeline; production deploys are followed by an automated smoke test.
+- **Transport.** Both deployments use HTTPS with HSTS and deny frame embedding. Production login enforces a Content Security Policy. The demo login uses the policy in report-only mode.
+- **Verification.** The release process includes unit and database tests, browser and accessibility checks, dependency audits and a check against the deployed revision.
 - **Recovery:** a restore-branch drill from production data has been executed and passed; database backups/restore
   procedures exist. Object-storage restore is documented but not yet exercised end-to-end.
 
@@ -44,9 +42,7 @@ No certification or formal compliance attestation is claimed here. We can descri
 security questionnaire as part of a pilot. Ask legal/owner before making any certification statement.
 
 **Which integrations are live?**
-The core workspace (cases, documents metadata, reminders, payments, roles, client visibility, operations/health) is live.
-Outbound email, WhatsApp/WOZTELL, document scanning and object-storage upload are configuration-dependent and are shown
-honestly as unconfigured until provider credentials are supplied.
+Production exposes deployment and scheduler health. Email reminders, WhatsApp delivery and document scanning depend on the firm's configuration and a successful acceptance check. The pilot agreement lists the channels and document workflows available to the firm.
 
 **Is WhatsApp part of the product?**
 The chase/inbox experience is designed; sending requires a configured WOZTELL channel and approved templates. It is not
