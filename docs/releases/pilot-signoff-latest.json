@@ -1,5 +1,5 @@
 {
-  "checkedAt": "2026-11-09T04:49:49.185Z",
+  "checkedAt": "2026-11-23T16:42:32.747Z",
   "mode": "read-only",
   "production": "https://kossilon-hub.vercel.app",
   "demo": "https://kossilon-hub-demo.vercel.app",
@@ -7,7 +7,7 @@
     {
       "name": "production-identity",
       "ok": true,
-      "detail": "status=200 sha=9d0a845eef1e env=production mode=production"
+      "detail": "status=200 sha=a34b27025e85 env=production mode=production"
     },
     {
       "name": "scheduler-and-maintenance",
@@ -17,12 +17,12 @@
     {
       "name": "login-security-headers",
       "ok": true,
-      "detail": "status=200 nosniff=true csp=true"
+      "detail": "status=200 nosniff=true csp=enforce"
     },
     {
       "name": "request-access-honest-state",
       "ok": true,
-      "detail": "status=200 fallback=true persisted-form=false"
+      "detail": "status=200 fallback=false persisted-form=true"
     },
     {
       "name": "capabilities-readable",
@@ -32,7 +32,7 @@
     {
       "name": "demo-fixture-identity",
       "ok": true,
-      "detail": "status=200 sha=9d0a845eef1e mode=demo"
+      "detail": "status=200 sha=a34b27025e85 mode=demo"
     }
   ],
   "passed": true,
@@ -40,8 +40,8 @@
     "FIRM_ID production slug approval",
     "EMAIL_FROM / RESEND_FROM sender approval",
     "WhatsApp (WOZTELL) scope and templates",
-    "Migration 0083 apply approval (request-access form + admin queue)",
     "Neon Auth invite wiring",
-    "Backup/restore drill (Neon credentials + approved target)"
+    "Backup/restore drill (Neon credentials + approved target)",
+    "Object-and-row restore drill receipt (file bytes plus database row)"
   ]
 }
