@@ -1,19 +1,19 @@
 {
-  "rehearsedAt": "2026-11-09T04:33:04.388Z",
+  "rehearsedAt": "2026-11-23T18:22:42.397Z",
   "mode": "read-only",
   "productionAlias": "https://kossilon-hub.vercel.app",
-  "currentSha": "b0af147077a347770298191cd4f37d14026fdafa",
+  "currentSha": "e12a4af42e38dae43d4deab393d6036ade57982b",
   "rollbackCandidate": {
-    "deploymentId": "dpl_CAKX9cRYJzAh1mGBPWBtAsKawZjC",
-    "sha": "6d34fa06942fff2f3771a2947eb0b9ec5d2fe575",
-    "url": "kossilon-ndz02jyjl-ynwaforevers-projects.vercel.app",
-    "created": "2026-11-09T04:02:31.374Z"
+    "deploymentId": "dpl_J5CR1hY34rBHXyjwJ4bnpbth4GcY",
+    "sha": "a34b27025e85bc56631e4b1e8b7ef038cdafc66d",
+    "url": "kossilon-6jho0kbnv-ynwaforevers-projects.vercel.app",
+    "created": "2026-11-23T16:41:57.268Z"
   },
   "checks": [
     {
       "name": "rollback-candidate-version",
       "ok": true,
-      "detail": "status=200 sha=6d34fa06942fff2f3771a2947eb0b9ec5d2fe575 expected=6d34fa06942fff2f3771a2947eb0b9ec5d2fe575"
+      "detail": "status=200 sha=a34b27025e85bc56631e4b1e8b7ef038cdafc66d expected=a34b27025e85bc56631e4b1e8b7ef038cdafc66d"
     },
     {
       "name": "rollback-candidate-health",
@@ -23,12 +23,12 @@
     {
       "name": "rollback-candidate-login-headers",
       "ok": true,
-      "detail": "status=200 nosniff=true csp=true"
+      "detail": "status=200 nosniff=true csp=enforce"
     },
     {
-      "name": "capability-pause-request-access",
+      "name": "request-access-honest-state",
       "ok": true,
-      "detail": "status=200 mailto=true form=false"
+      "detail": "status=200 fallback=false form=true"
     },
     {
       "name": "capability-status-readable",
@@ -38,7 +38,7 @@
     {
       "name": "rehearsal-is-read-only",
       "ok": true,
-      "detail": "no alias switch performed; current sha b0af147077a347770298191cd4f37d14026fdafa"
+      "detail": "no alias switch performed; current sha e12a4af42e38dae43d4deab393d6036ade57982b"
     }
   ],
   "passed": true
