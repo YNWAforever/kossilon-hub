@@ -10,6 +10,8 @@ Customer-safe. Send this with a pilot proposal so both sides start with the same
 - Deployment and scheduler health visible to the operator.
 - A defined set of cases agreed with you before the pilot starts.
 
+**Interface language.** The workspace itself is in Traditional Chinese. The public pages (marketing, sign-in, and the access request form) are available in Chinese and English. If your team works in English day to day, raise it before the pilot so the scope reflects what you would actually use rather than discovering it on day one.
+
 ## What it does not include, unless separately configured
 
 - Automated email or WhatsApp reminders. In the default configuration the workspace records what is due and the operator sends reminders through their own channels. Any automated channel is enabled only after a successful test send to a named recipient, and the pilot agreement names which channels are on.
