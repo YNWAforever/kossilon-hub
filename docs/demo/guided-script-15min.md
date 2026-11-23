@@ -30,7 +30,7 @@ Explain that Amy is using the staff preview. The demo offers three staff persona
 
 Summarise the case the prospect just saw, then ask which filing workflow they would try first with their own team. Capture the integration they would need and who would own the pilot.
 
-Share the [Chinese pilot request form](https://kossilon-hub.vercel.app/request-access) or the [English pilot request form](https://kossilon-hub.vercel.app/en/request-access). Explain who will follow up. Use the agreed feedback destination from the [outreach notes](feedback-and-outreach.md).
+Share the [Chinese pilot request form](https://kossilon-hub.vercel.app/request-access) or the [English pilot request form](https://kossilon-hub.vercel.app/en/request-access). Explain who will follow up. For feedback, send the five questions from the [outreach notes](feedback-and-outreach.md) in your same-day email and ask for a reply, which reaches the monitored support inbox.
 
 ## Common questions
 
@@ -41,5 +41,7 @@ Share the [Chinese pilot request form](https://kossilon-hub.vercel.app/request-a
 | Where is data stored?               | Production runs on Vercel with Neon Postgres. Confirm data residency and processing terms for the pilot.       |
 | How much does it cost?              | Pilot scope, limits and pricing are agreed in the follow-up conversation.                                      |
 | Can we import our filing list?      | Bring an anonymised sample to the pilot discussion so we can review the inputs and expected results together.  |
+
+If the prospect opens **今日工作**, **工作隊列** or **系統運作**, those three views read production-only data and show a "demo mode does not provide this data" notice. Say so plainly and return to the annual-return case, which is the part of the product the demo actually shows.
 
 Sign out after the call. Keep any prospect documents in your firm's approved channel.
