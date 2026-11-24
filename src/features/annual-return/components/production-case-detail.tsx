@@ -104,10 +104,7 @@ export function ProductionAnnualReturnCaseDetail(props: CaseDetailProps) {
   // endless loading state before showing the raw validation error.
   if (parseEntityId(props.caseId) === null) return <CaseNotFound returnTo={props.returnTo} />;
   return (
-    <CaseDetail
-      key={JSON.stringify([props.caseId, props.actorScope ?? "session"])}
-      {...props}
-    />
+    <CaseDetail key={JSON.stringify([props.caseId, props.actorScope ?? "session"])} {...props} />
   );
 }
 
@@ -919,8 +916,8 @@ function CaseDetail({
             <h2 className="text-base font-semibold">WhatsApp 提醒</h2>
             {!reminderChannelConfigured ? (
               <p className="mt-2 text-sm text-muted-foreground">
-                未設定 WhatsApp
-                頻道，系統唔會發出訊息。請用你哋自己嘅 WhatsApp 聯絡客戶，並喺案件備註記錄已提醒。
+                未設定 WhatsApp 頻道，系統唔會發出訊息。請用你哋自己嘅 WhatsApp
+                聯絡客戶，並喺案件備註記錄已提醒。
               </p>
             ) : (
               <div className="mt-3 space-y-2">
