@@ -3,6 +3,10 @@ import { createFileRoute, type SearchSchemaInput } from "@tanstack/react-router"
 import { DemoAnnualReturnCaseDetail } from "@/features/annual-return/components/demo-case-detail";
 import { ProductionAnnualReturnCaseDetail } from "@/features/annual-return/components/production-case-detail";
 import { caseReturnPath } from "@/features/annual-return/daily-view-state";
+import {
+  isWhatsAppCapabilityUnavailable,
+  useRuntimeCapabilities,
+} from "@/features/operations/use-runtime-capabilities";
 
 export const Route = createFileRoute("/annual-returns/$id")({
   head: () => ({ meta: [{ title: pageTitle("周年申報案件") }] }),
@@ -16,6 +20,8 @@ function AnnualReturnDetailRoute() {
   const { id } = Route.useParams();
   const { dataMode, actor } = Route.useRouteContext();
   const { returnTo } = Route.useSearch();
+  // Production only: the demo branch below never reaches this call.
+  const capability = useRuntimeCapabilities();
 
   return dataMode === "demo" ? (
     <DemoAnnualReturnCaseDetail caseId={id} />
@@ -24,6 +30,7 @@ function AnnualReturnDetailRoute() {
       caseId={id}
       returnTo={returnTo}
       actorScope={JSON.stringify(actor)}
+      reminderChannelConfigured={!isWhatsAppCapabilityUnavailable(capability)}
     />
   );
 }

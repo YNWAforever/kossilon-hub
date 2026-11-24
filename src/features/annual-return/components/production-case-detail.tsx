@@ -88,6 +88,14 @@ type CaseDetailProps = {
   caseId: string;
   returnTo?: string;
   actorScope?: string;
+  /**
+   * Whether an outbound WhatsApp channel exists. Queuing a reminder increments
+   * the case's sent counter and flips its status, so offering the control when
+   * nothing can carry the message records a reminder that never left the
+   * building. Defaults to configured so the demo and existing callers are
+   * unchanged; the production route supplies the real answer.
+   */
+  reminderChannelConfigured?: boolean;
 };
 
 export function ProductionAnnualReturnCaseDetail(props: CaseDetailProps) {
@@ -115,6 +123,7 @@ function CaseDetail({
   caseId,
   returnTo = "/annual-returns",
   actorScope = "session",
+  reminderChannelConfigured = true,
 }: CaseDetailProps) {
   const queryClient = useQueryClient();
   const actions = createProductionCaseActions(
@@ -905,41 +914,48 @@ function CaseDetail({
 
           <section>
             <h2 className="text-base font-semibold">WhatsApp 提醒</h2>
-            <div className="mt-3 space-y-2">
-              <Input
-                aria-label="提醒收件人姓名"
-                className="w-full"
-                placeholder="收件人姓名"
-                value={reminder.recipientName}
-                onChange={(event) => reminder.setRecipientName(event.target.value)}
-              />
-              <Input
-                aria-label="提醒電話號碼"
-                className="w-full"
-                placeholder="+852..."
-                value={reminder.recipientPhone}
-                onChange={(event) => reminder.setRecipientPhone(event.target.value)}
-              />
-              <Button
-                disabled={reminder.sendDisabled}
-                onClick={() => reminder.send()}
-                type="button"
-              >
-                <PendingIcon pending={reminder.pending} />
-                <Send aria-hidden className="h-4 w-4" />
-                發送提醒
-              </Button>
-              {reminder.showReconcile ? (
+            {!reminderChannelConfigured ? (
+              <p className="mt-2 text-sm text-muted-foreground">
+                未設定 WhatsApp 頻道，系統唔會發出訊息。請用你哋自己嘅 WhatsApp
+                聯絡客戶，並喺案件備註記錄已提醒。
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                <Input
+                  aria-label="提醒收件人姓名"
+                  className="w-full"
+                  placeholder="收件人姓名"
+                  value={reminder.recipientName}
+                  onChange={(event) => reminder.setRecipientName(event.target.value)}
+                />
+                <Input
+                  aria-label="提醒電話號碼"
+                  className="w-full"
+                  placeholder="+852..."
+                  value={reminder.recipientPhone}
+                  onChange={(event) => reminder.setRecipientPhone(event.target.value)}
+                />
                 <Button
+                  disabled={reminder.sendDisabled}
+                  onClick={() => reminder.send()}
                   type="button"
-                  disabled={reminder.reconciling}
-                  onClick={() => void reminder.reconcile()}
                 >
-                  核對提醒結果
+                  <PendingIcon pending={reminder.pending} />
+                  <Send aria-hidden className="h-4 w-4" />
+                  發送提醒
                 </Button>
-              ) : null}
-            </div>
-            {reminder.statusMessage ? (
+                {reminder.showReconcile ? (
+                  <Button
+                    type="button"
+                    disabled={reminder.reconciling}
+                    onClick={() => void reminder.reconcile()}
+                  >
+                    核對提醒結果
+                  </Button>
+                ) : null}
+              </div>
+            )}
+            {reminderChannelConfigured && reminder.statusMessage ? (
               <p role="status" className="mt-2 text-sm text-muted-foreground">
                 {reminder.statusMessage}
               </p>

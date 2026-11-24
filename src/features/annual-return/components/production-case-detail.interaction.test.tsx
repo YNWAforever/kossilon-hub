@@ -123,12 +123,17 @@ function renderDetail(
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   }),
+  options: { reminderChannelConfigured?: boolean } = {},
 ) {
   const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
   const rendered = render(
     <QueryClientProvider client={queryClient}>
-      <ProductionAnnualReturnCaseDetail caseId={caseId} returnTo={returnTo} />
+      <ProductionAnnualReturnCaseDetail
+        caseId={caseId}
+        returnTo={returnTo}
+        reminderChannelConfigured={options.reminderChannelConfigured}
+      />
     </QueryClientProvider>,
   );
 
@@ -258,6 +263,18 @@ describe("ProductionAnnualReturnCaseDetail", () => {
     expect(screen.getByLabelText("交件阻礙事項").textContent).toContain("未取得當前付款");
     expect(serverFns.updateAnnualReturnStatus).not.toHaveBeenCalled();
   });
+  it("does not offer a WhatsApp reminder when no channel can carry it", async () => {
+    renderDetail(undefined, undefined, { reminderChannelConfigured: false });
+
+    await screen.findByRole("heading", { name: "全宗案件" }).catch(async () => {
+      await screen.findByText("WhatsApp 提醒");
+    });
+
+    expect(screen.queryByRole("button", { name: "發送提醒" })).toBeNull();
+    expect(screen.queryByLabelText("提醒收件人姓名")).toBeNull();
+    expect(screen.getByText(/未設定 WhatsApp/)).toBeTruthy();
+  });
+
   it("clicks every production command with case-scoped payloads and refreshes cache", async () => {
     const { queryClient, invalidateSpy } = renderDetail();
     await screen.findByRole("heading", { name: "Acme Company Limited" });
