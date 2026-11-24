@@ -32,6 +32,7 @@ export default defineConfig({
     "audit-release-demo.spec.ts",
     "audit-persona-local.spec.ts",
     "continuation-reflow.spec.ts",
+    "demo-presenter-journey.spec.ts",
   ],
   fullyParallel: false,
   workers: 1,
