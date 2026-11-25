@@ -2,6 +2,8 @@
 
 Status: **runtime signed off; owner-gated items remain** (2026-11-09).
 
+Progress 2026-11-25: `FIRM_ID` and `EMAIL_FROM` are provisioned, `0084` is applied with the completion step verified live, WhatsApp is excluded from the pilot, and the object-storage scanner remains out of scope until configured. Still open: one real email delivery receipt, the invited-account exercise, the file-level restore drill, and the commercial terms and support commitments.
+
 This runbook is the checklist for the staff pilot. Re-check it with the read-only sign-off command before the
 pilot starts and after any risky deploy:
 
