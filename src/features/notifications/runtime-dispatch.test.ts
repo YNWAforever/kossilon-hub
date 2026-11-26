@@ -109,6 +109,7 @@ describe("runtime notification dispatch", () => {
       permanentlyFailed: 0,
       superseded: 0,
       sentButUnrecorded: 0,
+      staleSuperseded: 0,
       suppressedFixtureOrigin: 0,
     });
 
@@ -161,6 +162,7 @@ describe("runtime notification dispatch", () => {
       permanentlyFailed: 0,
       superseded: 0,
       sentButUnrecorded: 0,
+      staleSuperseded: 0,
       suppressedFixtureOrigin: 0,
     });
 
@@ -345,6 +347,7 @@ describe("runtime notification dispatch", () => {
       permanentlyFailed: 0,
       superseded: 0,
       sentButUnrecorded: 0,
+      staleSuperseded: 0,
       suppressedFixtureOrigin: 0,
     });
 
@@ -390,6 +393,7 @@ describe("runtime notification dispatch", () => {
       permanentlyFailed: 0,
       superseded: 0,
       sentButUnrecorded: 0,
+      staleSuperseded: 0,
       suppressedFixtureOrigin: 0,
     });
 
@@ -441,6 +445,7 @@ describe("runtime notification dispatch", () => {
       permanentlyFailed: 0,
       superseded: 0,
       sentButUnrecorded: 0,
+      staleSuperseded: 0,
       suppressedFixtureOrigin: 0,
     });
 
@@ -531,6 +536,7 @@ describe("dispatchDueNotificationsForActor", () => {
       permanentlyFailed: 0,
       superseded: 0,
       sentButUnrecorded: 0,
+      staleSuperseded: 0,
       suppressedFixtureOrigin: 0,
     };
     const dispatch = vi.fn(async () => summary);
