@@ -114,6 +114,11 @@ export type DispatchSummary = {
   /** Claims another run reclaimed and finished first, so this run did not record them. */
   superseded: number;
   /**
+   * Queued messages so old that sending them would mislead, settled instead of
+   * delivered. Counted separately so a quiet run and a purge do not look alike.
+   */
+  staleSuperseded?: number;
+  /**
    * The provider accepted the message and the database write that records it
    * failed.
    *
@@ -133,12 +138,26 @@ export type DispatchSummary = {
   suppressedFixtureOrigin: number;
 };
 
+/** How old a queued notification may be before it is no longer worth sending. */
+export const STALE_NOTIFICATION_AFTER_DAYS = 7;
+
+/** ISO cutoff for the staleness sweep: anything created before this is stale. */
+export function staleNotificationCutoff(now: string, days = STALE_NOTIFICATION_AFTER_DAYS): string {
+  return new Date(new Date(now).getTime() - days * 86_400_000).toISOString();
+}
+
 export type NotificationOutboxRepository = {
   /**
    * Cancels queued notifications belonging to fixture-origin companies, so a
    * fixture replay cannot message a real recipient. Called before every claim.
    */
   cancelFixtureOriginNotifications(now: string): Promise<{ cancelled: number }>;
+  /**
+   * Settles queued notifications that have waited so long they are no longer
+   * news. Optional so existing fakes keep compiling; the dispatch path
+   * feature-detects it.
+   */
+  supersedeStaleNotifications?(now: string, olderThan: string): Promise<{ superseded: number }>;
   enqueue(input: EnqueueNotificationInput): Promise<NotificationOutboxRecord>;
   claimDue(now: string, limit: number): Promise<NotificationOutboxRecord[]>;
   /**

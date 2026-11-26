@@ -13,6 +13,7 @@ import type { ResendConfig } from "@/server/runtime-env";
 import { createLocalNotificationTransport } from "./local-transport";
 import { createResendNotificationTransport } from "./resend-transport";
 import { createSimulatedNotificationTransport } from "./simulated-transport";
+import { staleNotificationCutoff } from "./types";
 import {
   notificationPayload,
   type DispatchSummary,
@@ -102,6 +103,14 @@ export function createNotificationDispatcher(
       // claimed row, because a claimed row is one transport failure away from
       // being retried at a real recipient.
       const suppressed = await repository.cancelFixtureOriginNotifications(now);
+      // Before the claim, for the same reason as the fixture sweep: a row this
+      // stale must not be claimed, because claiming is one provider call away
+      // from emailing last week's alarm. Failure here must not block delivery of
+      // current rows, so a repository that cannot sweep simply does not.
+      const stale = (await repository.supersedeStaleNotifications?.(
+        now,
+        staleNotificationCutoff(now),
+      )) ?? { superseded: 0 };
       const due = await repository.claimDue(now, limit);
       const summary: DispatchSummary = {
         claimed: due.length,
@@ -111,6 +120,7 @@ export function createNotificationDispatcher(
         superseded: 0,
         sentButUnrecorded: 0,
         suppressedFixtureOrigin: suppressed.cancelled,
+        staleSuperseded: stale.superseded,
       };
       for (const notification of due) {
         // Every terminal write is fenced on the attempt_count this claim saw. A
