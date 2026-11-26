@@ -116,6 +116,43 @@ describe("/api/health", () => {
     expect(text).not.toContain("secret");
   });
 
+  it("names an exhausted quota instead of one opaque failure", async () => {
+    const quotaError = Object.assign(new Error("quota"), { code: "53000" });
+    const response = await createHealthHttpHandler({
+      now: () => new Date(NOW),
+      readMaintenance: async () => {
+        throw quotaError;
+      },
+    })(new Request("https://app.test/api/health"));
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      error: "health-unavailable",
+      reason: "database-quota-exceeded",
+    });
+  });
+
+  it("separates connection failures from quota and from unknown causes", async () => {
+    const reasonFor = async (error: unknown) => {
+      const response = await createHealthHttpHandler({
+        now: () => new Date(NOW),
+        readMaintenance: async () => {
+          throw error;
+        },
+      })(new Request("https://app.test/api/health"));
+      return (await response.json()).reason;
+    };
+
+    expect(await reasonFor(Object.assign(new Error("x"), { code: "53300" }))).toBe(
+      "database-connection-refused",
+    );
+    expect(await reasonFor(Object.assign(new Error("x"), { code: "08006" }))).toBe(
+      "database-connection-refused",
+    );
+    expect(await reasonFor(new Error("mystery"))).toBe("database-unavailable");
+  });
+
   it("only answers GET", async () => {
     const response = await handler()(
       new Request("https://app.test/api/health", { method: "POST" }),
