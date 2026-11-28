@@ -46,6 +46,16 @@ export function classifyAuthFailure(error: unknown): AuthIssue {
   if (status === 401 || message.startsWith("Unauthorized:")) {
     return { kind: "unauthenticated", message: "登入連結已過期或會話已失效，請重新登入。" };
   }
+  // A provider quota refusal is not transient, and "retry" is the one piece of
+  // advice that cannot work: it lasted three days the first time it happened.
+  // Neon answers with HTTP 402 and the message below, and the auth proxy passes
+  // both through, so the reader is told what actually happened and who can fix it.
+  if (status === 402 || /quota/i.test(message)) {
+    return {
+      kind: "service",
+      message: "工作空間已達服務用量上限，暫時未能登入。請聯絡管理員處理。",
+    };
+  }
   return { kind: "service", message: "登入服務暫時無法使用，請重試。" };
 }
 
