@@ -62,6 +62,35 @@ Only platform-verified cron invocations count as evidence. A manual `curl` canno
 A failing smoke or health check opens/updates the `ops-alert` GitHub issue; close it only after the next two ticks are
 healthy.
 
+## When the database refuses queries
+
+Observed 27 November 2026: `/api/health` returned 503, every data screen failed, and the database itself answered
+`53000 insufficient_resources` — *"Your account or project has exceeded the quota."*
+
+This is a billing-period exhaustion, not a fault. It took production down until the plan allowance resets.
+
+**How to tell it apart.** After the health-reason change lands, the 503 carries `"reason": "database-quota-exceeded"`.
+Before that, check the provider directly: Neon returns **HTTP 402** with `code: "GENERIC_QUOTA_EXCEEDED"`, and the auth
+proxy passes both through, so the browser console shows 402 while users see a sign-in failure.
+
+**Why it happens here.** The production endpoint carries `suspend_timeout_seconds: 0`, so the compute never suspends
+once awake, and `/api/cron/maintenance` wakes it every five minutes. An always-on endpoint consumes wall-clock time —
+roughly 186 compute-hours in a 31-day month at the minimum compute size. That is the order of a small plan's monthly
+allowance, so the wall arrives near the end of the period rather than at random.
+
+**Actions, fastest first.**
+
+1. Upgrade the plan or add compute; service resumes without a deploy once the allowance exists.
+2. Or wait for `quota_reset_at`, which Neon reports per project.
+3. After recovery, set `suspend_timeout_seconds` to a few minutes on the production endpoint. The resume cost is a
+   fraction of a second; the saving is nearly the whole month's idle burn. This is a Neon console or API change.
+4. If the tick cadence is ever revisited, remember the health check treats a gap over 600 seconds as `stale`. A longer
+   schedule without raising that tolerance would make a healthy deployment look dead.
+
+**Monitoring gap to know about.** A 503 is what opens the `ops-alert` issue, and that alert runs in GitHub Actions. If
+Actions is refusing to start jobs for billing reasons, no alert fires for a database outage. Check `/api/health` by hand
+whenever Actions has been failing, and do not read silence as health.
+
 ## Pausing a capability
 
 Pause provider capabilities through their bindings. Preserve application records and migration history during a pause.
