@@ -167,6 +167,20 @@ export type NotificationOutboxRepository = {
    */
   cancelFixtureOriginNotifications(now: string): Promise<{ cancelled: number }>;
   /**
+   * Settles a queued notification that has waited so long it is no longer news.
+   *
+   * `claimDue` takes any pending row whose `next_attempt_at` has passed, with no
+   * upper bound on age. That is fine while a dispatcher runs every few minutes,
+   * and wrong the moment one does not: production sat with four pending SLA
+   * alerts for two months, and enabling dispatch would have delivered them as if
+   * they described that morning's work. A backlog must not become a burst of
+   * obsolete messages the first time delivery resumes.
+   *
+   * Optional so existing repository fakes keep compiling; the dispatch path
+   * feature-detects it.
+   */
+  supersedeStaleNotifications?(now: string, olderThan: string): Promise<{ superseded: number }>;
+  /**
    * Records that a transport call is about to be made, before it is made, so a
    * dispatch with no recorded outcome can never be silently re-sent.
    *
@@ -341,6 +355,26 @@ export function createNotificationOutboxRepository(
         returning id
       `;
       return { cancelled: rows.length };
+    },
+    async supersedeStaleNotifications(now, olderThan) {
+      const rows = await sql<{ id: string }[]>`
+        update notification_outbox
+        -- 'cancelled' rather than 'failed': nothing went wrong, the message
+        -- simply stopped being worth sending. claimDue takes 'pending' and
+        -- 'failed', so this settles the row permanently.
+        set status = 'cancelled', updated_at = now(),
+          last_error_code = 'stale-superseded'
+        where status in ('pending', 'failed')
+          -- Same reason as the fixture-origin sweep above: a redacted row must
+          -- keep last_error_code null or the retention constraint throws, and
+          -- this runs at the head of the dispatch path where one throw would
+          -- fail the pass forever.
+          and redacted_at is null
+          and next_attempt_at <= ${now}
+          and created_at < ${olderThan}
+        returning id
+      `;
+      return { superseded: rows.length };
     },
     /**
      * Records that a transport call is about to be made, before it is made.

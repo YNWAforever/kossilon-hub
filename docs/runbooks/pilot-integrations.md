@@ -38,15 +38,17 @@ These values are deployment configuration, not documentation. They are **not** i
 
 | Binding                      | Needed value                                                                                   | Status                                                                                                   |
 | ---------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `FIRM_ID`                    | Deployment-level firm slug (format `^[a-z0-9][a-z0-9-]{1,62}$`; demo uses `kossilon-demo`)     | **Owner to confirm production slug.** Setting it is a production env change requiring explicit approval. |
-| `EMAIL_FROM` / `RESEND_FROM` | Verified sender address on the firm's email domain                                             | **Owner to choose.** Then set with approval and verify one real send.                                    |
-| WOZTELL bindings             | `WOZTELL_API_BASE_URL`, `WOZTELL_ACCESS_TOKEN`, `WOZTELL_CHANNEL_ID`, `WOZTELL_WEBHOOK_SECRET` | Deferred with the WhatsApp capability; only after template approval.                                     |
+| `FIRM_ID`                    | Deployment-level firm slug (format `^[a-z0-9][a-z0-9-]{1,62}$`; demo uses `kossilon-demo`)     | **Applied 2026-11-25: `kossilon`.** `/api/capabilities` reports the firm identity configured. |
+| `EMAIL_FROM` / `RESEND_FROM` | Verified sender address on the firm's email domain                                             | **Applied 2026-11-25: `noreply@fimmick.com`.** Domain verified independently through public DNS (DKIM key published, `send.fimmick.com` on Resend's SES endpoint, DMARC `p=reject`). **Delivery receipt still outstanding**: one real send with a recipient confirming arrival. |
+| WOZTELL bindings             | `WOZTELL_API_BASE_URL`, `WOZTELL_ACCESS_TOKEN`, `WOZTELL_CHANNEL_ID`, `WOZTELL_WEBHOOK_SECRET` | **Excluded from the pilot (2026-11-25).** Reminders stay manual. Do not describe WhatsApp as live in any offer; enabling it needs bindings, approved templates, and a dispatch decision below. |
 | `DOCUMENTS_BUCKET`           | Optional on Vercel/Node when the `R2_*` S3 trio is set (per `firm-deployment.md`)              | R2 path already satisfies document storage; keep as-is unless a Workers binding is used.                 |
 
 Approval rule: production env changes are their own reviewed operation, followed by a deploy and the post-deploy
 smoke run. No feature PR may carry them.
 
 ### Onboarding completion migration
+
+**Status 2026-11-25: applied and verified.** `0084` was rehearsed on a throwaway copy of production, applied in its own locked transaction, and exercised live: an approved request appeared under awaiting-onboarding, completion recorded the first administrator without a later overwrite, and completing a pending request was refused. The ledger now ends at `0084` with 68 rows, and the deployed build accepts that catalog, so an application rollback does not need to reverse the schema. The steps below are retained as the procedure and as the record of what was required.
 
 Migration 0083 backs the public form and review queue. Migration 0084 adds completion to the manual invitation handoff. Approved requests are visible to administrators before and after 0084. The **Mark onboarding complete** action appears when the completion columns are available. For existing approvals, confirm the invitation and assignment before recording completion.
 

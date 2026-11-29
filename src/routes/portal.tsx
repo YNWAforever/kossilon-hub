@@ -303,6 +303,7 @@ function PortalRoute() {
                 action={action}
                 caseItem={selectedCase}
                 isReadOnly={isReadOnly}
+                formalUploadReady={isUuid(selectedCase.clientId) && isUuid(selectedCase.id)}
                 onWarning={setWarning}
               />
             ))}
@@ -354,11 +355,13 @@ function PortalActionRow({
   action,
   caseItem,
   isReadOnly,
+  formalUploadReady,
   onWarning,
 }: {
   action: ClientPortalRequiredAction;
   caseItem: AnnualReturnCase;
   isReadOnly: boolean;
+  formalUploadReady: boolean;
   onWarning: (warning: string | undefined) => void;
 }) {
   const primaryDisabled = action.status !== "open" || (action.kind !== "receipt" && isReadOnly);
@@ -379,12 +382,20 @@ function PortalActionRow({
     onWarning(undefined);
 
     if (action.kind === "document") {
-      onWarning("請使用下方的正式文件上載功能提交此檔案。");
+      onWarning(
+        formalUploadReady
+          ? "請使用下方的正式文件上載功能提交此檔案。"
+          : "此示範案件尚未連接正式的公司及案件 ID。",
+      );
       return;
     }
 
     if (action.kind === "payment-proof" && action.paymentProofAction) {
-      onWarning("請使用正式文件上載功能提交私人證明檔案。");
+      onWarning(
+        formalUploadReady
+          ? "請使用正式文件上載功能提交私人證明檔案。"
+          : "此示範案件尚未連接正式的公司及案件 ID。",
+      );
       return;
     }
 

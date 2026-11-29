@@ -71,7 +71,11 @@ vi.mock("../features/work-items/server-fns", async (importOriginal) => ({
 }));
 
 import { routeTree } from "../routeTree.gen";
-import { resetAnnualReturnCasesForTest } from "../lib/annual-return-store";
+import {
+  getAnnualReturnCases,
+  isOpenPastDue,
+  resetAnnualReturnCasesForTest,
+} from "../lib/annual-return-store";
 import { resetClientPortalStoreForTest } from "../lib/client-portal-store";
 
 async function renderRoute(pathname: string, dataMode: "demo" | "production") {
@@ -141,6 +145,39 @@ describe("annual returns route across data modes", () => {
 
     expect(html).toContain("搜尋公司或聯絡人");
     expect(html).toContain("Delta Bloom Ventures Limited");
+  });
+
+  it("honours overdueOnly on the demo board without selecting the urgent chip", async () => {
+    const cases = getAnnualReturnCases();
+    const overdue = cases.filter((caseItem) => isOpenPastDue(caseItem));
+    const others = cases.filter((caseItem) => !isOpenPastDue(caseItem));
+    expect(overdue.length).toBeGreaterThan(0);
+    expect(others.length).toBeGreaterThan(0);
+
+    const html = (await renderRoute("/annual-returns?overdueOnly=true", "demo")).replaceAll(
+      "<!-- -->",
+      "",
+    );
+
+    for (const caseItem of overdue) expect(html).toContain(caseItem.companyName);
+    for (const caseItem of others) expect(html).not.toContain(caseItem.companyName);
+    expect(html).toMatch(
+      new RegExp(
+        `已逾期</p>[\\s\\S]*?<p class="mt-3 text-3xl font-semibold">${overdue.length}</p>`,
+      ),
+    );
+    expect(html).toContain("只顯示已逾期");
+    expect(html).toMatch(/type="checkbox"[^>]*checked/);
+    const urgent = html.match(/<button\b[^>]*>緊急<\/button>/)?.[0] ?? "";
+    expect(urgent).toContain('aria-pressed="false"');
+  });
+
+  it("checks the production overdue control from the same search param", async () => {
+    const html = await renderRoute("/annual-returns?overdueOnly=true", "production");
+
+    expect(html).toContain("只顯示已逾期");
+    expect(html).toMatch(/type="checkbox"[^>]*checked/);
+    expect(html).not.toContain("搜尋公司或聯絡人");
   });
 
   it("shows the New case action in production mode", async () => {

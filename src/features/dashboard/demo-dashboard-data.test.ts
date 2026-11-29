@@ -145,6 +145,35 @@ describe("demoDashboardMetrics", () => {
     ],
   };
 
+  it("does not count the same case as overdue and due soon across Hong Kong midnight", () => {
+    // 16:00Z is 00:00 the next day in Hong Kong. The local calendar day is still the 4th.
+    const today = new Date("2026-07-04T16:00:00.000Z");
+    const yesterday = demoDashboardMetrics(
+      [{ ...openCase, id: "boundary", dueDate: "2026-07-04" }],
+      today,
+    );
+    const todayCase = demoDashboardMetrics(
+      [{ ...openCase, id: "boundary", dueDate: "2026-07-05" }],
+      today,
+    );
+
+    expect(yesterday).toMatchObject({ overdueCases: 1, dueIn7: 0, dueIn30: 0 });
+    expect(todayCase).toMatchObject({ overdueCases: 0, dueIn7: 1, dueIn30: 1 });
+  });
+
+  it("counts a past-due ready-to-file case and skips a filed one", () => {
+    const metrics = demoDashboardMetrics(
+      [
+        { ...openCase, id: "ready", status: "ready-to-file", dueDate: "2026-06-01" },
+        { ...openCase, id: "filed", status: "filed", dueDate: "2026-06-01" },
+      ],
+      TODAY,
+    );
+
+    expect(metrics.overdueCases).toBe(1);
+    expect(metrics.overdue).toBe(1);
+  });
+
   it("counts deadline windows, missing required evidence, and unpaid cases", () => {
     const metrics = demoDashboardMetrics(
       [

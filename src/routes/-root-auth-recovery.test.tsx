@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState, type ComponentType } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { classifyAuthFailure } from "@/features/auth/auth-context-neon";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { AuthSession } from "@/features/auth/session";
 
@@ -82,6 +83,27 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+});
+
+describe("auth failure classification", () => {
+  it("tells a quota refusal apart from a transient outage", () => {
+    const quota = classifyAuthFailure(
+      Object.assign(new Error("Your account or project has exceeded the quota."), { status: 402 }),
+    );
+    expect(quota.kind).toBe("service");
+    expect(quota.message).toContain("用量上限");
+    expect(quota.message).not.toContain("重試");
+
+    const byCodeOnly = classifyAuthFailure(
+      new Error(
+        "Your account or project has exceeded the quota. Upgrade your plan to increase limits.",
+      ),
+    );
+    expect(byCodeOnly.message).toContain("用量上限");
+
+    const transient = classifyAuthFailure(new Error("network down"));
+    expect(transient.message).toContain("重試");
+  });
 });
 
 describe("verified root auth recovery", () => {
