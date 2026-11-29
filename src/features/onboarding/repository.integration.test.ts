@@ -28,6 +28,7 @@ describe.skipIf(!url)("request access handoff", () => {
           ...EXPECTED_MIGRATIONS.filter((id) => id < "0034"),
           ...HISTORICAL_MIGRATIONS,
           "0083_request_access_requests.sql",
+          "0085_proactive_scheduler_jobs.sql",
         ];
         await tx`insert into pg_temp.schema_migrations select unnest(${historicalIds}::text[])`;
         await tx`insert into pg_temp.schema_release_receipts (id, payload_sha256) values (${HISTORICAL_RELEASE_RECEIPT.id}, ${HISTORICAL_RELEASE_RECEIPT.payloadSha256})`;
