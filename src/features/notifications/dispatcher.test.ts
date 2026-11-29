@@ -64,6 +64,24 @@ function repository(rows: NotificationOutboxRecord[]): NotificationOutboxReposit
  * guessing. The escalation belongs to a human.
  */
 describe("a dispatch whose outcome is unknown is never re-sent", () => {
+  it("settles messages too old to be news before claiming anything", async () => {
+    const repo = repository([]);
+    const sweep = vi.fn(async () => ({ superseded: 2 }));
+    const claim = vi.mocked(repo.claimDue);
+    vi.mocked(repo).supersedeStaleNotifications = sweep;
+
+    const summary = await createNotificationDispatcher(
+      repo,
+      createLocalNotificationTransport(),
+    ).dispatchDue("2026-10-01T00:00:00.000Z");
+
+    expect(sweep).toHaveBeenCalledWith("2026-10-01T00:00:00.000Z", "2026-09-24T00:00:00.000Z");
+    // Before the claim: a stale row must never become a claimable row.
+    expect(sweep.mock.invocationCallOrder[0]).toBeLessThan(claim.mock.invocationCallOrder[0]);
+    expect(summary.staleSuperseded).toBe(2);
+    expect(summary.claimed).toBe(0);
+  });
+
   it("exhausts an explicitly unknown transport outcome without scheduling another send", async () => {
     const repo = repository([notification()]);
     const transport: NotificationTransport = {
