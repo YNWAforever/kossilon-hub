@@ -2,6 +2,8 @@
 
 Status: **runtime signed off; owner-gated items remain** (2026-11-09).
 
+Progress 2026-11-25: `FIRM_ID` and `EMAIL_FROM` are provisioned, `0084` is applied with the completion step verified live, WhatsApp is excluded from the pilot, and the object-storage scanner remains out of scope until configured. Still open: one real email delivery receipt, the invited-account exercise, the file-level restore drill, and the commercial terms and support commitments.
+
 This runbook is the checklist for the staff pilot. Re-check it with the read-only sign-off command before the
 pilot starts and after any risky deploy:
 
@@ -59,6 +61,40 @@ checks and opens an `ops-alert` issue if production is running an older commit.
 Only platform-verified cron invocations count as evidence. A manual `curl` cannot make a dead cron look alive.
 A failing smoke or health check opens/updates the `ops-alert` GitHub issue; close it only after the next two ticks are
 healthy.
+
+## When the database refuses queries
+
+Observed 27 November 2026: `/api/health` returned 503, every data screen failed, and the database itself answered
+`53000 insufficient_resources` — *"Your account or project has exceeded the quota."*
+
+This is a billing-period exhaustion, not a fault. It took production down until the plan allowance resets.
+
+**How to tell it apart.** After the health-reason change lands, the 503 carries `"reason": "database-quota-exceeded"`.
+Before that, check the provider directly: Neon returns **HTTP 402** with `code: "GENERIC_QUOTA_EXCEEDED"`, and the auth
+proxy passes both through, so the browser console shows 402 while users see a sign-in failure.
+
+**Why it happens here.** Neon's free-plan allowances are **per organisation, shared by every project in it** — and this
+organisation holds ten projects, the free cap. Measured on 28 November, the production project itself had used about 110
+compute-hours and 417 active hours over its lifetime, which is below a free allowance on its own. So the budget is being
+consumed collectively, and a busy side project removes production's compute just as effectively as our own.
+
+The production endpoint's `suspend_timeout_seconds: 0` makes this worse rather than causing it: an endpoint that never
+suspends is the most expensive way to run a five-minute maintenance tick, and it competes with every other project for
+the same allowance.
+
+**Actions, fastest first.**
+
+1. Upgrade the organisation out of the free tier, or remove the projects that are drawing on the shared allowance.
+   Service resumes without a deploy once the allowance exists.
+2. Or wait for `quota_reset_at`, which Neon reports per project.
+3. After recovery, set `suspend_timeout_seconds` to a few minutes on the production endpoint. The resume cost is a
+   fraction of a second; the saving is nearly the whole month's idle burn. This is a Neon console or API change.
+4. If the tick cadence is ever revisited, remember the health check treats a gap over 600 seconds as `stale`. A longer
+   schedule without raising that tolerance would make a healthy deployment look dead.
+
+**Monitoring gap to know about.** A 503 is what opens the `ops-alert` issue, and that alert runs in GitHub Actions. If
+Actions is refusing to start jobs for billing reasons, no alert fires for a database outage. Check `/api/health` by hand
+whenever Actions has been failing, and do not read silence as health.
 
 ## Pausing a capability
 
