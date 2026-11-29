@@ -17,7 +17,7 @@ import { StatusPill } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { administratorMailto } from "@/features/auth/administrator-contact";
-import { useAuth } from "@/features/auth/auth-context-neon";
+import { classifyAuthFailure, useAuth } from "@/features/auth/auth-context-neon";
 import { authMethodsFor } from "@/features/auth/auth-methods";
 import { roleLabel } from "@/features/auth/role-labels";
 import {
@@ -217,10 +217,10 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
     try {
       const result = await retrySession();
       setError(result.ok ? null : result.error);
-    } catch {
-      setError(
-        t("The sign-in service is unavailable. Please retry.", "登入服務暫時無法使用，請重試。"),
-      );
+    } catch (error) {
+      // One classifier for every auth failure path, so a quota refusal reads the
+      // same here as it does during the root guard's check.
+      setError(classifyAuthFailure(error).message);
     } finally {
       setIsSubmitting(false);
     }
