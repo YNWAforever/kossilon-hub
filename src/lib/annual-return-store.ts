@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { clients, daysUntil, findEnquiryForClient } from "./app-data";
+import { hongKongBusinessDate } from "./hong-kong-time";
 
 export type AnnualReturnStatus =
   | "preparing"
@@ -196,15 +197,16 @@ function daysUntilDate(date: string, today = new Date()): number {
 
 /**
  * The production overdueOnly predicate: still open, and the filing date is
- * before today. Ready-to-file is still open, so a past-due ready case counts.
- * getRiskLevel reports that case as ready-to-file instead, which is a display
- * rank, not this filter.
+ * before the Hong Kong business date. Ready-to-file is still open, so a
+ * past-due ready case counts. getRiskLevel reports that case as ready-to-file
+ * instead, which is a display rank, not this filter. Local midnight is not
+ * the comparison: Hong Kong is UTC+8, so 16:00Z is already the next firm day.
  */
 export function isOpenPastDue(
   caseItem: { status: AnnualReturnStatus; dueDate: string },
   today = new Date(),
 ): boolean {
-  return caseItem.status !== "filed" && daysUntilDate(caseItem.dueDate, today) < 0;
+  return caseItem.status !== "filed" && caseItem.dueDate < hongKongBusinessDate(today);
 }
 
 function requiredDocumentsReceived(caseItem: AnnualReturnCase): boolean {

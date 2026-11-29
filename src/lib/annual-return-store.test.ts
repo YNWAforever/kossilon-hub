@@ -14,6 +14,7 @@ import {
   getPacketStatus,
   getReadinessScore,
   getRiskLevel,
+  isOpenPastDue,
   resetAnnualReturnCasesForTest,
   type AnnualReturnCase,
 } from "./annual-return-store";
@@ -77,6 +78,15 @@ const baseCase: AnnualReturnCase = {
 describe("annual return derived helpers", () => {
   it("prioritizes overdue risk before blocker risk", () => {
     expect(getRiskLevel(baseCase, new Date("2026-07-20T00:00:00"))).toBe("overdue");
+  });
+
+  it("counts a past-due ready-to-file case on the Hong Kong day, not the local clock", () => {
+    // 16:00Z is 00:00 the next day in Hong Kong. The local calendar day is still the 4th.
+    const today = new Date("2026-07-04T16:00:00.000Z");
+
+    expect(isOpenPastDue({ status: "ready-to-file", dueDate: "2026-07-04" }, today)).toBe(true);
+    expect(isOpenPastDue({ status: "ready-to-file", dueDate: "2026-07-05" }, today)).toBe(false);
+    expect(isOpenPastDue({ status: "filed", dueDate: "2026-07-04" }, today)).toBe(false);
   });
 
   it("calculates readiness from documents, payment, signatures, checklist, and review", () => {

@@ -83,6 +83,9 @@ function DemoAnnualReturnCommandCenter({
   const [owner, setOwner] = useState("all");
 
   const metrics = getCaseMetrics(cases);
+  // The risk tile used to call a past-due ready-to-file case "可遞交" only.
+  // The dashboard count and this filter both still call it overdue.
+  const overdueCount = cases.filter((caseItem) => isOpenPastDue(caseItem)).length;
   const owners = Array.from(new Set(cases.map((caseItem) => caseItem.owner))).sort();
 
   const visibleCases = useMemo(() => {
@@ -138,7 +141,7 @@ function DemoAnnualReturnCommandCenter({
       />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
-        <Metric label="已逾期" value={metrics.overdue} tone="red" />
+        <Metric label="已逾期" value={overdueCount} tone="red" />
         <Metric label="即將到期" value={metrics.dueSoon} tone="orange" />
         <Metric label="受阻" value={metrics.blocked} tone="yellow" />
         <Metric label="可遞交" value={metrics.readyToFile} tone="green" />

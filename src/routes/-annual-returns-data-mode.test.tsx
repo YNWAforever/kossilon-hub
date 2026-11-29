@@ -161,6 +161,11 @@ describe("annual returns route across data modes", () => {
 
     for (const caseItem of overdue) expect(html).toContain(caseItem.companyName);
     for (const caseItem of others) expect(html).not.toContain(caseItem.companyName);
+    expect(html).toMatch(
+      new RegExp(
+        `已逾期</p>[\\s\\S]*?<p class="mt-3 text-3xl font-semibold">${overdue.length}</p>`,
+      ),
+    );
     expect(html).toContain("只顯示已逾期");
     expect(html).toMatch(/type="checkbox"[^>]*checked/);
     const urgent = html.match(/<button\b[^>]*>緊急<\/button>/)?.[0] ?? "";
