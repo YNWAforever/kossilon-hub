@@ -492,6 +492,25 @@ export type AnnualReturnRepository = {
   assertCanMutateCase(caseId: string, actorId: string, action: AnnualReturnAction): Promise<void>;
   /** A Hong Kong business date (YYYY-MM-DD); a full ISO instant is normalised to one. */
   evaluateReminders(businessDateOrInstant?: string): Promise<{ sent: number; skipped: number }>;
+  /**
+   * What the reminder sweep would consider on this business date, without
+   * writing anything.
+   *
+   * The live scheduler has never run this sweep, so the first tick after it is
+   * enabled meets a backlog of eligible cases rather than a day's trickle. That
+   * number has to be known before anyone decides to enable sending, and the only
+   * alternative was to enable it and watch.
+   *
+   * This is an upper bound, not a promise. The sweep additionally skips a case
+   * whose required documents have all arrived, one with no primary contact, and
+   * one whose channel cannot be reached -- each of which needs the per-case work
+   * this query deliberately does not do. It answers "how many clients could be
+   * written to", which is the decision the number is for.
+   */
+  previewReminderSweep(businessDateOrInstant?: string): Promise<{
+    candidates: number;
+    byMilestone: Record<ReminderMilestone, number>;
+  }>;
   updateStatus(
     caseId: string,
     nextStatus: AnnualReturnStatus,
@@ -2634,6 +2653,52 @@ export function createAnnualReturnRepository(
     return { retracted };
   }
 
+  async function previewReminderSweep(
+    businessDateOrInstant: string = readToday(),
+  ): Promise<{ candidates: number; byMilestone: Record<ReminderMilestone, number> }> {
+    // Same business-date normalisation as the sweep: a raw cron instant after
+    // 16:00Z is already tomorrow in Hong Kong, and a preview that disagreed with
+    // the sweep about the date would be worse than no preview.
+    const now = toHongKongBusinessDate(businessDateOrInstant);
+    const rows = await sql<{ id: string; filing_due_date: string | Date }[]>`
+      select arc.id, arc.filing_due_date
+      from annual_return_cases arc
+      -- data_origin lives on the company, not the case; the sweep reads it from
+      -- its locked join for the same reason it is filtered here.
+      join companies c on c.id = arc.company_id
+      where arc.current_status not in ('Filed', 'Completed')
+        and c.data_origin <> 'historical'
+      order by arc.filing_due_date asc
+      limit ${REMINDER_SWEEP_SCAN_LIMIT}
+    `;
+    if (rows.length === 0) {
+      return { candidates: 0, byMilestone: { "1_month": 0, "2_week": 0, "1_week": 0 } };
+    }
+    const fired = await sql<{ case_id: string; milestone: ReminderMilestone }[]>`
+      select case_id, milestone from annual_return_reminder_events
+      where case_id = any(${sql.array(rows.map((row) => row.id))}::uuid[])
+    `;
+    const firedByCase = new Map<string, ReminderMilestone[]>();
+    for (const row of fired) {
+      const list = firedByCase.get(row.case_id) ?? [];
+      list.push(row.milestone);
+      firedByCase.set(row.case_id, list);
+    }
+    const byMilestone: Record<ReminderMilestone, number> = {
+      "1_month": 0,
+      "2_week": 0,
+      "1_week": 0,
+    };
+    let candidates = 0;
+    for (const row of rows) {
+      const due = dueMilestone(dateOnly(row.filing_due_date), now, firedByCase.get(row.id) ?? []);
+      if (!due) continue;
+      candidates += 1;
+      byMilestone[due] += 1;
+    }
+    return { candidates, byMilestone };
+  }
+
   async function evaluateReminders(
     businessDateOrInstant: string = readToday(),
   ): Promise<{ sent: number; skipped: number }> {
@@ -3068,6 +3133,7 @@ export function createAnnualReturnRepository(
   return {
     listCases,
     listWorkView: (input) => queryWorkView(sql, input, readToday()),
+    previewReminderSweep,
     workViewMetrics: (input) => queryWorkViewMetrics(sql, input, readToday()),
     listCaseRequirements,
     syncRequirementInstances,
