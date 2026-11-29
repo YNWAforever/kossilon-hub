@@ -6,7 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Select, Textarea } from "@/components/ui/field";
-import { daysUntil, findEnquiryForClient } from "@/lib/app-data";
+import { findEnquiryForClient } from "@/lib/app-data";
 import {
   type AnnualReturnCase,
   type AnnualReturnFollowUpDraft,
@@ -20,6 +20,7 @@ import {
   getPacketStatus,
   getReadinessScore,
   getRiskLevel,
+  hongKongDaysUntil,
   useAnnualReturnCase,
 } from "@/lib/annual-return-store";
 import {
@@ -71,7 +72,7 @@ export function DemoAnnualReturnCaseDetail({ caseId }: { caseId: string }) {
   const readiness = getReadinessScore(caseItem);
   const blockers = getBlockers(caseItem);
   const nextAction = getNextAction(caseItem);
-  const dueInDays = daysUntil(caseItem.dueDate);
+  const dueInDays = hongKongDaysUntil(caseItem.dueDate);
   const packetReadiness = getPacketReadiness(caseItem);
   const packetStatus = getPacketStatus(caseItem);
   const followUps = getFollowUpDrafts(caseItem);

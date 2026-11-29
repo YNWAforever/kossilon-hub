@@ -218,6 +218,25 @@ describe("annual return workflow route regressions", () => {
     expect(portalRouteSource).toContain("查看收據");
   });
 
+  it("names the demo archive action as opening the case and keeps the case link", async () => {
+    const html = await renderRoute("/documents");
+
+    expect(html).toContain("ar-harbour-nar1-draft.pdf");
+    expect(html).toContain('href="/annual-returns/ar-harbour"');
+    expect(html).toContain(">開啟案件<");
+    expect(html).toContain('aria-label="開啟「NAR1 draft prepared」的案件"');
+    expect(html).not.toContain(">開啟<");
+  });
+
+  it("does not point a fixture portal upload at the formal file panel", async () => {
+    const html = await renderRoute("/portal?caseId=ar-crestview");
+
+    expect(html).toContain("此示範案件尚未連接正式的公司及案件 ID。");
+    expect(html).not.toContain("請使用下方的正式文件上載功能提交此檔案。");
+    expect(html).not.toContain("請使用正式文件上載功能提交私人證明檔案。");
+    expect(html).not.toContain('type="file"');
+  });
+
   it("keeps the portal and documents route contract aligned around case search and receipt access", () => {
     expect(documentsRouteSource).toContain('createFileRoute("/documents")');
     expect(documentsRouteSource).toContain("validateSearch");

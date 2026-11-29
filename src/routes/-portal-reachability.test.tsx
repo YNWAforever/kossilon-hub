@@ -111,6 +111,9 @@ describe("the production portal is reachable", () => {
       });
       expect(html).toContain(`Existing company ${index}`);
       expect(html).not.toContain("客戶入口</h1>");
+      expect(html).toContain('aria-label="要上載的文件"');
+      expect(html).toContain('type="file"');
+      expect(html).not.toContain("此示範案件尚未連接正式的公司及案件 ID。");
     },
   );
   it("explains invalid IDs without revealing whether a foreign case exists", async () => {
