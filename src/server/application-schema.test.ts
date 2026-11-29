@@ -14,6 +14,7 @@ describe("UC189 shared application schema error", () => {
       ...EXPECTED_MIGRATIONS.filter((id) => id < "0034"),
       ...HISTORICAL_MIGRATIONS,
       "0083_request_access_requests.sql",
+      "0085_proactive_scheduler_jobs.sql",
     ],
   };
   it("admits the reconciled historical lineage when the release receipt and facts hold", async () => {
