@@ -22,14 +22,21 @@ import { useRuntimeCapabilities } from "./use-runtime-capabilities";
  * quiet run and a purge must not look alike.
  */
 export function NotificationDispatchCard(input: { canDispatch: boolean }) {
+  // The capability report is a network read. Anyone who cannot dispatch has no
+  // reason to cause it, and a page that has never fetched it must not start to
+  // just because this panel exists -- an unmocked fetch here broke the
+  // operations screen in its own interaction tests.
+  if (!input.canDispatch) return null;
+  return <DispatchPanel />;
+}
+
+function DispatchPanel() {
   const capability = useRuntimeCapabilities();
   const [lastRun, setLastRun] = useState<string | null>(null);
   const dispatch = useMutation({
     mutationFn: () => dispatchDueNotifications({ data: {} }),
     onSuccess: () => setLastRun(new Date().toISOString()),
   });
-
-  if (!input.canDispatch) return null;
 
   const channels = [
     capability.configured.email === true ? "電郵" : null,
