@@ -29,6 +29,7 @@ export const DB_INTEGRATION_TEST_FILES = [
   // Rehearsal subprocess refusal uses a DB URL; retain the conservative registry gate.
   "scripts/rehearsal-source-identity.test.ts",
   "src/features/annual-return/repository.test.ts",
+  "src/features/annual-return/reminder-preview.integration.test.ts",
   "src/features/annual-return/readiness.integration.test.ts",
   "src/features/annual-return/work-views-other.integration.test.ts",
   "src/features/annual-return/scale.integration.test.ts",
