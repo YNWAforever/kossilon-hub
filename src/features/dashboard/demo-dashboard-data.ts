@@ -64,13 +64,13 @@ export function toDashboardCase(demoCase: DemoAnnualReturnCase, today = new Date
   };
 }
 
-// The demo store keeps this private, so it is restated here rather than
-// exported from a read-only fixture module for one caller.
-function daysUntil(date: string, today: Date): number {
-  const target = new Date(`${date}T00:00:00`);
-  const start = new Date(today);
-  start.setHours(0, 0, 0, 0);
-  return Math.ceil((target.getTime() - start.getTime()) / 86_400_000);
+// Calendar days against the Hong Kong business date. Local midnight made a
+// case both overdue and due-within-7 after 16:00Z, which is already the next
+// firm day.
+function hongKongDaysUntil(dueDate: string, today: Date): number {
+  const start = Date.parse(`${hongKongBusinessDate(today)}T00:00:00Z`);
+  const due = Date.parse(`${dueDate}T00:00:00Z`);
+  return Math.round((due - start) / 86_400_000);
 }
 
 // Everything demoDashboardMetrics reads directly, plus everything getRiskLevel
@@ -113,11 +113,11 @@ export function demoDashboardMetrics(
     missingDocumentCount: open.reduce((total, demoCase) => total + missingRequired(demoCase), 0),
     casesWithMissingDocuments: open.filter((demoCase) => missingRequired(demoCase) > 0).length,
     dueIn7: open.filter((demoCase) => {
-      const days = daysUntil(demoCase.dueDate, today);
+      const days = hongKongDaysUntil(demoCase.dueDate, today);
       return days >= 0 && days <= 7;
     }).length,
     dueIn30: open.filter((demoCase) => {
-      const days = daysUntil(demoCase.dueDate, today);
+      const days = hongKongDaysUntil(demoCase.dueDate, today);
       return days >= 0 && days <= 30;
     }).length,
     overdue: open.filter((demoCase) => isOpenPastDue(demoCase, today)).length,
