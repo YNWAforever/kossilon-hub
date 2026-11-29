@@ -87,7 +87,10 @@ describe("demo overdueOnly control", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "只顯示已逾期" }));
 
     expect(router.state.location.search).toMatchObject({ overdueOnly: true });
-    await waitFor(() => expect(screen.queryByText("Harbour Pixel Studio Limited")).toBeNull());
+    // Harbour is ready to file and past its statutory date, so production
+    // overdueOnly and the dashboard count include it. Summit is already filed.
+    await waitFor(() => expect(screen.queryByText("Summit Bamboo Holdings Limited")).toBeNull());
+    expect(screen.getByText("Harbour Pixel Studio Limited")).toBeTruthy();
     expect(screen.getByText("Crestview Logistics Limited")).toBeTruthy();
     expect(screen.getByRole("button", { name: "緊急" }).getAttribute("aria-pressed")).toBe("false");
 

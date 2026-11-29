@@ -6,7 +6,7 @@ import type {
   AnnualReturnRiskLevel as DemoRiskLevel,
   AnnualReturnStatus as DemoStatus,
 } from "@/lib/annual-return-store";
-import { getAnnualReturnCases, getRiskLevel } from "@/lib/annual-return-store";
+import { getAnnualReturnCases, getRiskLevel, isOpenPastDue } from "@/lib/annual-return-store";
 import { buildDailyDigest } from "@/lib/daily-digest";
 import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 
@@ -109,7 +109,7 @@ export function demoDashboardMetrics(
     businessDate: hongKongBusinessDate(today),
     total: demoCases.length,
     activeCases: open.length,
-    overdueCases: open.filter((demoCase) => daysUntil(demoCase.dueDate, today) < 0).length,
+    overdueCases: open.filter((demoCase) => isOpenPastDue(demoCase, today)).length,
     missingDocumentCount: open.reduce((total, demoCase) => total + missingRequired(demoCase), 0),
     casesWithMissingDocuments: open.filter((demoCase) => missingRequired(demoCase) > 0).length,
     dueIn7: open.filter((demoCase) => {
@@ -120,7 +120,7 @@ export function demoDashboardMetrics(
       const days = daysUntil(demoCase.dueDate, today);
       return days >= 0 && days <= 30;
     }).length,
-    overdue: open.filter((demoCase) => daysUntil(demoCase.dueDate, today) < 0).length,
+    overdue: open.filter((demoCase) => isOpenPastDue(demoCase, today)).length,
     highRisk: open.filter((demoCase) => {
       const risk = DEMO_RISK_TO_PRODUCTION[getRiskLevel(demoCase as DemoAnnualReturnCase, today)];
       return risk === "red" || risk === "orange";

@@ -73,7 +73,7 @@ vi.mock("../features/work-items/server-fns", async (importOriginal) => ({
 import { routeTree } from "../routeTree.gen";
 import {
   getAnnualReturnCases,
-  getRiskLevel,
+  isOpenPastDue,
   resetAnnualReturnCasesForTest,
 } from "../lib/annual-return-store";
 import { resetClientPortalStoreForTest } from "../lib/client-portal-store";
@@ -149,8 +149,8 @@ describe("annual returns route across data modes", () => {
 
   it("honours overdueOnly on the demo board without selecting the urgent chip", async () => {
     const cases = getAnnualReturnCases();
-    const overdue = cases.filter((caseItem) => getRiskLevel(caseItem) === "overdue");
-    const others = cases.filter((caseItem) => getRiskLevel(caseItem) !== "overdue");
+    const overdue = cases.filter((caseItem) => isOpenPastDue(caseItem));
+    const others = cases.filter((caseItem) => !isOpenPastDue(caseItem));
     expect(overdue.length).toBeGreaterThan(0);
     expect(others.length).toBeGreaterThan(0);
 

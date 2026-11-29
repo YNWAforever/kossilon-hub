@@ -145,6 +145,19 @@ describe("demoDashboardMetrics", () => {
     ],
   };
 
+  it("counts a past-due ready-to-file case and skips a filed one", () => {
+    const metrics = demoDashboardMetrics(
+      [
+        { ...openCase, id: "ready", status: "ready-to-file", dueDate: "2026-06-01" },
+        { ...openCase, id: "filed", status: "filed", dueDate: "2026-06-01" },
+      ],
+      TODAY,
+    );
+
+    expect(metrics.overdueCases).toBe(1);
+    expect(metrics.overdue).toBe(1);
+  });
+
   it("counts deadline windows, missing required evidence, and unpaid cases", () => {
     const metrics = demoDashboardMetrics(
       [

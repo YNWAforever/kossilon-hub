@@ -13,6 +13,7 @@ import {
   getPacketStatus,
   getReadinessScore,
   getRiskLevel,
+  isOpenPastDue,
   useAnnualReturnCases,
   type AnnualReturnCase,
   type AnnualReturnPacketStatus,
@@ -103,9 +104,10 @@ function DemoAnnualReturnCommandCenter({
             risk !== "filed") ||
           (filter === "needs-follow-up" && followUps.some((draft) => draft.status === "draft")) ||
           (filter === "filed" && risk === "filed");
-        // overdueOnly is the URL param the dashboard sets. It is not the 緊急 chip:
-        // that chip also includes 即將到期.
-        const matchesOverdue = search.overdueOnly !== true || risk === "overdue";
+        // Same rule as production overdueOnly and the dashboard count: still open,
+        // filing date before today. The 緊急 chip also includes 即將到期, and
+        // getRiskLevel calls a past-due ready-to-file case "ready-to-file".
+        const matchesOverdue = search.overdueOnly !== true || isOpenPastDue(caseItem);
         return matchesQuery && matchesOwner && matchesFilter && matchesOverdue;
       })
       .sort((a, b) => riskSortValue(getRiskLevel(a)) - riskSortValue(getRiskLevel(b)));

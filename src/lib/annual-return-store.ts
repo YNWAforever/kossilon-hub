@@ -194,6 +194,19 @@ function daysUntilDate(date: string, today = new Date()): number {
   return Math.ceil((target.getTime() - start.getTime()) / 86_400_000);
 }
 
+/**
+ * The production overdueOnly predicate: still open, and the filing date is
+ * before today. Ready-to-file is still open, so a past-due ready case counts.
+ * getRiskLevel reports that case as ready-to-file instead, which is a display
+ * rank, not this filter.
+ */
+export function isOpenPastDue(
+  caseItem: { status: AnnualReturnStatus; dueDate: string },
+  today = new Date(),
+): boolean {
+  return caseItem.status !== "filed" && daysUntilDate(caseItem.dueDate, today) < 0;
+}
+
 function requiredDocumentsReceived(caseItem: AnnualReturnCase): boolean {
   return caseItem.documents.filter((doc) => doc.required).every((doc) => doc.received);
 }
