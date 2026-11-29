@@ -6,7 +6,12 @@ import type {
   AnnualReturnRiskLevel as DemoRiskLevel,
   AnnualReturnStatus as DemoStatus,
 } from "@/lib/annual-return-store";
-import { getAnnualReturnCases, getRiskLevel, isOpenPastDue } from "@/lib/annual-return-store";
+import {
+  getAnnualReturnCases,
+  getRiskLevel,
+  hongKongDaysUntil,
+  isOpenPastDue,
+} from "@/lib/annual-return-store";
 import { buildDailyDigest } from "@/lib/daily-digest";
 import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 
@@ -62,15 +67,6 @@ export function toDashboardCase(demoCase: DemoAnnualReturnCase, today = new Date
     filingReference: demoCase.submission?.reference ?? null,
     confirmationDocumentId: demoCase.receipt?.receiptNumber ?? null,
   };
-}
-
-// Calendar days against the Hong Kong business date. Local midnight made a
-// case both overdue and due-within-7 after 16:00Z, which is already the next
-// firm day.
-function hongKongDaysUntil(dueDate: string, today: Date): number {
-  const start = Date.parse(`${hongKongBusinessDate(today)}T00:00:00Z`);
-  const due = Date.parse(`${dueDate}T00:00:00Z`);
-  return Math.round((due - start) / 86_400_000);
 }
 
 // Everything demoDashboardMetrics reads directly, plus everything getRiskLevel

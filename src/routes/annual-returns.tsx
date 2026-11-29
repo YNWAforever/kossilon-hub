@@ -13,13 +13,13 @@ import {
   getPacketStatus,
   getReadinessScore,
   getRiskLevel,
+  hongKongDaysUntil,
   isOpenPastDue,
   useAnnualReturnCases,
   type AnnualReturnCase,
   type AnnualReturnPacketStatus,
   type AnnualReturnRiskLevel,
 } from "../lib/annual-return-store";
-import { daysUntil } from "../lib/app-data";
 import { formatDate, formatDueDate } from "../lib/format-date";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -279,7 +279,7 @@ function CaseRow({ caseItem }: { caseItem: AnnualReturnCase }) {
   const risk = getRiskLevel(caseItem);
   const readiness = getReadinessScore(caseItem);
   const nextAction = getNextAction(caseItem);
-  const dueInDays = daysUntil(caseItem.dueDate);
+  const dueInDays = hongKongDaysUntil(caseItem.dueDate);
   const packetReadiness = getPacketReadiness(caseItem);
   const packetStatus = getPacketStatus(caseItem);
   const followUps = getFollowUpDrafts(caseItem);

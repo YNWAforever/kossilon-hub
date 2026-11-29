@@ -14,6 +14,7 @@ import {
   getPacketStatus,
   getReadinessScore,
   getRiskLevel,
+  hongKongDaysUntil,
   isOpenPastDue,
   resetAnnualReturnCasesForTest,
   type AnnualReturnCase,
@@ -78,6 +79,14 @@ const baseCase: AnnualReturnCase = {
 describe("annual return derived helpers", () => {
   it("prioritizes overdue risk before blocker risk", () => {
     expect(getRiskLevel(baseCase, new Date("2026-07-20T00:00:00"))).toBe("overdue");
+  });
+
+  it("ranks a case overdue once the Hong Kong day has passed, even if the local day has not", () => {
+    const today = new Date("2026-07-04T16:00:00.000Z");
+
+    expect(getRiskLevel({ ...baseCase, dueDate: "2026-07-04" }, today)).toBe("overdue");
+    expect(hongKongDaysUntil("2026-07-04", today)).toBe(-1);
+    expect(hongKongDaysUntil("2026-07-05", today)).toBe(0);
   });
 
   it("counts a past-due ready-to-file case on the Hong Kong day, not the local clock", () => {
