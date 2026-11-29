@@ -92,6 +92,8 @@ describe("dashboard at both data modes", () => {
     expect(html).not.toContain("AI daily digest");
     expect(html).toContain("即將到期的周年申報");
     expect(html).not.toContain("周年申報暫無需要優先處理的工作。");
+    expect(html).toContain('href="/annual-returns?overdueOnly=true"');
+    expect(html).toContain("查看已逾期案件");
   });
 
   it("renders no numeral in any tile when the production load fails", async () => {

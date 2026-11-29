@@ -531,7 +531,7 @@ function DocumentsSession() {
             </Select>
           </div>
 
-          <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)_72px] gap-3 border-b px-4 py-3 text-xs font-medium uppercase tracking-wide text-muted-foreground lg:grid">
+          <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)_112px] gap-3 border-b px-4 py-3 text-xs font-medium uppercase tracking-wide text-muted-foreground lg:grid">
             <span>文件</span>
             <span>公司</span>
             <span>類型</span>
@@ -612,7 +612,7 @@ function DocumentRow({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3 px-4 py-4 text-sm lg:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)_72px] lg:items-center">
+    <div className="grid grid-cols-2 gap-3 px-4 py-4 text-sm lg:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)_112px] lg:items-center">
       <div className="col-span-2 min-w-0 lg:col-span-1">
         <p className="truncate font-medium" title={row.title}>
           {row.title}
@@ -635,7 +635,7 @@ function DocumentRow({
             to="/annual-returns/$id"
             params={{ id: row.caseId }}
           >
-            開啟
+            開啟案件
           </Link>
         </Button>
       </div>

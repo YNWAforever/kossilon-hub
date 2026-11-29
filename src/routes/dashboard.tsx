@@ -331,7 +331,9 @@ function DashboardPage() {
                   {`${m.overdue} 宗周年申報已逾期。請立即分配或升級處理，以免被公司註冊處罰款。`}
                 </p>
                 <Button asChild variant="destructive" size="sm" className="mt-3">
-                  <Link to="/annual-returns">查看已逾期案件</Link>
+                  <Link to="/annual-returns" search={{ overdueOnly: true }}>
+                    查看已逾期案件
+                  </Link>
                 </Button>
               </div>
             </div>
