@@ -77,6 +77,7 @@ export const EXPECTED_MIGRATIONS = [
   "0082_case_template_snapshots.sql",
   "0083_request_access_requests.sql",
   "0084_request_access_onboarding_completion.sql",
+  "0085_proactive_scheduler_jobs.sql",
 ] as const;
 
 export const ONBOARDING_COMPLETION_MIGRATION = "0084_request_access_onboarding_completion.sql";
