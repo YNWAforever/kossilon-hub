@@ -86,11 +86,13 @@ function renderBoard(
   allowFixtureDiagnostics = false,
   search: AnnualReturnBoardSearch = {},
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  onSearchChange?: (next: AnnualReturnBoardSearch) => void,
 ) {
   return render(
     <QueryClientProvider client={client}>
       <ProductionAnnualReturnCommandCenter
         search={search}
+        onSearchChange={onSearchChange}
         allowFixtureDiagnostics={allowFixtureDiagnostics}
       />
     </QueryClientProvider>,
@@ -482,6 +484,42 @@ describe("production annual return command center", () => {
         data: { limit: 50, includeFixtures: true },
       }),
     );
+  });
+
+  it("sets and clears overdueOnly without treating it as the risk dropdown", async () => {
+    serverFns.listAnnualReturnCasePage.mockResolvedValue({ cases: [], nextCursor: null });
+    const onSearchChange = vi.fn();
+    const view = renderBoard(
+      false,
+      {},
+      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+      onSearchChange,
+    );
+    const checkbox = screen.getByRole("checkbox", { name: "只顯示已逾期" });
+    expect((checkbox as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(checkbox);
+    expect(onSearchChange).toHaveBeenCalledWith({ overdueOnly: true });
+
+    onSearchChange.mockClear();
+    view.rerender(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ProductionAnnualReturnCommandCenter
+          search={{ overdueOnly: true }}
+          onSearchChange={onSearchChange}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(serverFns.listAnnualReturnCasePage).toHaveBeenCalledWith({
+        data: { limit: 50, overdueOnly: true, includeFixtures: false },
+      }),
+    );
+    const selected = screen.getByRole("checkbox", { name: "只顯示已逾期" });
+    expect((selected as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(selected);
+    expect(onSearchChange).toHaveBeenCalledWith({ overdueOnly: undefined });
   });
 
   it("does not offer fixture diagnostics without the Admin capability", async () => {

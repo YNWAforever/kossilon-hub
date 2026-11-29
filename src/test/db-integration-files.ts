@@ -12,6 +12,7 @@ export const DB_INTEGRATION_TEST_FILES = [
   "src/server/restore-rehearsal.integration.test.ts",
   "src/server/write-admission.integration.test.ts",
   "src/server/maintenance-schema.integration.test.ts",
+  "src/server/maintenance-trigger-reminder-sweep.integration.test.ts",
   "src/test/child-test-lifetime.integration.test.ts",
   "src/test/sql-test-lifetime.integration.test.ts",
   "src/features/nar-import/fixture-timeout.integration.test.ts",

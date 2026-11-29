@@ -190,6 +190,7 @@ describe("reviewed historical lineage", () => {
     ...HISTORICAL_MIGRATIONS,
     "0083_request_access_requests.sql",
     "0084_request_access_onboarding_completion.sql",
+    "0085_proactive_scheduler_jobs.sql",
   ]);
   const receipt = {
     id: HISTORICAL_RELEASE_RECEIPT.id,

@@ -13,17 +13,21 @@ import {
   getPacketStatus,
   getReadinessScore,
   getRiskLevel,
+  hongKongDaysUntil,
+  isOpenPastDue,
   useAnnualReturnCases,
   type AnnualReturnCase,
   type AnnualReturnPacketStatus,
   type AnnualReturnRiskLevel,
 } from "../lib/annual-return-store";
-import { daysUntil } from "../lib/app-data";
 import { formatDate, formatDueDate } from "../lib/format-date";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { ProductionAnnualReturnCommandCenter } from "../features/annual-return/components/production-command-center";
-import { boardSearchFromUrl } from "../features/annual-return/board-filters";
+import {
+  boardSearchFromUrl,
+  type AnnualReturnBoardSearch,
+} from "../features/annual-return/board-filters";
 
 export const Route = createFileRoute("/annual-returns")({
   head: () => ({ meta: [{ title: pageTitle("周年申報") }] }),
@@ -50,7 +54,10 @@ function AnnualReturnsRoute() {
   }
 
   return dataMode === "demo" ? (
-    <DemoAnnualReturnCommandCenter />
+    <DemoAnnualReturnCommandCenter
+      search={search}
+      onSearchChange={(next) => void navigate({ search: next, replace: true })}
+    />
   ) : (
     <ProductionAnnualReturnCommandCenter
       actorScope={actor}
@@ -61,7 +68,13 @@ function AnnualReturnsRoute() {
   );
 }
 
-function DemoAnnualReturnCommandCenter() {
+function DemoAnnualReturnCommandCenter({
+  search,
+  onSearchChange,
+}: {
+  search: AnnualReturnBoardSearch;
+  onSearchChange: (next: AnnualReturnBoardSearch) => void;
+}) {
   const cases = useAnnualReturnCases();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<
@@ -70,6 +83,9 @@ function DemoAnnualReturnCommandCenter() {
   const [owner, setOwner] = useState("all");
 
   const metrics = getCaseMetrics(cases);
+  // The risk tile used to call a past-due ready-to-file case "可遞交" only.
+  // The dashboard count and this filter both still call it overdue.
+  const overdueCount = cases.filter((caseItem) => isOpenPastDue(caseItem)).length;
   const owners = Array.from(new Set(cases.map((caseItem) => caseItem.owner))).sort();
 
   const visibleCases = useMemo(() => {
@@ -91,10 +107,14 @@ function DemoAnnualReturnCommandCenter() {
             risk !== "filed") ||
           (filter === "needs-follow-up" && followUps.some((draft) => draft.status === "draft")) ||
           (filter === "filed" && risk === "filed");
-        return matchesQuery && matchesOwner && matchesFilter;
+        // Same rule as production overdueOnly and the dashboard count: still open,
+        // filing date before today. The 緊急 chip also includes 即將到期, and
+        // getRiskLevel calls a past-due ready-to-file case "ready-to-file".
+        const matchesOverdue = search.overdueOnly !== true || isOpenPastDue(caseItem);
+        return matchesQuery && matchesOwner && matchesFilter && matchesOverdue;
       })
       .sort((a, b) => riskSortValue(getRiskLevel(a)) - riskSortValue(getRiskLevel(b)));
-  }, [cases, filter, owner, query]);
+  }, [cases, filter, owner, query, search.overdueOnly]);
 
   return (
     <main className="flex-1 space-y-6 p-6">
@@ -121,7 +141,7 @@ function DemoAnnualReturnCommandCenter() {
       />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
-        <Metric label="已逾期" value={metrics.overdue} tone="red" />
+        <Metric label="已逾期" value={overdueCount} tone="red" />
         <Metric label="即將到期" value={metrics.dueSoon} tone="orange" />
         <Metric label="受阻" value={metrics.blocked} tone="yellow" />
         <Metric label="可遞交" value={metrics.readyToFile} tone="green" />
@@ -159,6 +179,19 @@ function DemoAnnualReturnCommandCenter() {
                 {filterLabel(value)}
               </Button>
             ))}
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={search.overdueOnly === true}
+                onChange={(event) =>
+                  onSearchChange({
+                    ...search,
+                    overdueOnly: event.target.checked ? true : undefined,
+                  })
+                }
+              />
+              只顯示已逾期
+            </label>
           </div>
           <Select
             className="w-full"
@@ -246,7 +279,7 @@ function CaseRow({ caseItem }: { caseItem: AnnualReturnCase }) {
   const risk = getRiskLevel(caseItem);
   const readiness = getReadinessScore(caseItem);
   const nextAction = getNextAction(caseItem);
-  const dueInDays = daysUntil(caseItem.dueDate);
+  const dueInDays = hongKongDaysUntil(caseItem.dueDate);
   const packetReadiness = getPacketReadiness(caseItem);
   const packetStatus = getPacketStatus(caseItem);
   const followUps = getFollowUpDrafts(caseItem);

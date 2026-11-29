@@ -2,7 +2,7 @@ import "dotenv/config";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { createSqlClient, type SqlClient } from "@/server/db/client";
-import { createNotificationOutboxRepository } from "./outbox";
+import { createNotificationOutboxRepository, enqueueNotification } from "./outbox";
 import { createNotificationDispatcher } from "./dispatcher";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -811,6 +811,75 @@ describe.skipIf(!databaseUrl)("notification outbox retention against Postgres", 
           update companies set data_origin = ${wasFixture ? "fixture" : "client"}
           where id = ${companyId}
         `;
+      }
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+});
+
+describe.skipIf(!databaseUrl)("notification outbox staleness", () => {
+  // The earlier suite owns and closes the module-level client when it finishes,
+  // so this one keeps its own rather than reusing a cached, already-ended handle.
+  const ownSql = databaseUrl ? createSqlClient(databaseUrl, { max: 1 }) : null;
+  afterAll(async () => {
+    await ownSql?.end();
+  });
+
+  it(
+    "settles a queued notification that is too old to be news and leaves fresh rows claimable",
+    async () => {
+      const sql = ownSql!;
+      const companyId = await seededCompanyId(sql);
+
+      try {
+        await sql.begin(async (tx) => {
+          const repository = createNotificationOutboxRepository({ sql: tx });
+          const staleKey = `${TEST_KEY_PREFIX}stale-${crypto.randomUUID()}`;
+          const freshKey = `${TEST_KEY_PREFIX}fresh-${crypto.randomUUID()}`;
+
+          const stale = await enqueueNotification(tx, {
+            companyId,
+            channel: "email",
+            notificationType: "work_item_sla_warning",
+            recipient: "synthetic@example.test",
+            payload: {},
+            idempotencyKey: staleKey,
+          });
+          await enqueueNotification(tx, {
+            companyId,
+            channel: "email",
+            notificationType: "work_item_sla_warning",
+            recipient: "synthetic@example.test",
+            payload: {},
+            idempotencyKey: freshKey,
+          });
+
+          // Backdate only the stale row, the way two months of an idle dispatcher would.
+          await tx`update notification_outbox set created_at = now() - interval '30 days', next_attempt_at = now() - interval '30 days' where id = ${stale.id}`;
+
+          const sweep = await repository.supersedeStaleNotifications?.(
+            new Date().toISOString(),
+            new Date(Date.now() - 7 * 86_400_000).toISOString(),
+          );
+          expect(sweep?.superseded).toBeGreaterThanOrEqual(1);
+
+          const [staleRow] = await tx<
+            { status: string; last_error_code: string | null }[]
+          >`select status, last_error_code from notification_outbox where id = ${stale.id}`;
+          expect(staleRow.status).toBe("cancelled");
+          expect(staleRow.last_error_code).toBe("stale-superseded");
+
+          const claimed = (await repository.claimDue(new Date().toISOString(), 500)).map(
+            (row) => row.id,
+          );
+          expect(claimed).not.toContain(stale.id);
+
+          throw new Error("rollback stale notification fixture");
+        });
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "rollback stale notification fixture") {
+          throw error;
+        }
       }
     },
     INTEGRATION_TEST_TIMEOUT_MS,

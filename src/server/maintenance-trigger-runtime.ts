@@ -8,6 +8,7 @@ import {
   createMaintenanceRunRepository,
   type MaintenanceRunRepository,
 } from "@/features/operations/repository";
+import { toHongKongBusinessDate } from "@/lib/hong-kong-time";
 import { assertMaintenanceSchema, MaintenanceSchemaError } from "./maintenance-schema";
 export const SAFE_SCHEDULED_JOBS: readonly MaintenanceJobKind[] = [
   "evaluateEscalations",
@@ -15,6 +16,10 @@ export const SAFE_SCHEDULED_JOBS: readonly MaintenanceJobKind[] = [
   "redactNotifications",
   "escalateStalledQuarantine",
   "runBulkAssignments",
+  // Queues reminder rows; still sends nothing on its own, because delivery is
+  // the separate dispatch job below. That separation is what makes the first
+  // enablement after a long silence reviewable instead of a mass mailing.
+  "runReminderSweeps",
 ];
 
 async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<string, number>> {
@@ -34,6 +39,31 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
       return await repository.evaluateEscalations(now);
     } finally {
       await repository.close();
+    }
+  }
+  if (job === "runReminderSweeps") {
+    // Both sweeps read a business date, not an instant: 16:00Z onward is already
+    // tomorrow in Hong Kong, and the reminder milestones are day counts.
+    const businessDate = toHongKongBusinessDate(now);
+    const [{ createAnnualReturnRepository }, { createServiceSubscriptionRepository }] =
+      await Promise.all([
+        import("@/features/annual-return/repository"),
+        import("@/features/service-subscriptions/repository"),
+      ]);
+    const annual = createAnnualReturnRepository();
+    const subscriptions = createServiceSubscriptionRepository();
+    try {
+      const annualResult = await annual.evaluateReminders(businessDate);
+      const subscriptionResult = await subscriptions.evaluateReminders(businessDate);
+      return {
+        annualSent: annualResult.sent,
+        annualSkipped: annualResult.skipped,
+        subscriptionsSent: subscriptionResult.sent,
+        subscriptionsSkipped: subscriptionResult.skipped,
+      };
+    } finally {
+      await annual.close();
+      await subscriptions.close();
     }
   }
   if (job === "settleNotificationAttempts" || job === "redactNotifications") {

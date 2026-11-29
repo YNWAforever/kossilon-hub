@@ -85,6 +85,30 @@ function json(status: number, body: unknown): Response {
  * smoke job alerts instead of the failure being discovered on a monthly screen
  * review. `degraded` stays `200`: some pass failed but the schedule is alive.
  */
+export type HealthFailureReason =
+  | "database-quota-exceeded"
+  | "database-connection-refused"
+  | "database-unavailable";
+
+/**
+ * Maps a database failure to a reason a human can act on, using only SQLSTATE.
+ *
+ * 53000 is `insufficient_resources`, which is what Neon returns when a plan's
+ * compute or storage allowance is spent, and what this incident returned instead
+ * of a readable message. 53300 is `too_many_connections`. Anything in class 08
+ * is a connection exception. Everything else stays generic, because guessing a
+ * cause from an unknown error is worse than admitting we do not know.
+ */
+export function healthFailureReason(error: unknown): HealthFailureReason {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string") {
+    if (code === "53000") return "database-quota-exceeded";
+    if (code === "53300") return "database-connection-refused";
+    if (code.startsWith("08")) return "database-connection-refused";
+  }
+  return "database-unavailable";
+}
+
 export function createHealthHttpHandler(dependencies: HealthHttpDependencies) {
   return async (request: Request): Promise<Response> => {
     if (request.method !== "GET") {
@@ -126,10 +150,20 @@ export function createHealthHttpHandler(dependencies: HealthHttpDependencies) {
         // is alive.
         maintenance: health,
       });
-    } catch {
-      // No database, no repository, a timeout: the endpoint is unhealthy, but it
+    } catch (error) {
+      // No database, no repository, a timeout: the endpoint is unhealthy, and it
       // must not print the error, which can carry connection details.
-      return json(503, { ok: false, error: "health-unavailable" });
+      //
+      // It used to answer with one opaque string, so a quota refusal, a dropped
+      // connection and a bad credential all looked identical to whoever was
+      // paged. The SQLSTATE is the one part of a driver error that is both
+      // stable and free of hostnames or credentials, so it is the only thing
+      // reported, and only as a fixed set of reasons.
+      return json(503, {
+        ok: false,
+        error: "health-unavailable",
+        reason: healthFailureReason(error),
+      });
     }
   };
 }

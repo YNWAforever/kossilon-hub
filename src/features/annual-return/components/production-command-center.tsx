@@ -360,6 +360,14 @@ export function ProductionAnnualReturnCommandCenter({
             <option value="yellow">{riskLevelLabel("yellow")}</option>
             <option value="green">{riskLevelLabel("green")}</option>
           </Select>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2 lg:col-span-5">
+            <input
+              type="checkbox"
+              checked={search.overdueOnly === true}
+              onChange={(event) => update({ overdueOnly: event.target.checked ? true : undefined })}
+            />
+            只顯示已逾期
+          </label>
         </div>
 
         <div className="overflow-x-auto">

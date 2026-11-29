@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-import { clients, daysUntil, findEnquiryForClient } from "./app-data";
+import { clients, findEnquiryForClient } from "./app-data";
+import { hongKongBusinessDate } from "./hong-kong-time";
 
 export type AnnualReturnStatus =
   | "preparing"
@@ -187,11 +188,29 @@ function cloneAnnualReturnCases(caseList: AnnualReturnCase[]): AnnualReturnCase[
   return caseList.map(cloneAnnualReturnCase);
 }
 
+/** Whole days from the Hong Kong business date to a YYYY-MM-DD due date. */
+export function hongKongDaysUntil(dueDate: string, today = new Date()): number {
+  const start = Date.parse(`${hongKongBusinessDate(today)}T00:00:00Z`);
+  const due = Date.parse(`${dueDate}T00:00:00Z`);
+  return Math.round((due - start) / 86_400_000);
+}
+
 function daysUntilDate(date: string, today = new Date()): number {
-  const target = new Date(`${date}T00:00:00`);
-  const start = new Date(today);
-  start.setHours(0, 0, 0, 0);
-  return Math.ceil((target.getTime() - start.getTime()) / 86_400_000);
+  return hongKongDaysUntil(date, today);
+}
+
+/**
+ * The production overdueOnly predicate: still open, and the filing date is
+ * before the Hong Kong business date. Ready-to-file is still open, so a
+ * past-due ready case counts. getRiskLevel reports that case as ready-to-file
+ * instead, which is a display rank, not this filter. Local midnight is not
+ * the comparison: Hong Kong is UTC+8, so 16:00Z is already the next firm day.
+ */
+export function isOpenPastDue(
+  caseItem: { status: AnnualReturnStatus; dueDate: string },
+  today = new Date(),
+): boolean {
+  return caseItem.status !== "filed" && hongKongDaysUntil(caseItem.dueDate, today) < 0;
 }
 
 function requiredDocumentsReceived(caseItem: AnnualReturnCase): boolean {
@@ -791,7 +810,7 @@ export function getAnnualReturnAiContext(
   caseItem: AnnualReturnCase,
   today?: Date,
 ): AnnualReturnAiContext {
-  const daysToDue = today ? daysUntilDate(caseItem.dueDate, today) : daysUntil(caseItem.dueDate);
+  const daysToDue = daysUntilDate(caseItem.dueDate, today);
 
   return {
     companyName: caseItem.companyName,

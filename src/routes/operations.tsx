@@ -5,6 +5,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { DemoUnavailable } from "@/components/demo-unavailable";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
+import { NotificationDispatchCard } from "@/features/operations/notification-dispatch-card";
 import { getOperationsHealth } from "@/features/operations/server-fns";
 import {
   dispatchCountLabel,
@@ -96,7 +97,7 @@ function QueueRow({ label, depth }: { label: string; depth: JobQueueDepth }) {
 }
 
 function OperationsRoute() {
-  const { dataMode } = Route.useRouteContext();
+  const { dataMode, actor } = Route.useRouteContext();
 
   const healthQuery = useQuery({
     queryKey: ["operations", "health"],
@@ -283,7 +284,7 @@ function OperationsRoute() {
               <p className="mt-2 text-sm">
                 執行範圍：
                 {view.executionScope === "safe-maintenance-only"
-                  ? "五項維護；未啟用通知派送、掃描、分析"
+                  ? "六項維護；未啟用通知派送、掃描、分析"
                   : "歷史範圍待核對"}
                 。真正排程仍須平台證據；人手執行不計。
               </p>
@@ -319,6 +320,10 @@ function OperationsRoute() {
               </dl>
             </section>
           ) : null}
+
+          <NotificationDispatchCard
+            canDispatch={actor?.role === "Admin" && actor.active === true}
+          />
 
           {view.queues === null ? (
             <p role="status" className="text-sm text-status-yellow-text">

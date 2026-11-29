@@ -4,7 +4,13 @@ export type MaintenanceJobKind =
   | "settleNotificationAttempts"
   | "redactNotifications"
   | "escalateStalledQuarantine"
-  | "runBulkAssignments";
+  | "runBulkAssignments"
+  // The passes that produce work rather than settle it. The live deployment ran
+  // only the five above for weeks, which is why nobody was ever reminded of
+  // anything: every scheduled job was a janitor of a queue nothing filled.
+  | "runReminderSweeps"
+  | "dispatchNotifications"
+  | "runDocumentPipeline";
 export type TriggerKind = "scheduled" | "manual";
 export type JobOutcome = "succeeded" | "failed";
 export type JobState = JobOutcome | "skipped" | "unknown";
@@ -128,6 +134,20 @@ export function createMaintenanceTrigger(input: {
             redactNotifications: ["redacted"],
             escalateStalledQuarantine: ["stalled"],
             runBulkAssignments: ["jobs", "processed"],
+            runReminderSweeps: [
+              "annualSent",
+              "annualSkipped",
+              "subscriptionsSent",
+              "subscriptionsSkipped",
+            ],
+            dispatchNotifications: [
+              "claimed",
+              "sent",
+              "retried",
+              "permanentlyFailed",
+              "staleSuperseded",
+            ],
+            runDocumentPipeline: ["strandedFailed", "scanned", "analysed", "uploadsCleaned"],
           };
           if (result && typeof result === "object")
             safeResult = Object.fromEntries(
