@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,7 +8,10 @@ import {
   HISTORICAL_MIGRATIONS,
   HISTORICAL_RELEASE_MIGRATIONS,
   HISTORICAL_RELEASE_RECEIPT,
+  operationalMigrations,
+  ROLLOUT_OPTIONAL_MIGRATIONS,
   schemaHealthOf,
+  SUBSCRIPTION_REMINDER_PERIODS_MIGRATION,
   type SchemaLedger,
 } from "./schema-health";
 
@@ -191,6 +194,10 @@ describe("reviewed historical lineage", () => {
     "0083_request_access_requests.sql",
     "0084_request_access_onboarding_completion.sql",
     "0085_proactive_scheduler_jobs.sql",
+    // The reconciled lineage after the reminder-period rollout. Kept in this
+    // fixture so the historical-lineage tests are about history, not about the
+    // release currently rolling out; the rollout itself is covered separately.
+    "0086_subscription_reminder_periods.sql",
   ]);
   const receipt = {
     id: HISTORICAL_RELEASE_RECEIPT.id,
@@ -310,5 +317,148 @@ describe("earliestMissingLabel", () => {
     expect(earliestMissingLabel(behind)).toBe(
       "0023_document_scan_jobs_and_quarantine_retention.sql",
     );
+  });
+});
+
+describe("rollout-optional migrations keep both builds writable", () => {
+  const beforeReminderPeriods = ledger(
+    EXPECTED_MIGRATIONS.filter((id) => id !== SUBSCRIPTION_REMINDER_PERIODS_MIGRATION),
+  );
+  const afterReminderPeriods = ledger([...EXPECTED_MIGRATIONS]);
+
+  it("keeps the reminder-period migration in the manifest and on disk", () => {
+    expect(EXPECTED_MIGRATIONS).toContain(SUBSCRIPTION_REMINDER_PERIODS_MIGRATION);
+    expect(migrationFilesOnDisk()).toContain(SUBSCRIPTION_REMINDER_PERIODS_MIGRATION);
+    expect(ROLLOUT_OPTIONAL_MIGRATIONS).toContain(SUBSCRIPTION_REMINDER_PERIODS_MIGRATION);
+  });
+
+  /**
+   * Deploy order for a rollout migration is code first, migrate second. In that
+   * window the new build's write gate must not refuse every write because the
+   * migration it lists has not been run yet.
+   */
+  it("does not demand a migration the database has not recorded", () => {
+    const expected = operationalMigrations(beforeReminderPeriods);
+
+    expect(expected).not.toContain(SUBSCRIPTION_REMINDER_PERIODS_MIGRATION);
+    expect(schemaHealthOf({ expected, ledger: beforeReminderPeriods }).state).toBe("current");
+  });
+
+  it("requires the migration once the ledger records it, and still fails closed on unknown IDs", () => {
+    const expected = operationalMigrations(afterReminderPeriods);
+    expect(expected).toContain(SUBSCRIPTION_REMINDER_PERIODS_MIGRATION);
+    expect(schemaHealthOf({ expected, ledger: afterReminderPeriods }).state).toBe("current");
+
+    const unknown = ledger([...EXPECTED_MIGRATIONS, "0099_something_newer.sql"]);
+    expect(
+      schemaHealthOf({ expected: operationalMigrations(unknown), ledger: unknown }).ahead,
+    ).toEqual(["0099_something_newer.sql"]);
+  });
+
+  it("still reports an unapplied rollout migration honestly to the drift check", () => {
+    const health = schemaHealthOf({ expected: EXPECTED_MIGRATIONS, ledger: beforeReminderPeriods });
+
+    expect(health.state).toBe("behind");
+    expect(health.missing).toEqual([SUBSCRIPTION_REMINDER_PERIODS_MIGRATION]);
+  });
+});
+
+describe("0086 subscription reminder period migration", () => {
+  const migrationSql = readFileSync(
+    new URL("../../../db/migrations/0086_subscription_reminder_periods.sql", import.meta.url),
+    "utf8",
+  ).toLowerCase();
+  const compact = migrationSql.replace(/\s+/g, " ");
+
+  it("keys history by subscription, renewal period and milestone", () => {
+    expect(compact).toContain("create table if not exists service_subscription_reminder_periods");
+    expect(compact).toContain("primary key (subscription_id, renewal_date, milestone)");
+    expect(compact).toContain("outcome text not null check (outcome in ('queued', 'legacy_hold'))");
+  });
+
+  it("records old-build writes and keeps the legacy event table populated", () => {
+    expect(compact).toContain(
+      "create or replace function record_service_subscription_reminder_period",
+    );
+    expect(compact).toContain("after insert on notification_outbox");
+    expect(compact).toContain(
+      "create or replace function mirror_service_subscription_reminder_event",
+    );
+    expect(compact).toContain("insert into service_subscription_reminder_events");
+    expect(compact).toContain("on conflict (subscription_id, milestone) do nothing");
+  });
+
+  it("trusts a deterministic key only when it binds to the row's company and type", () => {
+    expect(compact).toContain("strict_subscription_reminder_date");
+    expect(compact).toContain("s.company_id = o.company_id");
+    expect(compact).toContain(
+      "o.notification_type = 'service_subscription_reminder_' || split_part(o.idempotency_key, ':', 4)",
+    );
+    // A legacy-key row is recovered only from an explicit strict UUID payload.
+    expect(compact).toContain("o.payload->>'subscriptionid' ~ '^[0-9a-f]{8}-");
+    expect(compact).not.toContain("from length('service_subscription_reminder_') + 1");
+  });
+
+  it("treats retryable failures as in flight and terminal unknowns as ambiguous", () => {
+    // Retryable: attempts left and no transport marker => the dispatcher will
+    // try again, so the old reminder is still 'queued'.
+    expect(compact).toContain("attempt_count < evidence.max_attempts");
+    // Ambiguous terminals are recognised by the recorded code, not by the
+    // marker alone (the dispatcher clears the marker after recording it).
+    expect(compact).toContain("last_error_code = 'dispatch_outcome_unknown'");
+    expect(compact).toContain("dispatch_started_attempt is not null");
+    expect(compact).toContain("redacted_at is not null");
+    // Provable non-delivery is released, never counted or held.
+    expect(compact).toContain("then 'released'");
+  });
+
+  it("holds a period only when it is the current one", () => {
+    expect(compact).toContain("key_renewal_date = current_renewal_date");
+    expect(compact).toContain("'legacy_hold'");
+    // Legacy-key rows carry no period, so they are held against the current one.
+    expect(compact).toContain("key_renewal_date is null");
+  });
+
+  it("holds legacy event-only history unless a skip proves it never sent", () => {
+    expect(compact).toContain("from service_subscription_reminder_events e");
+    expect(compact).toContain("'service_subscription_reminder_skipped'");
+    expect(compact).toContain("'service_subscription_reminder_sent'");
+    expect(compact).toContain("'service_subscription_reminder_queued'");
+    // The event-only arm must be explained by a period row or an outbox row.
+    expect(compact).toContain("from service_subscription_reminder_periods p");
+    expect(compact).toContain("from notification_outbox o");
+  });
+
+  it("is replay-safe and never rewrites or deletes history", () => {
+    expect(compact).toContain("on conflict (subscription_id, renewal_date, milestone) do nothing");
+    expect(compact).toContain("drop trigger if exists");
+    expect(compact).not.toContain("drop table");
+    expect(compact).not.toMatch(
+      /delete from (notification_outbox|service_subscription_reminder_events)/,
+    );
+    expect(compact).not.toMatch(
+      /(update|alter table) (notification_outbox|service_subscription_reminder_events)/,
+    );
+  });
+
+  it("is mirrored in the canonical schema snapshot", () => {
+    const schemaSql = readFileSync(
+      new URL("../../../src/server/db/schema.sql", import.meta.url),
+      "utf8",
+    ).toLowerCase();
+
+    expect(schemaSql).toContain("create table if not exists service_subscription_reminder_periods");
+    expect(schemaSql).toContain(
+      "create or replace function record_service_subscription_reminder_period",
+    );
+    expect(schemaSql).toContain(
+      "create or replace function mirror_service_subscription_reminder_event",
+    );
+    expect(schemaSql).toContain("create trigger notification_outbox_service_subscription_period");
+    // The snapshot carries the same trust rule as the migration: the trigger
+    // binds the key to the row's own company and requires an exact type match.
+    expect(schemaSql).toContain("s.company_id = new.company_id");
+    expect(schemaSql).toContain("'legacy_hold'");
+    expect(schemaSql).toContain("[0-9a-f]{8}-[0-9a-f]{4}");
   });
 });
