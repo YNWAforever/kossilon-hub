@@ -847,6 +847,125 @@ create table if not exists service_subscription_reminder_events (
   unique (subscription_id, milestone)
 );
 
+-- Added by 0086. The old event table above has no renewal period in its key, so
+-- it suppressed the same milestone forever after a subscription's first year.
+-- Period history lives here instead; the two functions keep the old table in
+-- step so either build can run during the rollout or a rollback.
+create table if not exists service_subscription_reminder_periods (
+  subscription_id uuid not null references service_subscriptions(id) on delete cascade,
+  renewal_date date not null,
+  milestone text not null check (milestone in ('1_month', '2_week', '1_week')),
+  outcome text not null check (outcome in ('queued', 'legacy_hold')),
+  created_at timestamptz not null default now(),
+  primary key (subscription_id, renewal_date, milestone)
+);
+
+create or replace function record_service_subscription_reminder_period()
+returns trigger
+language plpgsql
+as $function$
+declare
+  reminder_subscription_id uuid;
+  reminder_period date;
+  reminder_milestone text;
+begin
+  if new.notification_type not like 'service_subscription_reminder_%' then
+    return new;
+  end if;
+
+  -- Deterministic key. Trust it only after it agrees with the row's own
+  -- company and notification_type, so a copied or edited key cannot attribute
+  -- a send to another tenant's period.
+  if new.idempotency_key ~ '^service-subscription-reminder:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9]{4}-[0-9]{2}-[0-9]{2}:(1_month|2_week|1_week):' then
+    reminder_milestone := split_part(new.idempotency_key, ':', 4);
+    begin
+      reminder_subscription_id := split_part(new.idempotency_key, ':', 2)::uuid;
+      reminder_period := split_part(new.idempotency_key, ':', 3)::date;
+    exception when others then
+      reminder_subscription_id := null;
+      reminder_period := null;
+    end;
+
+    if reminder_subscription_id is not null
+      and reminder_period is not null
+      and new.notification_type = 'service_subscription_reminder_' || reminder_milestone
+      and exists (
+        select 1 from service_subscriptions s
+        where s.id = reminder_subscription_id and s.company_id = new.company_id
+      ) then
+      insert into service_subscription_reminder_periods (
+        subscription_id, renewal_date, milestone, outcome
+      ) values (
+        reminder_subscription_id, reminder_period, reminder_milestone, 'queued'
+      )
+      on conflict (subscription_id, renewal_date, milestone) do nothing;
+      return new;
+    end if;
+
+    -- A key that does not bind is not evidence; do not use its segments below.
+    reminder_subscription_id := null;
+    reminder_milestone := null;
+  end if;
+
+  -- No trusted key: use only explicit payload evidence. The payload must name a
+  -- strict UUID and the notification type must be an exact milestone type; a
+  -- malformed legacy key is never parsed and no milestone is inferred from a
+  -- type the constraint would not accept anyway.
+  if new.payload is not null then
+    begin
+      reminder_subscription_id := (new.payload->>'subscriptionId')::uuid;
+    exception when others then
+      reminder_subscription_id := null;
+    end;
+    reminder_milestone := new.payload->>'milestone';
+  end if;
+
+  if reminder_milestone is null or reminder_milestone not in ('1_month', '2_week', '1_week') then
+    reminder_milestone := substring(new.notification_type from '^service_subscription_reminder_(1_month|2_week|1_week)$');
+  end if;
+
+  if reminder_subscription_id is not null
+    and reminder_milestone in ('1_month', '2_week', '1_week')
+    and new.notification_type = 'service_subscription_reminder_' || reminder_milestone then
+    select s.renewal_date
+      into reminder_period
+      from service_subscriptions s
+     where s.id = reminder_subscription_id and s.company_id = new.company_id;
+
+    if reminder_period is not null then
+      insert into service_subscription_reminder_periods (
+        subscription_id, renewal_date, milestone, outcome
+      ) values (
+        reminder_subscription_id, reminder_period, reminder_milestone, 'legacy_hold'
+      )
+      on conflict (subscription_id, renewal_date, milestone) do nothing;
+    end if;
+  end if;
+
+  return new;
+end;
+$function$;
+
+create or replace function mirror_service_subscription_reminder_event()
+returns trigger
+language plpgsql
+as $function$
+begin
+  insert into service_subscription_reminder_events (subscription_id, milestone, occurred_at)
+  values (new.subscription_id, new.milestone, coalesce(new.created_at, now()))
+  on conflict (subscription_id, milestone) do nothing;
+  return new;
+end;
+$function$;
+
+create trigger service_subscription_reminder_period_mirror
+  after insert on service_subscription_reminder_periods
+  for each row execute function mirror_service_subscription_reminder_event();
+
+create trigger notification_outbox_service_subscription_period
+  after insert on notification_outbox
+  for each row execute function record_service_subscription_reminder_period();
+
 create table corporate_change_requests (
   id uuid primary key default gen_random_uuid(),
   company_id uuid not null references companies(id) on delete restrict,

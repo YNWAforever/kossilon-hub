@@ -78,17 +78,40 @@ export const EXPECTED_MIGRATIONS = [
   "0083_request_access_requests.sql",
   "0084_request_access_onboarding_completion.sql",
   "0085_proactive_scheduler_jobs.sql",
+  "0086_subscription_reminder_periods.sql",
 ] as const;
 
 export const ONBOARDING_COMPLETION_MIGRATION = "0084_request_access_onboarding_completion.sql";
 
-/** Intake completion is optional during the rollout and does not gate core writes. */
+/** Renewal-period reminder history; the reconciliation half of the same release. */
+export const SUBSCRIPTION_REMINDER_PERIODS_MIGRATION = "0086_subscription_reminder_periods.sql";
+
+/**
+ * Migrations that may legitimately be absent while a rollout is in flight.
+ *
+ * They stay in `EXPECTED_MIGRATIONS` so the drift check and `db-migrate.ts`
+ * still know their names, but `operationalMigrations` only demands one once the
+ * ledger records it. Two builds have to be able to share one database in
+ * either order:
+ *
+ *   - A new build must not block every write on a migration an operator has
+ *     not run yet. Deploying code by itself must not turn into an outage.
+ *   - The old build does not know a newly applied ID and classifies it as
+ *     `ahead`; only a build that already lists the ID can be `current`.
+ *
+ * The write gate uses `operationalMigrations`, while the drift screen and the
+ * migration runner still see the full `EXPECTED_MIGRATIONS` list, so
+ * "optional" never hides a skipped migration from the migration tooling.
+ */
+export const ROLLOUT_OPTIONAL_MIGRATIONS = [
+  ONBOARDING_COMPLETION_MIGRATION,
+  SUBSCRIPTION_REMINDER_PERIODS_MIGRATION,
+] as const;
+
+/** Intake completion and reminder-period history do not gate core writes. */
 export function operationalMigrations(ledger: SchemaLedger): readonly string[] {
-  const expected: readonly string[] = EXPECTED_MIGRATIONS;
-  const base = expected.filter((id) => id !== ONBOARDING_COMPLETION_MIGRATION);
-  return ledger.applied.includes(ONBOARDING_COMPLETION_MIGRATION)
-    ? [...base, ONBOARDING_COMPLETION_MIGRATION]
-    : base;
+  const optional = new Set<string>(ROLLOUT_OPTIONAL_MIGRATIONS);
+  return EXPECTED_MIGRATIONS.filter((id) => !optional.has(id) || ledger.applied.includes(id));
 }
 
 /**

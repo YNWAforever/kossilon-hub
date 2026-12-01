@@ -5,6 +5,7 @@ import {
   HISTORICAL_MIGRATIONS,
   HISTORICAL_RELEASE_RECEIPT,
   ONBOARDING_COMPLETION_MIGRATION,
+  SUBSCRIPTION_REMINDER_PERIODS_MIGRATION,
 } from "@/features/operations/schema-health";
 import { schemaCatalogDouble } from "@/test/schema-catalog-double";
 describe("UC189 shared application schema error", () => {
@@ -48,6 +49,36 @@ describe("UC189 shared application schema error", () => {
     state.receipt = null;
 
     await expect(assertApplicationWriteSchema(sql)).rejects.toBeInstanceOf(ApplicationSchemaError);
+  });
+  /**
+   * Rollout compatibility: the reminder-period migration is applied by an
+   * operator after this build is live, so the write gate must not refuse every
+   * write in the deploy→migrate window. The migration still stays in
+   * EXPECTED_MIGRATIONS for the drift screen and the runner.
+   */
+  it("admits a database that predates the rollout reminder-period migration", async () => {
+    const { state, sql } = schemaCatalogDouble();
+    state.ledger = historicalLedger;
+    state.receipt = {
+      id: HISTORICAL_RELEASE_RECEIPT.id,
+      payloadSha256: HISTORICAL_RELEASE_RECEIPT.payloadSha256,
+    };
+
+    expect(historicalLedger.applied).not.toContain(SUBSCRIPTION_REMINDER_PERIODS_MIGRATION);
+    await expect(assertApplicationWriteSchema(sql)).resolves.toBeUndefined();
+  });
+  it("admits the same lineage once the reminder-period migration is recorded", async () => {
+    const { state, sql } = schemaCatalogDouble();
+    state.ledger = {
+      ...historicalLedger,
+      applied: [...historicalLedger.applied, SUBSCRIPTION_REMINDER_PERIODS_MIGRATION],
+    };
+    state.receipt = {
+      id: HISTORICAL_RELEASE_RECEIPT.id,
+      payloadSha256: HISTORICAL_RELEASE_RECEIPT.payloadSha256,
+    };
+
+    await expect(assertApplicationWriteSchema(sql)).resolves.toBeUndefined();
   });
   it("replaces private SQL failures with a retryable, non-secret error", async () => {
     const { state, sql } = schemaCatalogDouble();
