@@ -140,7 +140,7 @@ Roll back the **deployment**, not the data: this schema is forward-only and addi
 Adding an unapplied migration to `EXPECTED_MIGRATIONS` stopped the maintenance tick with 503 for ~65 minutes: the
 schema guard refuses to run when the expected ledger is ahead of the database. Forward migrations must stay in
 `db/pending-migrations/` until the apply operation moves them into `db/migrations/` together with `schema.sql` and the
-expected ledger. For renewal-period migration `0086`, release #250 makes the migration optional for the compatibility build. Verify that build is live before following the [historical migration procedure](migration-0086-historical-transaction.md).
+expected ledger. Release #250 makes `0086` optional in the schema gate. Before applying `0086` to the historical database, verify the deployed revision also contains #252, which supports its dated legacy reminder events. Follow the [historical migration procedure](migration-0086-historical-transaction.md).
 
 ## Outstanding hosted acceptance evidence
 
