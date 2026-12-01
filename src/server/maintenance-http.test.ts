@@ -1,3 +1,4 @@
+import { SAFE_SCHEDULED_JOBS } from "./maintenance-trigger-runtime";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
@@ -50,6 +51,25 @@ describe("single scheduler owner HTTP boundary", () => {
       ).status,
     ).toBe(503);
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("asks for every approved job, not a private copy of the list", async () => {
+    const run = vi.fn(async (_input: MaintenanceTickInput) => ({ outcome: "succeeded", jobs: [] }));
+    const handler = createMaintenanceHttpHandler({
+      env: { MAINTENANCE_SCHEDULER_OWNER: "vercel", CRON_SECRET: secret },
+      run,
+    });
+
+    await handler(
+      new Request("https://app.test/api/cron/maintenance?trigger=manual", {
+        headers: { authorization: `Bearer ${secret}`, "user-agent": "vercel-cron/1.0" },
+      }),
+    );
+
+    // The handler used to spell out five kinds of its own. Adding a pass to the
+    // approved set therefore did nothing: production kept asking for the old
+    // five and the new job never ran.
+    expect(vi.mocked(run).mock.calls[0][0].allowedJobs).toEqual([...SAFE_SCHEDULED_JOBS]);
   });
 
   it("uses a five-minute slot and server correlation id, never caller timestamps", async () => {
