@@ -149,7 +149,7 @@ select c.relname as index_name,
        i.indisprimary,
        am.amname as index_method,
        (
-         select array_agg(a.attname order by k.ord)
+         select array_agg(a.attname::text order by k.ord)
            from unnest(i.indkey) with ordinality as k(attnum, ord)
            join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum
           where k.ord <= i.indnkeyatts
@@ -168,7 +168,7 @@ select count(*)::int as two_column_unique_indexes
  where i.indrelid = 'public.service_subscription_reminder_events'::regclass
    and i.indisunique
    and (
-     select array_agg(a.attname order by k.ord)
+     select array_agg(a.attname::text order by k.ord)
        from unnest(i.indkey) with ordinality as k(attnum, ord)
        join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum
       where k.ord <= i.indnkeyatts
@@ -193,8 +193,9 @@ all three 0086 objects `null`, and the legacy table exactly the six historical c
 `service_subscription_reminder_period_uidx` row with `indisunique = true`, `indisvalid = true`,
 `indisprimary = false`, method `btree`, key columns
 `{subscription_id,renewal_date,milestone}`, predicate `(renewal_date IS NOT NULL)`. The two-column
-unique count and user trigger count must both be `0`. The three live baseline counts were observed as
-`0` on 2026-12-02; re-record them before apply because application writes may have resumed.
+unique count and user trigger count must both be `0`. At inspection, production had zero subscriptions,
+zero reminder events and zero subscription-reminder outbox rows. The query above counts the entire outbox.
+Record all three baseline counts before applying the transaction.
 
 If any structural value differs, **stop**: the live lineage is not the one this transaction was
 generated for. Capture the actual catalog with the queries above plus
