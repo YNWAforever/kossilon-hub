@@ -15,7 +15,10 @@ import {
 
 describe("resend sender resolution", () => {
   it("accepts EMAIL_FROM, the binding the pilot provisions", () => {
-    const config = getResendConfig({ RESEND_API_KEY: "re_key", EMAIL_FROM: "noreply@example.test" });
+    const config = getResendConfig({
+      RESEND_API_KEY: "re_key",
+      EMAIL_FROM: "noreply@example.test",
+    });
     expect(config).toEqual({ apiKey: "re_key", from: "noreply@example.test" });
   });
 
