@@ -98,6 +98,9 @@ async function render(options: {
   await queryClient.prefetchInfiniteQuery({
     queryKey: ["documents", "archive", options.withCaseId ? selectedId : "all", { actorScope }],
     initialPageParam: undefined,
+    // Required by the current TanStack Query types: an infinite query must say
+    // how the next page is addressed, even when this fixture never pages.
+    getNextPageParam: () => undefined,
     queryFn: () => Promise.resolve({ documents: options.documents, nextCursor: null }),
   });
   if (options.withCaseId)
