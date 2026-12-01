@@ -197,7 +197,13 @@ export function getResendConfig(
   env: Record<string, unknown> = defaultRuntimeSource(),
 ): ResendConfig | null {
   const apiKey = env.RESEND_API_KEY;
-  const from = env.RESEND_FROM;
+  // EMAIL_FROM is the binding the pilot provisions and the one the capability
+  // report accepts, but this resolver read only RESEND_FROM. A deployment set up
+  // exactly as the runbook says therefore reported email as configured while the
+  // transport could not be built at all, and the scheduled dispatch failed every
+  // tick with "no configured channel". Both names must resolve here, or the two
+  // answers disagree again.
+  const from = hasText(env.RESEND_FROM) ? env.RESEND_FROM : env.EMAIL_FROM;
   if (!hasText(apiKey) || !hasText(from)) return null;
   return { apiKey: apiKey.trim(), from: from.trim() };
 }
