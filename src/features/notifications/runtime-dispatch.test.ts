@@ -295,6 +295,35 @@ describe("runtime notification dispatch", () => {
     );
   });
 
+  it("keeps an email dispatch alive when the firm env resolver throws", async () => {
+    // `getFirmRuntimeEnv` is all-or-nothing and includes the WhatsApp bindings, so
+    // it throws on a deployment that deliberately omits them. That throw escaped
+    // as a failed scheduler pass on every tick until it was contained here.
+    const repo = repository([row]);
+    const createTransport = vi.fn(() => ({
+      dispatch: vi.fn(async () => ({
+        delivery: "provider" as const,
+        providerMessageId: "test-id",
+      })),
+    }));
+
+    const summary = await dispatchDueNotificationsWithDependencies(
+      { now: "2026-07-14T09:00:00.000Z" },
+      {
+        currentProviderMode: () => "live",
+        createRepository: () => repo,
+        createTransport,
+        getLiveConfig: () => {
+          throw new Error("Missing bindings: WOZTELL_ACCESS_TOKEN");
+        },
+        getResendConfig: () => ({ apiKey: "re_test_key", from: "auth@example.test" }),
+      },
+    );
+
+    expect(createTransport).toHaveBeenCalledWith(expect.objectContaining({ config: undefined }));
+    expect(summary.sent).toBe(1);
+  });
+
   it("does not request the resend config outside live mode", async () => {
     const repo = repository([row]);
     const getResendConfig = vi.fn(() => ({ apiKey: "re_test_key", from: "auth@example.test" }));

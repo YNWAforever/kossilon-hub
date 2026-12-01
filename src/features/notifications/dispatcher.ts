@@ -360,19 +360,36 @@ export function createNotificationTransport(input: {
 }): NotificationTransport {
   if (input.providerMode === "local") return createLocalNotificationTransport();
   if (input.providerMode === "simulated") return createSimulatedNotificationTransport();
-  if (!input.config) {
-    throw new Error("Live notification transport requires a WhatsApp provider configuration.");
-  }
-
-  const whatsappTransport = createWoztellNotificationTransport(input.config, input.fetchImpl);
+  // A live deployment does not have to run every channel. Requiring the WhatsApp
+  // configuration here made an email-only firm unable to dispatch at all: the
+  // factory threw before the first row was considered, so the whole pass failed
+  // and email -- which was configured -- never left the building. The pilot runs
+  // exactly that shape, because WhatsApp is excluded on purpose.
+  const whatsappTransport = input.config
+    ? createWoztellNotificationTransport(input.config, input.fetchImpl)
+    : null;
   const emailTransport = input.resendConfig
     ? createResendNotificationTransport(input.resendConfig, input.fetchImpl)
     : null;
+  if (!whatsappTransport && !emailTransport) {
+    throw new Error("Live notification transport requires at least one configured channel.");
+  }
 
   return {
     async dispatch(notification, context) {
-      if (notification.channel === "whatsapp")
+      if (notification.channel === "whatsapp") {
+        // Per row, not per pass: one unconfigured channel must not stop the other
+        // from delivering, and the failure has to name the missing channel so the
+        // outbox row says why rather than "dispatch failed".
+        if (!whatsappTransport)
+          throw Object.assign(
+            new Error("WhatsApp notifications are not configured for this firm."),
+            {
+              code: "woztell_not_configured",
+            },
+          );
         return whatsappTransport.dispatch(notification, context);
+      }
       if (notification.channel === "email") {
         if (!emailTransport) {
           throw Object.assign(new Error("Email notifications are not configured for this firm."), {

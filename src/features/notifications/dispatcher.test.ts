@@ -224,6 +224,51 @@ describe("notification dispatcher", () => {
 
     resetLocalNotificationTransportForTest();
   });
+  it("builds a live transport from the email channel alone", async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify({ id: "email-1" }), { status: 200 }),
+    );
+    const transport = createNotificationTransport({
+      providerMode: "live",
+      resendConfig: { apiKey: "re_test", from: "noreply@example.test" },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    const result = await transport.dispatch({
+      id: "notification-email",
+      channel: "email",
+      notificationType: "annual_return_reminder_1_week",
+      recipient: "client@example.test",
+      payload: { subject: "Reminder", body: "Please send the NAR." },
+    } as never);
+
+    expect(result.delivery).toBe("provider");
+    expect(fetchImpl).toHaveBeenCalled();
+  });
+
+  it("names the missing channel per row instead of failing the whole pass", async () => {
+    const transport = createNotificationTransport({
+      providerMode: "live",
+      resendConfig: { apiKey: "re_test", from: "noreply@example.test" },
+    });
+
+    await expect(
+      transport.dispatch({
+        id: "notification-whatsapp",
+        channel: "whatsapp",
+        notificationType: "annual_return_reminder_1_week",
+        recipient: "+85255551234",
+        payload: {},
+      } as never),
+    ).rejects.toMatchObject({ code: "woztell_not_configured" });
+  });
+
+  it("still refuses a live transport with no channel configured at all", () => {
+    expect(() => createNotificationTransport({ providerMode: "live" })).toThrow(
+      /at least one configured channel/,
+    );
+  });
+
   it("selects the simulated transport without requiring live configuration", async () => {
     resetLocalNotificationTransportForTest();
     const item = notification({ channel: "email" });
