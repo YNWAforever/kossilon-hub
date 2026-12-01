@@ -1,3 +1,4 @@
+import { SAFE_SCHEDULED_JOBS } from "./maintenance-trigger-runtime";
 import { SCHEDULED_MAINTENANCE_CRON } from "@/features/operations/health";
 
 import { authorizeMaintenanceRequest, type MaintenanceTickInput } from "./maintenance-trigger";
@@ -68,13 +69,12 @@ export function createMaintenanceHttpHandler(input: {
       triggerEvidence: classification.evidence,
       scheduledAt: scheduledSlot((input.clock ?? (() => new Date()))()),
       runId,
-      allowedJobs: [
-        "evaluateEscalations",
-        "settleNotificationAttempts",
-        "redactNotifications",
-        "escalateStalledQuarantine",
-        "runBulkAssignments",
-      ],
+      // The approved set, not a second copy of it. This list used to be spelled
+      // out here, so adding a pass to SAFE_SCHEDULED_JOBS changed nothing: the
+      // scheduler was still asked for the original five, and a newly approved
+      // job silently never ran. Found by watching production after the reminder
+      // sweep shipped and seeing it absent from the tick it should have joined.
+      allowedJobs: [...SAFE_SCHEDULED_JOBS],
     };
     try {
       const result = await input.run(data);
