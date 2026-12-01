@@ -44,6 +44,7 @@ function repository(rows: NotificationOutboxRecord[]): NotificationOutboxReposit
     markSent: vi.fn(async () => true),
     markRetry: vi.fn(async () => true),
     markFailed: vi.fn(async () => true),
+    cancel: vi.fn(async () => true),
     close: vi.fn(async () => undefined),
   };
 }
@@ -991,5 +992,122 @@ describe("a dispatch whose marker did not land is not sent", () => {
 
     expect(transport.dispatch).toHaveBeenCalledTimes(1);
     expect(summary.sent).toBe(1);
+  });
+});
+
+/**
+ * A queued reminder describes the chase as it was when the sweep ran. Between
+ * queueing and the transport call the filing may have been filed, the checklist
+ * may have been satisfied, or a prior attempt may have settled. Sending anyway
+ * would chase a client for something already done — the exact failure the queue
+ * event and provider-acceptance accounting exist to make visible.
+ */
+describe("a claimed reminder is rechecked immediately before it is sent", () => {
+  function reminderRow(overrides: Partial<NotificationOutboxRecord> = {}) {
+    return notification({
+      notificationType: "annual_return_reminder_1_month",
+      payload: { caseId: "00000000-0000-0000-0000-000000000003", milestone: "1_month" },
+      ...overrides,
+    });
+  }
+
+  it("cancels instead of sending when the chase no longer applies", async () => {
+    const repo = repository([reminderRow()]);
+    const transport: NotificationTransport = {
+      dispatch: vi.fn(async () => ({
+        delivery: "provider" as const,
+        providerMessageId: "wamid.1",
+      })),
+    };
+    const recheckChase = vi.fn(async () => ({
+      applies: false,
+      reason: "The filing is already filed.",
+    }));
+
+    const summary = await createNotificationDispatcher(repo, transport, {
+      recheckChase,
+    }).dispatchDue("2026-07-12T00:00:00.000Z");
+
+    expect(recheckChase).toHaveBeenCalledWith(reminderRow());
+    expect(transport.dispatch).not.toHaveBeenCalled();
+    expect(repo.markDispatchStarted).not.toHaveBeenCalled();
+    expect(repo.cancel).toHaveBeenCalledWith(reminderRow().id, {
+      attemptCount: 1,
+      reason: "The filing is already filed.",
+    });
+    expect(summary.cancelledNoLongerApplicable).toBe(1);
+    expect(summary.sent).toBe(0);
+  });
+
+  it("sends when the recheck still applies", async () => {
+    const repo = repository([reminderRow()]);
+    const transport: NotificationTransport = {
+      dispatch: vi.fn(async () => ({
+        delivery: "provider" as const,
+        providerMessageId: "wamid.1",
+      })),
+    };
+    const recheckChase = vi.fn(async () => ({ applies: true }));
+
+    const summary = await createNotificationDispatcher(repo, transport, {
+      recheckChase,
+    }).dispatchDue("2026-07-12T00:00:00.000Z");
+
+    expect(recheckChase).toHaveBeenCalledTimes(1);
+    expect(transport.dispatch).toHaveBeenCalledTimes(1);
+    expect(summary.sent).toBe(1);
+    expect(repo.cancel).not.toHaveBeenCalled();
+  });
+
+  it("does not recheck notification types a manual action queued", async () => {
+    const repo = repository([
+      reminderRow({ notificationType: "annual_return_reminder_manual", payload: {} }),
+    ]);
+    const transport: NotificationTransport = {
+      dispatch: vi.fn(async () => ({ delivery: "simulated" as const })),
+    };
+    const recheckChase = vi.fn(async () => ({ applies: false, reason: "should not run" }));
+
+    await createNotificationDispatcher(repo, transport, { recheckChase }).dispatchDue(
+      "2026-07-12T00:00:00.000Z",
+    );
+
+    expect(recheckChase).not.toHaveBeenCalled();
+    expect(transport.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries rather than sending when the recheck itself fails", async () => {
+    const repo = repository([reminderRow()]);
+    const transport: NotificationTransport = {
+      dispatch: vi.fn(async () => ({ delivery: "simulated" as const })),
+    };
+    const recheckChase = vi.fn(async () => {
+      throw new Error("database unavailable");
+    });
+
+    const summary = await createNotificationDispatcher(repo, transport, {
+      recheckChase,
+    }).dispatchDue("2026-07-12T00:00:00.000Z");
+
+    expect(transport.dispatch).not.toHaveBeenCalled();
+    expect(repo.cancel).not.toHaveBeenCalled();
+    expect(repo.markRetry).toHaveBeenCalled();
+    expect(summary.retried).toBe(1);
+  });
+
+  it("does not double-settle when another run already finished the row", async () => {
+    const repo = repository([reminderRow()]);
+    repo.cancel = vi.fn(async () => false);
+    const transport: NotificationTransport = {
+      dispatch: vi.fn(async () => ({ delivery: "simulated" as const })),
+    };
+
+    const summary = await createNotificationDispatcher(repo, transport, {
+      recheckChase: async () => ({ applies: false, reason: "filed" }),
+    }).dispatchDue("2026-07-12T00:00:00.000Z");
+
+    expect(transport.dispatch).not.toHaveBeenCalled();
+    expect(summary.cancelledNoLongerApplicable).toBeUndefined();
+    expect(summary.superseded).toBe(1);
   });
 });

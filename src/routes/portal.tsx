@@ -622,6 +622,7 @@ function ClientPortalCaseView({ caseItem }: { caseItem: ClientPortalCaseDetail }
         companyId={caseItem.companyId}
         caseId={caseItem.id}
         requirements={outstanding}
+        checklist={caseItem.checklist}
         onWarning={setWarning}
       />
       <Button asChild>
@@ -776,6 +777,7 @@ function ProductionPortalCaseView({ caseItem }: { caseItem: ProductionAnnualRetu
         companyId={caseItem.companyId}
         caseId={caseItem.id}
         requirements={outstandingForClient(caseItem.checklist ?? [])}
+        checklist={caseItem.checklist}
         onWarning={setWarning}
       />
     </main>
@@ -785,9 +787,11 @@ function ProductionDocumentPanel({
   companyId,
   caseId,
   requirements = [],
+  checklist = [],
   onWarning,
 }: {
-  requirements?: readonly { id: string; itemLabel: string }[];
+  requirements?: readonly { id: string; itemLabel: string; status?: string }[];
+  checklist?: readonly { id: string; itemLabel: string; status?: string }[];
   companyId: string;
   caseId: string;
   onWarning: (warning: string | undefined) => void;
@@ -800,6 +804,7 @@ function ProductionDocumentPanel({
       companyId={companyId}
       caseId={caseId}
       requirements={requirements}
+      checklist={checklist}
       onWarning={onWarning}
       actorScope={actorScope}
     />
@@ -810,12 +815,14 @@ function ScopedDocumentPanel({
   companyId,
   caseId,
   requirements,
+  checklist,
   onWarning,
   actorScope,
 }: {
   companyId: string;
   caseId: string;
-  requirements: readonly { id: string; itemLabel: string }[];
+  requirements: readonly { id: string; itemLabel: string; status?: string }[];
+  checklist: readonly { id: string; itemLabel: string; status?: string }[];
   onWarning: (warning: string | undefined) => void;
   actorScope: string;
 }) {
@@ -873,6 +880,23 @@ function ScopedDocumentPanel({
     documentsQuery.isError && !documentsQuery.isFetchNextPageError
       ? []
       : (documentsQuery.data?.pages.flatMap((page) => page.documents) ?? []);
+  // Requirement statuses come from the authorized checklist detail, not from the
+  // loaded document page. The server derives the rejected document and its
+  // version from that checklist row under lock, so a stale or not-yet-loaded
+  // list page can neither point the replacement at the wrong document nor hide
+  // that the requirement is rejected.
+  const requirementById = useMemo(
+    () => new Map(requirements.map((requirement) => [requirement.id, requirement])),
+    [requirements],
+  );
+  // The full checklist labels every document, including a new submission whose
+  // requirement has already moved to Received and left the outstanding list.
+  const labelById = useMemo(() => {
+    const labels = new Map(checklist.map((item) => [item.id, item.itemLabel]));
+    for (const requirement of requirements)
+      if (!labels.has(requirement.id)) labels.set(requirement.id, requirement.itemLabel);
+    return labels;
+  }, [checklist, requirements]);
   async function uploadOne(candidate: File): Promise<void> {
     const key = fileKey(candidate);
     if (pendingFiles.current.has(key)) return;
@@ -950,10 +974,17 @@ function ScopedDocumentPanel({
         ...current,
         [key]: { state: "uploading", stage: "傳送完整檔案或核實已收到的結果…" },
       }));
-      await finalizeDocumentUpload({
+      const received = await finalizeDocumentUpload({
         data: { intentId: intent.id, bodyBase64: bytesToBase64(bytes) },
       });
-      remember({ ...attempt, phase: "received" });
+      // Consume the server's actual targeted result: the finalized document
+      // names the requirement it answers, so the journal keeps the server's id
+      // rather than the client's guess if they somehow differ.
+      remember({
+        ...attempt!,
+        phase: "received",
+        ...(received.checklistItemId ? { checklistItemId: received.checklistItemId } : {}),
+      });
       setResumeId(null);
       // "Received, waiting to be scanned" -- not "done". A received file is not
       // yet readable evidence, and saying so plainly is the difference between an
@@ -1068,6 +1099,7 @@ function ScopedDocumentPanel({
                   {requirements.map((requirement) => (
                     <option key={requirement.id} value={requirement.id}>
                       {checklistItemText(requirement.itemLabel)}
+                      {requirement.status === "Rejected" ? "（已退回，請重新提交）" : ""}
                     </option>
                   ))}
                 </Select>
@@ -1093,6 +1125,12 @@ function ScopedDocumentPanel({
               {uploading ? "上載中…" : `安全上載${files.length > 1 ? `（${files.length}）` : ""}`}
             </Button>
           </div>
+
+          {checklistItemId && requirementById.get(checklistItemId)?.status === "Rejected" ? (
+            <p className="mt-3 text-sm text-status-orange-text">
+              此要求先前的文件已被退回。新檔案會作為同一要求的新提交送交覆核；舊檔案保留為紀錄，不會被覆寫或刪除。
+            </p>
+          ) : null}
 
           <p className="mt-3 text-sm text-muted-foreground">
             中斷後可重新選取原檔並核對先前結果。檔案會由頭重傳；返回不會撤回已送出的檔案。
@@ -1185,6 +1223,14 @@ function ScopedDocumentPanel({
                       : "只有文件登記，欠上載來源"}{" "}
                     / {labelValue(document.reviewStatus)}
                   </p>
+                  {document.checklistItemId ? (
+                    <p className="text-xs text-muted-foreground">
+                      對應要求：{labelById.get(document.checklistItemId) ?? "（已收到新提交）"}
+                      {document.reviewStatus === "rejected"
+                        ? "（此為已退回的舊提交，保留作紀錄）"
+                        : ""}
+                    </p>
+                  ) : null}
                   {document.reviewStatus === "rejected" ? (
                     <p className="mt-1 whitespace-pre-wrap break-words text-sm text-status-orange-text">
                       {document.rejectionReason

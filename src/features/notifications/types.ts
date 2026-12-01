@@ -136,6 +136,16 @@ export type DispatchSummary = {
    * the whole point of the guard.
    */
   suppressedFixtureOrigin: number;
+  /**
+   * Claimed notifications cancelled instead of sent because a domain recheck
+   * said the chase no longer applies (filed, settled, address changed, already
+   * delivered). Nothing went wrong and nothing was delivered: this is a
+   * settlement, counted apart from `sent` and `permanentlyFailed`.
+   *
+   * Optional only so summaries from paths without a recheck keep their exact
+   * shape; a run that cancelled anything sets it.
+   */
+  cancelledNoLongerApplicable?: number;
 };
 
 /** How old a queued notification may be before it is no longer worth sending. */
@@ -191,6 +201,15 @@ export type NotificationOutboxRepository = {
     id: string,
     input: { errorCode: string; errorMessage: string; now: string; attemptCount: number },
   ): Promise<boolean>;
+  /**
+   * Settles a claimed row as 'cancelled' because the thing it was about no
+   * longer applies — without sending it and without claiming a delivery
+   * failure. Fenced on the claim's attempt_count like every terminal write.
+   *
+   * Optional so existing fakes keep compiling; the dispatch path only calls it
+   * when a recheck refused the send, and only a real repository can settle rows.
+   */
+  cancel?(id: string, input: { attemptCount: number; reason: string }): Promise<boolean>;
   markFailed(
     id: string,
     input: {

@@ -3,7 +3,9 @@ import {
   canCiteInManifest,
   contentIdentityOf,
   currentVersion,
+  isCurrentRejection,
   nextVersionNumber,
+  replacementDocumentFor,
   supersessionIssues,
   versionHistory,
   type DocumentVersionState,
@@ -172,5 +174,91 @@ describe("supersessionIssues", () => {
   it("terminates on a version that supersedes itself", () => {
     const issues = supersessionIssues([version({ id: "v1", supersededByVersionId: "v1" })]);
     expect(issues.some((issue) => issue.kind === "cycle")).toBe(true);
+  });
+});
+
+describe("replacementDocumentFor", () => {
+  const rejected = { status: "Rejected" as const, documentId: "document-1" };
+
+  it("derives the bound document when the client only names the requirement", () => {
+    expect(replacementDocumentFor({ checklistItem: rejected })).toBe("document-1");
+  });
+
+  it("accepts an explicit document id that matches the bound document", () => {
+    expect(
+      replacementDocumentFor({
+        checklistItem: rejected,
+        requestedDocumentId: "document-1",
+      }),
+    ).toBe("document-1");
+  });
+
+  it("rejects a stale explicit id: the requirement is now bound to another document", () => {
+    expect(() =>
+      replacementDocumentFor({
+        checklistItem: rejected,
+        requestedDocumentId: "document-0",
+      }),
+    ).toThrow(/does not match the rejected requirement/);
+  });
+
+  it("does not replace a requirement that is not rejected", () => {
+    expect(() =>
+      replacementDocumentFor({
+        checklistItem: { status: "Received", documentId: "document-1" },
+        requestedDocumentId: "document-1",
+      }),
+    ).toThrow(/only a rejected requirement/i);
+    expect(replacementDocumentFor({ checklistItem: { status: "Missing", documentId: null } })).toBe(
+      null,
+    );
+  });
+
+  it("refuses a rejected requirement with no bound document", () => {
+    expect(() =>
+      replacementDocumentFor({
+        checklistItem: { status: "Rejected", documentId: null },
+        requestedDocumentId: "document-1",
+      }),
+    ).toThrow(/no document to replace/);
+  });
+});
+
+describe("isCurrentRejection", () => {
+  it("is true only while the rejected version is still the current version", () => {
+    expect(
+      isCurrentRejection({
+        verificationStatus: "rejected",
+        currentVersionId: "version-2",
+        reviewedVersionId: "version-2",
+      }),
+    ).toBe(true);
+  });
+
+  it("is false after a newer version superseded the rejected one", () => {
+    expect(
+      isCurrentRejection({
+        verificationStatus: "rejected",
+        currentVersionId: "version-2",
+        reviewedVersionId: "version-1",
+      }),
+    ).toBe(false);
+  });
+
+  it("is false for pending and verified documents", () => {
+    expect(
+      isCurrentRejection({
+        verificationStatus: "pending",
+        currentVersionId: "version-1",
+        reviewedVersionId: null,
+      }),
+    ).toBe(false);
+    expect(
+      isCurrentRejection({
+        verificationStatus: "verified",
+        currentVersionId: "version-1",
+        reviewedVersionId: "version-1",
+      }),
+    ).toBe(false);
   });
 });

@@ -312,8 +312,11 @@ function memorySql(existing: object | null = null, savedDocument: object | null 
     calls.push(q);
     if (q.startsWith("select company_id from annual_return_cases"))
       return [{ company_id: companyId }];
-    if (q.startsWith("select case_id from annual_return_checklist_items"))
-      return [{ case_id: caseId }];
+    // The fake requirement is bound to no document, so an upload naming it is
+    // additive evidence rather than a replacement; the replacement path is
+    // covered by the repository integration test and versions unit tests.
+    if (q.startsWith("select case_id, status, document_id from annual_return_checklist_items"))
+      return [{ case_id: caseId, status: "Missing", document_id: null }];
     if (q.startsWith("insert into document_upload_intents")) {
       if (saved) {
         if (q.includes("on conflict")) return [];

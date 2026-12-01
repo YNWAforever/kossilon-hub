@@ -243,6 +243,40 @@ describe("outbox records how a dispatch was delivered", () => {
     expect(markSent).toContain("provider_message_id = ${input.providerMessageId}");
   });
 
+  /**
+   * Provider acceptance is the first point a NEW automated reminder may advance
+   * the filing. The queue event is the case-scoped link (payload is redacted at
+   * retention), only a real provider acknowledgement counts, and both the
+   * evidence insert and the counter update are guarded on the outbox id so a
+   * replay cannot count twice. Legacy rows have no queue event and are untouched
+   * (their counter moved at enqueue).
+   */
+  it("moves the reminder counter only on confirmed provider acceptance of a queued reminder", () => {
+    const markSent = source.slice(
+      source.indexOf("async markSent"),
+      source.indexOf("async markRetry"),
+    );
+
+    expect(markSent).toContain("annual_return_reminder_queued");
+    expect(markSent).toContain("te.metadata->>'outboxId' = u.id::text");
+    expect(markSent).toContain("annual_return_reminder_sent");
+    expect(markSent).toContain("not exists (");
+    expect(markSent).toContain("reminders_sent = arc.reminders_sent + 1");
+    expect(markSent).toContain("arc.current_status = 'Upcoming'");
+    // Simulated/local deliveries carry no provider id and must never count.
+    expect(markSent).toContain("${input.delivery}::text = 'provider'");
+    expect(markSent).toContain("${input.providerMessageId}::text is not null");
+  });
+
+  it("settles a refused chase as cancelled, not as a delivery failure", () => {
+    const cancel = source.slice(source.indexOf("async cancel"), source.indexOf("async markFailed"));
+
+    expect(cancel).toContain("set status = 'cancelled'");
+    expect(cancel).toContain("chase_no_longer_applies");
+    expect(cancel).toContain("status = 'processing'");
+    expect(cancel).toContain("attempt_count = ${input.attemptCount}");
+  });
+
   // Nullable on purpose: rows written before 0022 genuinely are unknown, and a
   // default would hand an auditor a value that looks like evidence and is not.
   it("adds a nullable column whose check tolerates the unknown rows", () => {

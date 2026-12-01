@@ -2,6 +2,7 @@ import "dotenv/config";
 import { describe, expect, it } from "vitest";
 
 import { runRuntimeMaintenanceTick } from "./maintenance-trigger-runtime";
+import type { MaintenanceJobKind } from "./maintenance-trigger";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const TIMEOUT = 60_000;
@@ -31,6 +32,12 @@ describe.skipIf(!databaseUrl)("scheduled reminder sweep on the live runtime", ()
       const job = result.jobs.find((entry) => entry.job === "runReminderSweeps");
       expect(job).toBeDefined();
       expect(job?.state).toBe("succeeded");
+      // The sweep queues outbox rows; it does not deliver them. The counter says
+      // queued so a stored result cannot be read as "sent to the client".
+      const counts = (job as { result?: Record<string, number> } | undefined)?.result ?? {};
+      expect(typeof (counts.annualQueued ?? 0)).toBe("number");
+      expect(typeof (counts.subscriptionsQueued ?? 0)).toBe("number");
+      expect(counts).not.toHaveProperty("annualSent");
     },
     TIMEOUT,
   );
@@ -44,9 +51,35 @@ describe.skipIf(!databaseUrl)("scheduled reminder sweep on the live runtime", ()
           triggerEvidence: "native-hook",
           scheduledAt: new Date().toISOString(),
           runId: `unapproved-${Date.now()}`,
-          allowedJobs: ["runDocumentPipeline"],
+          allowedJobs: ["dispatchDue" as MaintenanceJobKind],
         }),
       ).rejects.toThrow(/Unapproved scheduled job/);
+    },
+    TIMEOUT,
+  );
+});
+
+describe.skipIf(!databaseUrl)("scheduled document pipeline on the live runtime", () => {
+  it(
+    "runs as an approved job, reports queue state and stays bounded",
+    async () => {
+      const result = await runRuntimeMaintenanceTick({
+        trigger: "scheduled",
+        triggerEvidence: "native-hook",
+        scheduledAt: new Date().toISOString(),
+        runId: `document-pipeline-${Date.now()}`,
+        allowedJobs: ["runDocumentPipeline"],
+      });
+
+      const job = result.jobs.find((entry) => entry.job === "runDocumentPipeline");
+      expect(job?.state).toBe("succeeded");
+      const counts = (job as { result?: Record<string, number> } | undefined)?.result ?? {};
+      // Queue state and age are reported even when no scanner is configured:
+      // a zero-depth queue and an unscannable backlog are different facts.
+      expect(typeof counts.scanPending).toBe("number");
+      expect(typeof counts.oldestScanAgeSeconds).toBe("number");
+      // The rollout starts with one claim per tick.
+      expect(counts.scanned ?? 0).toBeLessThanOrEqual(1);
     },
     TIMEOUT,
   );

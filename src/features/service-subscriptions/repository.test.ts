@@ -301,52 +301,76 @@ describe.skipIf(!databaseUrl)("service subscriptions integration", () => {
     }
   });
 
-  it("fires a reminder once per milestone and never again after cancellation", async () => {
-    const setupSql = sqlForTests();
-    let subscriptionId: string | undefined;
-
+  it("retries a skipped contact, routes to email, and records a separate milestone for each renewal year", async () => {
+    const sql = sqlForTests();
+    const rollback = new Error("rollback subscription reminder fixture");
     try {
-      const repository = createServiceSubscriptionRepository({ sql: setupSql });
-      const [company] = await setupSql<{ id: string }[]>`select id from companies limit 1`;
-      const [owner] = await setupSql<{ id: string }[]>`select id from users where active limit 1`;
-
-      const created = await repository.addSubscription({
-        companyId: company.id,
-        serviceType: "secretary",
-        fee: 2800,
-        renewalDate: "2026-09-12",
-        actorId: owner.id,
-      });
-      subscriptionId = created.id;
-
-      await repository.evaluateReminders("2026-08-13");
-
-      const fired = await setupSql<{ milestone: string }[]>`
-        select milestone from service_subscription_reminder_events where subscription_id = ${created.id}
-      `;
-      await repository.evaluateReminders("2026-08-13");
-      const firedAfterSecond = await setupSql<{ milestone: string }[]>`
-        select milestone from service_subscription_reminder_events where subscription_id = ${created.id}
-      `;
-      expect(firedAfterSecond).toHaveLength(fired.length);
-
-      await repository.cancelSubscription({
-        subscriptionId: created.id,
-        companyId: company.id,
-        actorId: owner.id,
-      });
-
-      await repository.evaluateReminders("2026-08-29");
-      const firedAfterCancel = await setupSql<{ milestone: string }[]>`
-        select milestone from service_subscription_reminder_events where subscription_id = ${created.id}
-      `;
-      expect(firedAfterCancel).toHaveLength(fired.length);
+      await expect(
+        sql.begin(async (tx) => {
+          const repository = createServiceSubscriptionRepository({
+            sql: tx,
+            reminderChannels: { email: true, whatsapp: false },
+          });
+          const [company] = await tx<
+            { id: string }[]
+          >`select id from companies order by id limit 1`;
+          const [owner] = await tx<{ id: string }[]>`select id from users where active limit 1`;
+          await tx`update companies set data_origin='client' where id=${company.id}`;
+          await tx`update company_contacts set is_primary=false where company_id=${company.id}`;
+          const subscription = await repository.addSubscription({
+            companyId: company.id,
+            serviceType: "secretary",
+            fee: 2800,
+            renewalDate: "2026-09-12",
+            actorId: owner.id,
+          });
+          const periods = () =>
+            tx`select renewal_date::text as date, milestone, outcome from service_subscription_reminder_periods where subscription_id=${subscription.id} order by renewal_date`;
+          const messages = () =>
+            tx`select channel,recipient from notification_outbox where payload->>'subscriptionId'=${subscription.id}`;
+          const run = (date: string) => repository.evaluateReminders(date);
+          // Reproduce the migrated state for a provably unsent pre-0086 row.
+          // Its legacy event and old outbox key survive, while its period is eligible.
+          const oldKey = `service-subscription-reminder:${subscription.id}:2026-09-12:1_month:email:contact@example.test`;
+          await tx`insert into notification_outbox(company_id,channel,notification_type,recipient,idempotency_key,status,payload)
+            values(${company.id},'email','service_subscription_reminder_1_month','contact@example.test',${oldKey},'cancelled','{}'::jsonb)`;
+          await tx`delete from service_subscription_reminder_periods where subscription_id=${subscription.id}`;
+          await run("2026-08-13");
+          await run("2026-08-13");
+          expect(await periods()).toEqual([]);
+          expect(
+            await tx`select id from timeline_events where metadata->>'subscriptionId'=${subscription.id} and metadata->>'reason'='no_primary_contact'`,
+          ).toHaveLength(1);
+          await tx`insert into company_contacts(company_id,name,role,email,phone,is_primary) values(${company.id},'Reminder contact','Director','contact@example.test','+85255550123',true)`;
+          await run("2026-08-13");
+          await run("2026-08-13");
+          expect(await messages()).toEqual([
+            { channel: "email", recipient: "contact@example.test" },
+          ]);
+          await repository.renewSubscription({
+            subscriptionId: subscription.id,
+            companyId: company.id,
+            actorId: owner.id,
+            expectedRenewalDate: "2026-09-12",
+          });
+          await run("2027-08-13");
+          expect(await periods()).toEqual([
+            { date: "2026-09-12", milestone: "1_month", outcome: "queued" },
+            { date: "2027-09-12", milestone: "1_month", outcome: "queued" },
+          ]);
+          expect(await messages()).toHaveLength(2);
+          await repository.cancelSubscription({
+            subscriptionId: subscription.id,
+            companyId: company.id,
+            actorId: owner.id,
+          });
+          await run("2027-08-29");
+          expect(await messages()).toHaveLength(2);
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
     } finally {
-      if (subscriptionId) {
-        await setupSql`delete from service_subscription_reminder_events where subscription_id = ${subscriptionId}`;
-        await setupSql`delete from service_subscriptions where id = ${subscriptionId}`;
-      }
-      await setupSql.end();
+      await sql.end();
     }
   });
 });

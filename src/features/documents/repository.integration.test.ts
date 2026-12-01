@@ -679,11 +679,67 @@ describe.skipIf(!databaseUrl)("metadata document lineage", () => {
           })
         ).id;
       } else {
-        const [source] = await sql<
+        // A genuine scanned-then-rejected document: replacement is only
+        // legitimate against the current version the reviewer rejected, and the
+        // recovery below is an explicit authorized missing-object recovery.
+        const intent = await repo.createUploadIntent(intentInput(data));
+        const source = await repo.finalizeUploadIntent({
+          intentId: intent.id,
+          uploadedBy: null,
+          source: "staff",
+        });
+        await repo.recordScanResult(
+          intent.id,
+          {
+            status: "clean",
+            providerReference: "concurrent-replacement-source",
+            verifiedChecksum: CHECKSUM_A,
+            verifiedByteSize: 4,
+          },
+          { verdictSource: "provider" },
+        );
+        await repo.reviewDocument({
+          documentId: source.id,
+          expectedVersionId: source.currentVersionId!,
+          reviewerId: data.ownerId ?? (await anyUserId(sql)),
+          decision: "rejected",
+          reason: "Concurrency fixture rejection",
+        });
+        sourceId = source.id;
+      }
+      let legacyId: string | undefined;
+      let legacyRecoveryIntentId: string | undefined;
+      if (otherKind === "replacement") {
+        // A rejected row without a version is metadata only. It cannot be
+        // replaced (no rejected current version exists), but its missing object
+        // can still be recovered by the authorized explicit path.
+        const [legacy] = await sql<
           { id: string }[]
         >`insert into documents(company_id,case_id,file_type,file_name,storage_url,upload_source,verification_status)
-        values(${data.companyId},${data.caseId},'identity','concurrent.pdf',${`${KEY_PREFIX}concurrent`},'system','rejected') returning id`;
-        sourceId = source.id;
+        values(${data.companyId},${data.caseId},'identity','versionless-rejected.pdf',${`${KEY_PREFIX}versionless-${crypto.randomUUID()}`},'system','rejected') returning id`;
+        legacyId = legacy.id;
+        await expect(
+          repo.createUploadIntent({
+            ...intentInput(data),
+            replacementDocumentId: legacy.id,
+          }),
+        ).rejects.toThrow(/rejected current version/);
+        const legacyPreview = await repo.getDocumentRecoveryPreview(legacy.id);
+        expect(legacyPreview).toMatchObject({
+          availability: "metadata_only",
+          action: "additive_reupload",
+        });
+        const legacyRecovery = await repo.createUploadIntent({
+          ...intentInput(data, { checksum: CHECKSUM_B }),
+          recovery: {
+            documentId: legacy.id,
+            expectedToken: legacyPreview!.versionToken,
+            reason: "Versionless rejected recovery fixture",
+          },
+          recoveryApprovedBy: data.ownerId!,
+        });
+        legacyRecoveryIntentId = legacyRecovery.id;
+        expect(legacyRecovery.status).toBe("created");
       }
       const preview = await repo.getDocumentRecoveryPreview(sourceId);
       let reachedSource!: () => void;
@@ -729,6 +785,15 @@ describe.skipIf(!databaseUrl)("metadata document lineage", () => {
             reason: "Concurrent recovery test",
           },
           recoveryApprovedBy: data.ownerId!,
+          // The scanned source is available, so recovery is only authorized with
+          // the server-observed missing-object state; otherwise it is a plain
+          // additive upload and the recovery path is unreachable.
+          ...(otherKind === "replacement"
+            ? {
+                recoveryObjectState: "missing" as const,
+                recoveryObjectObservedAt: "2026-10-01T00:00:00Z",
+              }
+            : {}),
         }),
       );
       try {
@@ -767,9 +832,29 @@ describe.skipIf(!databaseUrl)("metadata document lineage", () => {
         expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
       } finally {
         releaseSource();
-        await Promise.allSettled([recovery]);
-        await sql`delete from timeline_events where metadata->>'sourceDocumentId'=${sourceId}`;
-        if (otherKind === "replacement") await sql`delete from documents where id=${sourceId}`;
+        const recoveryResults = await Promise.allSettled([recovery]);
+        const recoveryIntentId =
+          recoveryResults[0]?.status === "fulfilled" ? recoveryResults[0].value.id : undefined;
+        await sql`delete from timeline_events
+          where metadata->>'sourceDocumentId'=${sourceId} or metadata->>'documentId'=${sourceId}`;
+        if (otherKind === "replacement") {
+          // Tear down the genuinely versioned source before its receipts: scan
+          // jobs and versions restrict the intent, which restricts the document.
+          await sql`delete from document_scan_jobs where intent_id in
+            (select id from document_upload_intents where document_id=${sourceId})`;
+          await sql`delete from document_versions where document_id=${sourceId}`;
+          await sql`delete from document_upload_intents where document_id=${sourceId}`;
+          if (recoveryIntentId)
+            await sql`delete from document_upload_intents where id=${recoveryIntentId}`;
+          await sql`delete from documents where id=${sourceId}`;
+        }
+        if (legacyId) {
+          await sql`delete from timeline_events
+            where metadata->>'sourceDocumentId'=${legacyId} or metadata->>'documentId'=${legacyId}`;
+          if (legacyRecoveryIntentId)
+            await sql`delete from document_upload_intents where id=${legacyRecoveryIntentId}`;
+          await sql`delete from documents where id=${legacyId}`;
+        }
       }
     },
     INTEGRATION_TEST_TIMEOUT_MS,
@@ -1742,6 +1827,96 @@ describe.skipIf(!databaseUrl)("document repository against Postgres", () => {
       expect(rows[0]?.status).toBe("Verified");
 
       await sql`update annual_return_checklist_items set verified_at = null where id = ${itemId}`;
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "derives the replacement document from the rejected requirement and refuses a stale target",
+    async () => {
+      const sql = sqlForTests();
+      const repository = createDocumentRepository({ sql });
+      const data = await fixture(sql);
+      if (!data.caseId) return;
+      const itemId = await checklistItemFor(sql, data.caseId);
+      if (!itemId) return;
+      await claimChecklistItem(sql, itemId);
+      await sql`
+        update annual_return_checklist_items
+        set status = 'Missing', received_at = null, verified_at = null, document_id = null
+        where id = ${itemId}`;
+
+      const first = await repository.createUploadIntent(
+        intentInput(data, { checklistItemId: itemId }),
+      );
+      const original = await repository.finalizeUploadIntent({
+        intentId: first.id,
+        uploadedBy: null,
+        source: "client",
+      });
+      await repository.recordScanResult(
+        first.id,
+        {
+          status: "clean",
+          providerReference: "integration-clean",
+          verifiedChecksum: CHECKSUM_A,
+          verifiedByteSize: 4,
+          documentVersionId: original.currentVersionId!,
+        },
+        {
+          verdictSource: "provider",
+          expectedChecksum: CHECKSUM_A,
+          expectedVersionId: original.currentVersionId!,
+        },
+      );
+      await repository.reviewDocument({
+        documentId: original.id,
+        expectedVersionId: original.currentVersionId!,
+        reviewerId: data.ownerId ?? (await anyUserId(sql)),
+        decision: "rejected",
+        reason: "Blurred scan",
+      });
+      // The annual-return service owns the checklist status after a review; mirror
+      // its authoritative projection before testing the replacement intake.
+      await sql`
+        update annual_return_checklist_items
+        set status = 'Rejected', document_id = ${original.id}, verified_at = null
+        where id = ${itemId} and case_id = ${data.caseId}`;
+
+      // A target from somewhere else is stale for this requirement, even though
+      // it may be a real document the client can see.
+      const other = await repository.createUploadIntent(
+        intentInput(data, { checksum: CHECKSUM_B }),
+      );
+      const otherDocument = await repository.finalizeUploadIntent({
+        intentId: other.id,
+        uploadedBy: null,
+        source: "client",
+      });
+      await expect(
+        repository.createUploadIntent(
+          intentInput(data, {
+            checklistItemId: itemId,
+            checksum: CHECKSUM_B,
+            replacementDocumentId: otherDocument.id,
+          }),
+        ),
+      ).rejects.toThrow(/does not match the rejected requirement/);
+
+      // The realistic client request names only the requirement; the server
+      // derives the rejected document and its version from the checklist row.
+      const replacement = await repository.createUploadIntent(
+        intentInput(data, { checklistItemId: itemId, checksum: CHECKSUM_B }),
+      );
+      const replacementDocument = await repository.finalizeUploadIntent({
+        intentId: replacement.id,
+        uploadedBy: null,
+        source: "client",
+      });
+      const [item] = await sql<{ status: string; document_id: string | null }[]>`
+        select status, document_id from annual_return_checklist_items where id = ${itemId}`;
+      expect(replacementDocument.checklistItemId).toBe(itemId);
+      expect(item).toEqual({ status: "Received", document_id: replacementDocument.id });
     },
     INTEGRATION_TEST_TIMEOUT_MS,
   );

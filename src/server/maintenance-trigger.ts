@@ -135,10 +135,16 @@ export function createMaintenanceTrigger(input: {
             escalateStalledQuarantine: ["stalled"],
             runBulkAssignments: ["jobs", "processed"],
             runReminderSweeps: [
-              "annualSent",
+              // The sweeps enqueue outbox rows; delivery is dispatchNotifications.
+              // New writes therefore say "queued". Old stored results used "sent"
+              // for the same enqueue count, so both names stay recognised: a run
+              // recorded by a previous build still reads back with its counters.
+              "annualQueued",
               "annualSkipped",
-              "subscriptionsSent",
+              "subscriptionsQueued",
               "subscriptionsSkipped",
+              "annualSent",
+              "subscriptionsSent",
             ],
             dispatchNotifications: [
               "channelConfigured",
@@ -148,7 +154,23 @@ export function createMaintenanceTrigger(input: {
               "permanentlyFailed",
               "staleSuperseded",
             ],
-            runDocumentPipeline: ["strandedFailed", "scanned", "analysed", "uploadsCleaned"],
+            runDocumentPipeline: [
+              "strandedFailed",
+              "scannerConfigured",
+              "storageConfigured",
+              "scanned",
+              "clean",
+              "rejected",
+              "retried",
+              "failed",
+              "superseded",
+              // Queue state and age, reported before the bounded drain claims
+              // anything: a depth alone cannot tell a busy queue from a stuck one.
+              "scanPending",
+              "scanProcessing",
+              "scanFailed",
+              "oldestScanAgeSeconds",
+            ],
           };
           if (result && typeof result === "object")
             safeResult = Object.fromEntries(

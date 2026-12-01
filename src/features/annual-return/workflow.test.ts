@@ -229,6 +229,42 @@ describe("annual return workflow", () => {
     expect(draft).toContain("已逾期 8 天");
     expect(draft).not.toContain("-8");
   });
+
+  it("adds the protected client portal link when the deployment has one", () => {
+    const link = "https://app.kossilon.test/portal?caseId=case-1";
+    const draft = buildReminderDraft(baseCase, "Ada Chan", "2026-07-13", link);
+    expect(draft).toContain("您可登入客戶專區查看申報進度及提交所需文件：");
+    expect(draft).toContain(link);
+  });
+
+  it("omits the link section entirely when no origin is configured", () => {
+    const draft = buildReminderDraft(baseCase, "Ada Chan", "2026-07-13", null);
+    expect(draft).not.toContain("客戶專區");
+    expect(draft).not.toContain("undefined");
+    expect(draft).not.toContain("null");
+  });
+
+  it("composes from the narrow locked snapshot, not the hydrated case", () => {
+    // ReminderDraftCase = the three fields the text is allowed to read. The
+    // object below is structurally a Pick, which is what the sweep now passes.
+    const locked = {
+      companyName: baseCase.companyName,
+      filingDueDate: baseCase.filingDueDate,
+      checklist: baseCase.checklist,
+    };
+    const draft = buildReminderDraft(locked, "Ada Chan", "2026-07-13");
+    expect(draft).toContain("Harbour Trading Ltd");
+    expect(draft).toContain("2026-08-12");
+    expect(draft).toContain("Signed NAR1 form");
+  });
+
+  it("treats an empty checklist as unknown, not as everything received", () => {
+    const draft = buildReminderDraft({ ...baseCase, checklist: [] }, "Ada Chan", "2026-07-13");
+
+    expect(draft).toContain("尚未收到貴公司的文件清單");
+    expect(draft).toContain("查看申報詳情");
+    expect(draft).not.toContain("已經齊備");
+  });
 });
 
 describe("hongKongBusinessDate", () => {

@@ -10,6 +10,17 @@ import {
 } from "@/features/operations/repository";
 import { toHongKongBusinessDate } from "@/lib/hong-kong-time";
 import { assertMaintenanceSchema, MaintenanceSchemaError } from "./maintenance-schema";
+/**
+ * One claim per tick, on purpose.
+ *
+ * The rollout starts scanning slowly: a busy five-minute schedule that claims
+ * twenty files would spend the whole tick inside one provider call chain and
+ * turn a provider outage into a stalled scheduler. One file per tick is 288 a
+ * day, which is enough to drain a pilot queue while keeping the blast radius of
+ * a single bad verdict small and observable.
+ */
+const DOCUMENT_SCAN_BATCH_LIMIT = 1;
+
 export const SAFE_SCHEDULED_JOBS: readonly MaintenanceJobKind[] = [
   "evaluateEscalations",
   "settleNotificationAttempts",
@@ -21,6 +32,10 @@ export const SAFE_SCHEDULED_JOBS: readonly MaintenanceJobKind[] = [
   // enablement after a long silence reviewable instead of a mass mailing.
   "runReminderSweeps",
   "dispatchNotifications",
+  // The document lifecycle. Bounded to one claim per tick and deliberately
+  // separate from the reminder sweep: a scan provider timeout must not decide
+  // whether a reminder was evaluated, and vice versa.
+  "runDocumentPipeline",
 ];
 
 async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<string, number>> {
@@ -56,15 +71,111 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
     try {
       const annualResult = await annual.evaluateReminders(businessDate);
       const subscriptionResult = await subscriptions.evaluateReminders(businessDate);
+      // The repository field is still called `sent` for compatibility, but what
+      // the sweep does is enqueue: dispatchNotifications is the only pass that
+      // leaves the building. The runtime counters say so.
       return {
-        annualSent: annualResult.sent,
+        annualQueued: annualResult.sent,
         annualSkipped: annualResult.skipped,
-        subscriptionsSent: subscriptionResult.sent,
+        subscriptionsQueued: subscriptionResult.sent,
         subscriptionsSkipped: subscriptionResult.skipped,
       };
     } finally {
       await annual.close();
       await subscriptions.close();
+    }
+  }
+  if (job === "runDocumentPipeline") {
+    // Everything below is the document lifecycle and nothing else. The scan
+    // queue is reported before it is touched: the oldest pending age is the fact
+    // that distinguishes a busy queue from a stuck one, and once a tick has
+    // claimed rows that baseline is gone.
+    const [
+      providerModeModule,
+      runtimeEnvModule,
+      documentsModule,
+      documentServerFnsModule,
+      scanJobsModule,
+      scanWorkerModule,
+    ] = await Promise.all([
+      import("./provider-mode"),
+      import("./runtime-env"),
+      import("@/features/documents/repository"),
+      import("@/features/documents/server-fns"),
+      import("@/features/documents/scan-jobs"),
+      import("@/features/documents/scan-worker"),
+    ]);
+    const providerMode = providerModeModule.currentProviderMode();
+    const scanJobs = scanJobsModule.createDocumentScanJobRepository();
+    const documents = documentsModule.createDocumentRepository();
+    try {
+      const queue = await scanJobs.pendingSummary(now);
+      const oldestScanAgeSeconds = queue.oldestPendingCreatedAt
+        ? Math.max(
+            0,
+            Math.floor((Date.parse(now) - Date.parse(queue.oldestPendingCreatedAt)) / 1000),
+          )
+        : 0;
+
+      // Recover scan leases only. A worker killed on a job's final attempt would
+      // otherwise sit in 'processing' forever and stay invisible; marking it
+      // failed is terminal and leaves the file quarantined. Analysis leases are
+      // not this release's business and must not be settled by a pass that never
+      // claimed them.
+      const stranded = await scanJobs.failStranded(now);
+
+      const scannerConfig =
+        providerMode === "live" ? runtimeEnvModule.getDocumentScannerConfig() : null;
+      const scannerConfigured = providerMode !== "live" || Boolean(scannerConfig);
+      let storage: ReturnType<
+        typeof documentServerFnsModule.createDocumentStorageForProviderMode
+      > | null = null;
+      try {
+        storage = documentServerFnsModule.createDocumentStorageForProviderMode(
+          providerMode,
+          providerMode === "live" ? runtimeEnvModule.getDocumentsBucketBinding() : undefined,
+        );
+      } catch {
+        // A missing storage binding leaves jobs quarantined and still visible in the queue.
+      }
+
+      const result: Record<string, number> = {
+        strandedFailed: stranded.failed,
+        scannerConfigured: Number(scannerConfigured),
+        storageConfigured: Number(Boolean(storage)),
+        scanned: 0,
+        clean: 0,
+        rejected: 0,
+        retried: 0,
+        failed: 0,
+        superseded: 0,
+        scanPending: queue.pending,
+        scanProcessing: queue.processing,
+        scanFailed: queue.failed,
+        oldestScanAgeSeconds,
+      };
+
+      if (scannerConfigured && storage) {
+        const scanner = documentServerFnsModule.createDocumentScannerForProviderMode(providerMode, {
+          config: scannerConfig,
+          storage,
+        });
+        const drained = await scanWorkerModule.drainDocumentScanJobs(
+          { now, limit: DOCUMENT_SCAN_BATCH_LIMIT },
+          { jobs: scanJobs, documents, storage, scanner },
+        );
+        result.scanned = drained.claimed;
+        result.clean = drained.clean;
+        result.rejected = drained.rejected;
+        result.retried = drained.retried;
+        result.failed = drained.failed;
+        result.superseded = drained.superseded;
+      }
+
+      return result;
+    } finally {
+      await scanJobs.close();
+      await documents.close();
     }
   }
   if (job === "dispatchNotifications") {

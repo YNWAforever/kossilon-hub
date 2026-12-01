@@ -58,6 +58,63 @@ export function isCurrent(version: DocumentVersionState): boolean {
   return version.supersededByVersionId === null;
 }
 
+/**
+ * Which *document* a replacement upload for a checklist requirement replaces.
+ *
+ * `replacementDocumentId` is a documents.id, never a document_versions.id: the
+ * upload flow creates a new document row, and an intent can only point at rows
+ * that exist. The checklist row is the authority for the binding -- it is what
+ * "this requirement was rejected" means -- and the uploaded document only echoes
+ * it. A client therefore never needs the internal document id: naming the
+ * requirement is enough, and this function derives the target under lock.
+ *
+ * Guards, in order:
+ * - an explicit document id may only replace a Rejected requirement;
+ * - the Rejected requirement must still be bound to a document;
+ * - the explicit id must be that bound document, so a replacement that already
+ *   landed (or an id from another requirement) is stale rather than silently
+ *   accepted.
+ */
+export type ReplacementRequirement = {
+  status: "Missing" | "Received" | "Verified" | "Rejected";
+  documentId: string | null;
+};
+
+export function replacementDocumentFor(input: {
+  checklistItem: ReplacementRequirement;
+  requestedDocumentId?: string | null;
+}): string | null {
+  const requested = input.requestedDocumentId ?? null;
+  if (requested !== null) {
+    if (input.checklistItem.status !== "Rejected")
+      throw new Error("Only a rejected requirement may be replaced.");
+    if (!input.checklistItem.documentId)
+      throw new Error("Rejected requirement has no document to replace.");
+    if (input.checklistItem.documentId !== requested)
+      throw new Error("Replacement does not match the rejected requirement; refresh and retry.");
+    return input.checklistItem.documentId;
+  }
+  return input.checklistItem.status === "Rejected" ? input.checklistItem.documentId : null;
+}
+
+/**
+ * Version guard for a rejection being replaced: the document must still be at the
+ * exact version the reviewer rejected. A version superseded after the rejection
+ * makes the replacement target stale even though the requirement still says
+ * Rejected.
+ */
+export function isCurrentRejection(input: {
+  verificationStatus: "pending" | "verified" | "rejected";
+  currentVersionId: string | null;
+  reviewedVersionId: string | null;
+}): boolean {
+  return (
+    input.verificationStatus === "rejected" &&
+    input.currentVersionId !== null &&
+    input.reviewedVersionId === input.currentVersionId
+  );
+}
+
 export type CurrentVersionResult =
   | { kind: "one"; version: DocumentVersionState }
   /** No versions at all, or every version superseded. */

@@ -378,7 +378,9 @@ function ClientDetail({
         </div>
       </section>
 
-      <ServiceSubscriptionsSection companyId={client.id} />
+      <div id="service-subscriptions" className="scroll-mt-24">
+        <ServiceSubscriptionsSection companyId={client.id} />
+      </div>
 
       <section className="rounded-lg border bg-card p-4">
         <div className="mb-3 flex items-center justify-between">
@@ -478,7 +480,11 @@ function ClientDetail({
         </div>
       </section>
 
-      <section className="rounded-lg border bg-card p-4">
+      {/* `#contacts` and `#service-subscriptions` are the arrival points the
+          operations reminder preview links to: a skipped reminder needs the
+          contact editor, and a held renewal period needs the subscription list.
+          scroll-mt keeps the heading visible under the sticky app chrome. */}
+      <section id="contacts" className="scroll-mt-24 rounded-lg border bg-card p-4">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold">聯絡人</h2>
           <Button size="sm" onClick={() => setContactDialog({ open: true })}>

@@ -257,3 +257,72 @@ export const getOperationsHealth = createServerFn({ method: "GET" }).handler(asy
     await repository.close();
   }
 });
+
+/**
+ * Read-only reminder eligibility report for the operations screen.
+ *
+ * Release 1 of the pilot runs the sweeps in a state where nothing is sent yet:
+ * this answers "who would be chased, and who would be skipped" so a missing
+ * contact can be fixed first. It never writes, locks or enqueues, and it uses
+ * the same recipient resolver as the sweeps so the two cannot disagree about a
+ * reachable contact.
+ */
+export const getReminderPreview = createServerFn({ method: "GET" }).handler(async () => {
+  const [{ getRequest }, { requireStaffActor }, { hongKongBusinessDate }] = await Promise.all([
+    import("@tanstack/react-start/server"),
+    import("@/features/auth/neon-auth-server"),
+    import("@/lib/hong-kong-time"),
+  ]);
+
+  // Same gate as the rest of the operations view: staff read it, and the actor
+  // comes from the request rather than from client input.
+  const actor = await requireStaffActor(getRequest());
+
+  const [
+    { createReminderPreviewRepository },
+    { currentReminderChannels },
+    { buildReminderPreview },
+    { caseFiltersForActor },
+    { resolvePortalOrigin },
+  ] = await Promise.all([
+    import("./reminder-preview-repository"),
+    import("@/features/notifications/reminder-recipient"),
+    import("./reminder-preview"),
+    import("@/features/annual-return/permissions"),
+    import("@/features/auth/portal-link"),
+  ]);
+
+  // Scope the preview to what this actor may read, using the annual-return
+  // board's own scope rules rather than a second interpretation: Staff see the
+  // cases they own or review, Managers their team, Admins the whole firm.
+  const annualFilters = caseFiltersForActor({
+    id: actor.userId,
+    role: actor.role,
+    teamId: actor.teamId,
+    active: actor.active,
+  });
+
+  const businessDate = hongKongBusinessDate();
+  const repository = createReminderPreviewRepository();
+  try {
+    const { annual, subscriptions, truncated } = await repository.loadCandidates({
+      businessDate,
+      scope: {
+        annualFilters,
+        companyTeamId: actor.role === "Admin" ? null : actor.teamId,
+      },
+    });
+    return buildReminderPreview({
+      businessDate,
+      channels: currentReminderChannels(),
+      // The annual sweep builds a protected filing link for email reminders;
+      // without a configured origin it records `no_portal_origin` and sends
+      // nothing, and the preview must agree rather than promise a send.
+      portalOriginAvailable: resolvePortalOrigin().origin !== null,
+      truncated,
+      candidates: [...annual, ...subscriptions],
+    });
+  } finally {
+    await repository.close();
+  }
+});

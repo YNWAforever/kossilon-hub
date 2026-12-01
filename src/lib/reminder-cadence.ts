@@ -4,6 +4,17 @@ export type ReminderMilestone = "1_month" | "2_week" | "1_week";
 
 export const REMINDER_MILESTONES: readonly ReminderMilestone[] = ["1_month", "2_week", "1_week"];
 
+const MILESTONE_LABEL: Record<ReminderMilestone, string> = {
+  "1_month": "提前 1 個月",
+  "2_week": "提前 2 星期",
+  "1_week": "提前 1 星期",
+};
+
+export function reminderMilestoneLabel(value: string | null): string {
+  const milestone = REMINDER_MILESTONES.find((item) => item === value);
+  return milestone ? MILESTONE_LABEL[milestone] : "提醒";
+}
+
 const MILESTONE_OFFSET_DAYS: Record<ReminderMilestone, number> = {
   "1_month": 30,
   "2_week": 14,
