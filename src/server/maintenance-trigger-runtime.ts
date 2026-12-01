@@ -20,6 +20,7 @@ export const SAFE_SCHEDULED_JOBS: readonly MaintenanceJobKind[] = [
   // the separate dispatch job below. That separation is what makes the first
   // enablement after a long silence reviewable instead of a mass mailing.
   "runReminderSweeps",
+  "dispatchNotifications",
 ];
 
 async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<string, number>> {
@@ -65,6 +66,33 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
       await annual.close();
       await subscriptions.close();
     }
+  }
+  if (job === "dispatchNotifications") {
+    // Gate on channels, not on the all-or-nothing readiness list. Readiness is
+    // false whenever any binding is missing -- today that includes the WOZTELL
+    // set, which is excluded from the pilot on purpose -- so gating on it would
+    // make a configured email channel permanently undispatchable.
+    const [capabilityModule, dispatchModule] = await Promise.all([
+      import("./capabilities-http"),
+      import("@/features/notifications/runtime-dispatch"),
+    ]);
+    const { capabilities } = capabilityModule.runtimeCapabilities(process.env);
+    const channelConfigured = capabilities.some(
+      (entry) => entry.configured && (entry.id === "email" || entry.id === "whatsapp"),
+    );
+    // Claiming with no channel would fail every row permanently, so nothing is
+    // claimed. The counter says which of the two happened; a zero here is not
+    // the same fact as an empty queue.
+    if (!channelConfigured) return { channelConfigured: 0 };
+    const summary = await dispatchModule.dispatchDueNotificationsOnServer({ now, limit: 50 });
+    return {
+      channelConfigured: 1,
+      claimed: summary.claimed,
+      sent: summary.sent,
+      retried: summary.retried,
+      permanentlyFailed: summary.permanentlyFailed,
+      staleSuperseded: summary.staleSuperseded ?? 0,
+    };
   }
   if (job === "settleNotificationAttempts" || job === "redactNotifications") {
     const { createNotificationOutboxRepository } = await import("@/features/notifications/outbox");

@@ -284,7 +284,7 @@ function OperationsRoute() {
               <p className="mt-2 text-sm">
                 執行範圍：
                 {view.executionScope === "safe-maintenance-only"
-                  ? "六項維護；未啟用通知派送、掃描、分析"
+                  ? "七項維護；未啟用掃描、分析"
                   : "歷史範圍待核對"}
                 。真正排程仍須平台證據；人手執行不計。
               </p>
