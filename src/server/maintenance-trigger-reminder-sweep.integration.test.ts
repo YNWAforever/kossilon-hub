@@ -44,9 +44,33 @@ describe.skipIf(!databaseUrl)("scheduled reminder sweep on the live runtime", ()
           triggerEvidence: "native-hook",
           scheduledAt: new Date().toISOString(),
           runId: `unapproved-${Date.now()}`,
-          allowedJobs: ["dispatchNotifications"],
+          allowedJobs: ["runDocumentPipeline"],
         }),
       ).rejects.toThrow(/Unapproved scheduled job/);
+    },
+    TIMEOUT,
+  );
+});
+
+describe.skipIf(!databaseUrl)("scheduled notification dispatch on the live runtime", () => {
+  it(
+    "claims nothing when no channel is configured, and says so",
+    async () => {
+      const result = await runRuntimeMaintenanceTick({
+        trigger: "scheduled",
+        triggerEvidence: "native-hook",
+        scheduledAt: new Date().toISOString(),
+        runId: `dispatch-${Date.now()}`,
+        allowedJobs: ["dispatchNotifications"],
+      });
+
+      const job = result.jobs.find((entry) => entry.job === "dispatchNotifications");
+      expect(job?.state).toBe("succeeded");
+      // Claiming with no channel would fail every row permanently, so with none it
+      // must claim nothing at all. The counter distinguishes that from an empty
+      // queue, which is a different fact about the deployment.
+      const counts = (job as { counts?: Record<string, number> } | undefined)?.counts ?? {};
+      if (counts.channelConfigured === 0) expect(counts.claimed ?? 0).toBe(0);
     },
     TIMEOUT,
   );

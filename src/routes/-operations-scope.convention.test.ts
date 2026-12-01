@@ -38,6 +38,6 @@ describe("operations execution scope copy", () => {
   });
 
   it("still tells the operator which passes are not enabled", () => {
-    expect(OPERATIONS_SOURCE).toContain("未啟用通知派送、掃描、分析");
+    expect(OPERATIONS_SOURCE).toContain("未啟用掃描、分析");
   });
 });

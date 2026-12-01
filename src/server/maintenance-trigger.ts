@@ -141,6 +141,7 @@ export function createMaintenanceTrigger(input: {
               "subscriptionsSkipped",
             ],
             dispatchNotifications: [
+              "channelConfigured",
               "claimed",
               "sent",
               "retried",
