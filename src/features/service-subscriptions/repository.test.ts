@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createSqlClient, type SqlClient } from "@/server/db/client";
 import { createServiceSubscriptionRepository } from "./repository";
@@ -10,6 +11,28 @@ function sqlForTests(): SqlClient {
     throw new Error("TEST_DATABASE_URL is required for service subscription integration tests.");
   }
   return createSqlClient(databaseUrl, { max: 1 });
+}
+
+type InstalledReminderEventLayout = "fresh" | "historic";
+
+async function installedReminderEventLayout(sql: SqlClient): Promise<InstalledReminderEventLayout> {
+  const [row] = await sql<{ has_renewal_date: boolean }[]>`
+    select exists (
+      select 1
+      from information_schema.columns
+      where table_schema = 'public'
+        and table_name = 'service_subscription_reminder_events'
+        and column_name = 'renewal_date'
+    ) as has_renewal_date
+  `;
+  return row.has_renewal_date ? "historic" : "fresh";
+}
+
+async function hasReminderPeriodTable(sql: SqlClient): Promise<boolean> {
+  const [row] = await sql<{ present: boolean }[]>`
+    select to_regclass('public.service_subscription_reminder_periods') is not null as present
+  `;
+  return row.present;
 }
 
 describe.skipIf(!databaseUrl)("service subscriptions integration", () => {
@@ -346,6 +369,179 @@ describe.skipIf(!databaseUrl)("service subscriptions integration", () => {
         await setupSql`delete from service_subscription_reminder_events where subscription_id = ${subscriptionId}`;
         await setupSql`delete from service_subscriptions where id = ${subscriptionId}`;
       }
+      await setupSql.end();
+    }
+  });
+
+  it("keeps reminder history compatible with both event layouts and the next annual period", async () => {
+    const setupSql = sqlForTests();
+    const rollback = new Error("rollback reminder compatibility fixture");
+
+    try {
+      let rolledBack = false;
+      try {
+        await setupSql.begin(async (tx) => {
+          const repository = createServiceSubscriptionRepository({ sql: tx });
+          const layout = await installedReminderEventLayout(tx as unknown as SqlClient);
+          const hasPeriods = await hasReminderPeriodTable(tx as unknown as SqlClient);
+
+          // Test-owned company with one reachable primary contact. Nothing is
+          // read from or written to a seeded row, and the whole fixture is
+          // rolled back, so the sweep cannot leak delivery side effects.
+          const [owner] = await tx<{ id: string }[]>`
+            select id from users where active order by created_at asc limit 1
+          `;
+          const [team] = await tx<{ id: string }[]>`
+            select id from teams order by created_at asc limit 1
+          `;
+          const [company] = await tx<{ id: string }[]>`
+            insert into companies (
+              company_name, cr_number, br_number, incorporation_date,
+              annual_return_basis_date, registered_office, company_secretary,
+              assigned_owner_id, assigned_team_id
+            ) values (
+              ${`Reminder compatibility ${randomUUID()}`},
+              ${`CR-${randomUUID()}`}, ${`BR-${randomUUID()}`},
+              '2020-01-01', '2021-01-01', 'Fixture office', 'Fixture secretary',
+              ${owner.id}, ${team.id}
+            )
+            returning id
+          `;
+          await tx`
+            insert into company_contacts (company_id, name, role, email, is_primary)
+            values (
+              ${company.id}, 'Fixture contact', 'director',
+              ${`reminders-${randomUUID()}@example.test`}, true
+            )
+          `;
+
+          const created = await repository.addSubscription({
+            companyId: company.id,
+            serviceType: "secretary",
+            fee: 2800,
+            renewalDate: "2030-09-12",
+            actorId: owner.id,
+          });
+
+          type ReminderEventRow = { milestone: string; renewal_date: string | null };
+          const readEvents = (): Promise<ReminderEventRow[]> =>
+            layout === "historic"
+              ? tx<ReminderEventRow[]>`
+                  select milestone, renewal_date::text
+                  from service_subscription_reminder_events
+                  where subscription_id = ${created.id}
+                  order by occurred_at asc, milestone asc
+                `
+              : tx<ReminderEventRow[]>`
+                  select milestone, null::text as renewal_date
+                  from service_subscription_reminder_events
+                  where subscription_id = ${created.id}
+                  order by occurred_at asc, milestone asc
+                `;
+          const reminderOutboxCount = async (milestone: string): Promise<number> => {
+            const [row] = await tx<{ count: number }[]>`
+              select count(*)::int as count
+              from notification_outbox
+              where payload->>'subscriptionId' = ${created.id}
+                and notification_type = ${`service_subscription_reminder_${milestone}`}
+            `;
+            return row.count;
+          };
+          const readPeriods = (): Promise<
+            { renewal_date: string; milestone: string; outcome: string }[]
+          > =>
+            tx<{ renewal_date: string; milestone: string; outcome: string }[]>`
+              select renewal_date::text, milestone, outcome
+              from service_subscription_reminder_periods
+              where subscription_id = ${created.id}
+              order by renewal_date asc, milestone asc
+            `;
+
+          await repository.evaluateReminders("2030-08-13");
+
+          let events = await readEvents();
+          expect(events.map((row) => row.milestone)).toEqual(["1_month"]);
+          if (layout === "historic") {
+            // The historic layout keys history by the renewal date locked with
+            // the subscription, so the row carries the exact period it belongs
+            // to.
+            expect(events[0].renewal_date).toBe("2030-09-12");
+          } else {
+            expect(events[0].renewal_date).toBeNull();
+          }
+          expect(await reminderOutboxCount("1_month")).toBe(1);
+          if (hasPeriods) {
+            // The outbox insert fires the mirror/period trigger; the
+            // compatibility runtime must leave exactly the queued period the
+            // trigger recorded.
+            await expect(readPeriods()).resolves.toEqual([
+              { renewal_date: "2030-09-12", milestone: "1_month", outcome: "queued" },
+            ]);
+          }
+
+          // Re-running the same business date is idempotent on both layouts.
+          await repository.evaluateReminders("2030-08-13");
+          expect((await readEvents()).map((row) => row.milestone)).toEqual(["1_month"]);
+          expect(await reminderOutboxCount("1_month")).toBe(1);
+
+          if (layout === "historic") {
+            // An undated send from before period keying is a legacy row: it
+            // must be read conservatively and suppress the less-urgent
+            // milestone without making the runtime write a duplicate dated row.
+            await tx`
+              insert into service_subscription_reminder_events (subscription_id, milestone, occurred_at)
+              values (${created.id}, '2_week', now())
+            `;
+            await repository.evaluateReminders("2030-08-29");
+            expect((await readEvents()).map((row) => row.milestone).sort()).toEqual([
+              "1_month",
+              "2_week",
+            ]);
+            expect(await reminderOutboxCount("2_week")).toBe(0);
+          }
+
+          const renewed = await repository.renewSubscription({
+            subscriptionId: created.id,
+            companyId: company.id,
+            actorId: owner.id,
+            expectedRenewalDate: "2030-09-12",
+          });
+          expect(renewed.renewalDate).toBe("2031-09-12");
+
+          await repository.evaluateReminders("2031-08-13");
+          events = await readEvents();
+          const firstMonthRows = events.filter((row) => row.milestone === "1_month");
+          if (layout === "historic") {
+            // The partial unique index only covers dated rows, so the next
+            // annual period gets its own reminder instead of collapsing onto
+            // last year's.
+            expect(firstMonthRows.map((row) => row.renewal_date)).toEqual([
+              "2030-09-12",
+              "2031-09-12",
+            ]);
+            expect(await reminderOutboxCount("1_month")).toBe(2);
+            if (hasPeriods) {
+              await expect(readPeriods()).resolves.toEqual([
+                { renewal_date: "2030-09-12", milestone: "1_month", outcome: "queued" },
+                { renewal_date: "2031-09-12", milestone: "1_month", outcome: "queued" },
+              ]);
+            }
+          } else {
+            // Fresh installs keep their original two-column uniqueness: a
+            // milestone already recorded for the subscription stays spent
+            // across renewal.
+            expect(firstMonthRows).toHaveLength(1);
+            expect(await reminderOutboxCount("1_month")).toBe(1);
+          }
+
+          throw rollback;
+        });
+      } catch (error) {
+        if (error === rollback) rolledBack = true;
+        else throw error;
+      }
+      expect(rolledBack).toBe(true);
+    } finally {
       await setupSql.end();
     }
   });

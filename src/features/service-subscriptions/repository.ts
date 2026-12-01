@@ -68,6 +68,107 @@ function mapSubscription(row: SubscriptionRow): ServiceSubscription {
   };
 }
 
+type ReminderEventLayout = "fresh" | "historic";
+
+type LockedSubscription = {
+  id: string;
+  status: "Active" | "Cancelled";
+  renewal_date: string;
+};
+
+// Fresh installs (0018) have no renewal_date column and a two-column unique
+// constraint on (subscription_id, milestone). The observed production PG18
+// legacy table instead has a nullable renewal_date and a partial unique index
+// on (subscription_id, renewal_date, milestone) WHERE renewal_date IS NOT NULL,
+// with no two-column constraint; the old ON CONFLICT target errors there.
+// Detect the installed layout once per sweep rather than guessing from a row.
+async function reminderEventLayout(client: QueryClient): Promise<ReminderEventLayout> {
+  const rows = await client<{ has_renewal_date: boolean }[]>`
+    select exists (
+      select 1
+      from information_schema.columns
+      where table_schema = 'public'
+        and table_name = 'service_subscription_reminder_events'
+        and column_name = 'renewal_date'
+    ) as has_renewal_date
+  `;
+  return rows[0]?.has_renewal_date ? "historic" : "fresh";
+}
+
+function lockSubscriptionForReminder(
+  client: QueryClient,
+  subscriptionId: string,
+): Promise<LockedSubscription[]> {
+  // The renewal date is read under the same lock that protects the
+  // subscription, so the period used for the milestone and for the historic
+  // event row cannot be a pre-lock snapshot. service_subscriptions carries the
+  // column on both layouts; only the reminder-event table differs.
+  return client<LockedSubscription[]>`
+    select id, status, renewal_date::text as renewal_date
+    from service_subscriptions
+    where id = ${subscriptionId}
+    for update
+  `;
+}
+
+function readFiredReminders(
+  client: QueryClient,
+  subscriptionId: string,
+  layout: ReminderEventLayout,
+  renewalDate: string,
+): Promise<{ milestone: ReminderMilestone }[]> {
+  if (layout === "historic") {
+    // Dated rows scope history to the locked period, so next year's anniversary
+    // can fire again. Undated rows predate period keying; treat them as already
+    // fired for this period (conservative: never replay an old send), matching
+    // the historical migration's legacy_hold classification.
+    return client<{ milestone: ReminderMilestone }[]>`
+      select milestone
+      from service_subscription_reminder_events
+      where subscription_id = ${subscriptionId}
+        and (renewal_date = ${renewalDate}::date or renewal_date is null)
+    `;
+  }
+  return client<{ milestone: ReminderMilestone }[]>`
+    select milestone from service_subscription_reminder_events where subscription_id = ${subscriptionId}
+  `;
+}
+
+function insertReminderEvent(
+  client: QueryClient,
+  input: {
+    layout: ReminderEventLayout;
+    subscriptionId: string;
+    milestone: ReminderMilestone;
+    occurredAt: string;
+    renewalDate: string;
+  },
+): Promise<{ id: string }[]> {
+  if (input.layout === "historic") {
+    // The partial unique index only covers dated rows, so the conflict target
+    // must repeat its predicate. Values stay parameterized in the tagged
+    // template; only the layout-specific statement shape differs.
+    return client<{ id: string }[]>`
+      insert into service_subscription_reminder_events (
+        subscription_id, milestone, renewal_date, occurred_at
+      ) values (
+        ${input.subscriptionId}, ${input.milestone}, ${input.renewalDate}::date,
+        ${input.occurredAt}
+      )
+      on conflict (subscription_id, renewal_date, milestone)
+        where renewal_date is not null
+      do nothing
+      returning id
+    `;
+  }
+  return client<{ id: string }[]>`
+    insert into service_subscription_reminder_events (subscription_id, milestone, occurred_at)
+    values (${input.subscriptionId}, ${input.milestone}, ${input.occurredAt})
+    on conflict (subscription_id, milestone) do nothing
+    returning id
+  `;
+}
+
 function withTransaction<T>(
   client: QueryClient,
   handler: (tx: TransactionSqlClient) => Promise<T>,
@@ -275,6 +376,7 @@ export function createServiceSubscriptionRepository(
     // business date, and normalising here rather than trusting the caller is
     // what stops a raw cron instant sweeping the wrong day's renewals.
     const now = toHongKongBusinessDate(businessDateOrInstant);
+    const layout = await reminderEventLayout(sql);
     const candidates = await sql<
       { id: string; company_id: string; company_name: string; renewal_date: string }[]
     >`
@@ -290,9 +392,7 @@ export function createServiceSubscriptionRepository(
 
     for (const candidate of candidates) {
       const outcome = await withTransaction(sql, async (tx) => {
-        const lockedRows = await tx<{ id: string; status: "Active" | "Cancelled" }[]>`
-          select id, status from service_subscriptions where id = ${candidate.id} for update
-        `;
+        const lockedRows = await lockSubscriptionForReminder(tx, candidate.id);
         const locked = lockedRows[0];
         // Re-check under lock: a subscription cancelled by staff while this
         // sweep was still processing an earlier row must not receive a
@@ -301,22 +401,23 @@ export function createServiceSubscriptionRepository(
         // marked Filed mid-sweep.
         if (!locked || locked.status !== "Active") return null;
 
-        const firedRows = await tx<{ milestone: ReminderMilestone }[]>`
-          select milestone from service_subscription_reminder_events where subscription_id = ${candidate.id}
-        `;
+        const periodRenewalDate = locked.renewal_date;
+
+        const firedRows = await readFiredReminders(tx, candidate.id, layout, periodRenewalDate);
         const milestone = dueMilestone(
-          candidate.renewal_date,
+          periodRenewalDate,
           now,
           firedRows.map((row) => row.milestone),
         );
         if (!milestone) return null;
 
-        const insertedEvent = await tx<{ id: string }[]>`
-          insert into service_subscription_reminder_events (subscription_id, milestone, occurred_at)
-          values (${candidate.id}, ${milestone}, ${now})
-          on conflict (subscription_id, milestone) do nothing
-          returning id
-        `;
+        const insertedEvent = await insertReminderEvent(tx, {
+          layout,
+          subscriptionId: candidate.id,
+          milestone,
+          occurredAt: now,
+          renewalDate: periodRenewalDate,
+        });
         if (!insertedEvent[0]) return null;
 
         const contactRows = await tx<
