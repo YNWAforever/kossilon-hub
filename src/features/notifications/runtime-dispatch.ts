@@ -37,7 +37,18 @@ export async function dispatchDueNotificationsWithDependencies(
   const whatsAppRepository = dependencies.createWhatsAppRepository?.();
   try {
     const providerMode = dependencies.currentProviderMode();
-    const config = providerMode === "live" ? dependencies.getLiveConfig?.() : undefined;
+    // `getFirmRuntimeEnv` is all-or-nothing across bindings that include the
+    // WhatsApp set, so it throws on a deployment that deliberately omits WhatsApp.
+    // That throw used to escape as a failed dispatch pass on every tick; the
+    // channel is optional, and the transport reports a missing channel per row.
+    let config: WhatsAppProviderConfig | undefined;
+    if (providerMode === "live") {
+      try {
+        config = dependencies.getLiveConfig?.();
+      } catch {
+        config = undefined;
+      }
+    }
     const resendConfig = providerMode === "live" ? dependencies.getResendConfig?.() : undefined;
     const transport = (dependencies.createTransport ?? createNotificationTransport)({
       providerMode,
