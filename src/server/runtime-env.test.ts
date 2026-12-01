@@ -13,6 +13,30 @@ import {
   getOperationsConfiguration,
 } from "./runtime-env";
 
+describe("resend sender resolution", () => {
+  it("accepts EMAIL_FROM, the binding the pilot provisions", () => {
+    const config = getResendConfig({
+      RESEND_API_KEY: "re_key",
+      EMAIL_FROM: "noreply@example.test",
+    });
+    expect(config).toEqual({ apiKey: "re_key", from: "noreply@example.test" });
+  });
+
+  it("prefers RESEND_FROM when both are present", () => {
+    const config = getResendConfig({
+      RESEND_API_KEY: "re_key",
+      RESEND_FROM: "auth@example.test",
+      EMAIL_FROM: "noreply@example.test",
+    });
+    expect(config?.from).toBe("auth@example.test");
+  });
+
+  it("still returns null with no sender at all", () => {
+    expect(getResendConfig({ RESEND_API_KEY: "re_key" })).toBeNull();
+    expect(getResendConfig({ EMAIL_FROM: "noreply@example.test" })).toBeNull();
+  });
+});
+
 describe("firm runtime", () => {
   it("reports independent binding presence without returning secrets or claiming a probe", () => {
     const configuration = getOperationsConfiguration({
