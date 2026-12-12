@@ -18,6 +18,7 @@ import {
   getAnnualReturnWorkMetrics,
 } from "@/features/annual-return/server-fns";
 import { WORK_VIEWS, type WorkViewKey } from "@/features/annual-return/work-views";
+import { TodayChaseList } from "@/features/annual-return/components/today-chase-list";
 import { dailyViewSearch, dailyReturnPath } from "@/features/annual-return/daily-view-state";
 import { useRetainedPage } from "@/lib/use-retained-page";
 import { getOtherBusinessWorkPage } from "@/features/annual-return/work-views-other-server";
@@ -255,6 +256,8 @@ function TodayRoute() {
                 ? "此搜尋沒有符合的工作。可清除搜尋或選擇另一分類。"
                 : "現時沒有這一類工作。"}
             </p>
+          ) : active === "chaseToday" ? (
+            <TodayChaseList actor={actor} search={search} rows={rows} />
           ) : (
             <div className="divide-y">
               {rows.map((row) => (

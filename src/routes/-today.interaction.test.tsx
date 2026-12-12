@@ -5,11 +5,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Suspense } from "react";
 const state = vi.hoisted(() => ({
   query: vi.fn(),
+  decisions: vi.fn(),
   metrics: vi.fn(),
   other: vi.fn(),
-  actor: undefined as undefined | { active: boolean; authUserId: string },
+  actor: undefined as undefined | { active: boolean; authUserId: string; teamId?: string },
   navigate: vi.fn(),
-  search: { view: "chaseToday", q: "", sort: "deadline" },
+  search: { view: "chaseToday", q: "", sort: "deadline", cursor: undefined as string | undefined },
+}));
+vi.mock("@/features/operations/today-reminders-server", () => ({
+  getTodayReminderDecisions: state.decisions,
 }));
 vi.mock("@/features/annual-return/server-fns", () => ({
   getAnnualReturnWorkViews: state.query,
@@ -61,7 +65,8 @@ const Page = Route.options.component!;
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
-  state.search = { view: "chaseToday", q: "", sort: "deadline" };
+  state.search = { view: "chaseToday", q: "", sort: "deadline", cursor: undefined };
+  state.decisions.mockReset().mockResolvedValue([]);
   state.actor = undefined;
   state.metrics.mockReset().mockResolvedValue({
     chaseToday: 10000,
@@ -73,6 +78,7 @@ beforeEach(() => {
   state.other.mockReset().mockResolvedValue({ rows: [], nextCursor: null });
 });
 async function mount(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+  await Page.preload?.();
   await act(async () => {
     render(
       <QueryClientProvider client={client}>
@@ -112,7 +118,7 @@ describe("Today truthful journey state", () => {
     await waitFor(() => expect(state.query).toHaveBeenCalledTimes(2));
   });
   it("expands full reason and keeps validated filter in the case return path", async () => {
-    state.search = { view: "chaseToday", q: "Harbour", sort: "deadline" };
+    state.search = { ...state.search, q: "Harbour" };
     state.query.mockResolvedValue(
       WORK_VIEWS.map((definition) => ({
         definition,
@@ -143,6 +149,130 @@ describe("Today truthful journey state", () => {
     );
     fireEvent.change(screen.getByLabelText("搜尋今日工作"), { target: { value: "New search" } });
     expect(state.navigate).toHaveBeenCalled();
+  });
+});
+
+describe("chase decisions", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const eligible = { caseId: id, status: "eligible", channel: "email" };
+  beforeEach(() => {
+    state.actor = { authUserId: "staff-a", active: true, teamId: "east" };
+    state.search = { ...state.search, q: "Harbour", cursor: "page-two" };
+    state.query.mockResolvedValue([
+      {
+        definition: WORK_VIEWS[0],
+        rows: [
+          {
+            caseId: id,
+            companyName: "Harbour Ltd",
+            returnYear: 2026,
+            ownerName: "陳小姐",
+            filingDueDate: "2026-12-20",
+            daysRemaining: 5,
+            blocker: "prior summary",
+            evidence: [
+              { label: "董事、成員確認書", status: "Missing" },
+              { label: "NAR1", status: "Rejected" },
+              { label: "章程", status: "Missing" },
+            ],
+          },
+        ],
+      },
+    ]);
+    state.decisions.mockResolvedValue([eligible]);
+  });
+
+  it("shows one intact document and the decision without disclosing more items or implying delivery", async () => {
+    await mount();
+    await screen.findByText("符合電郵提醒條件");
+    expect(screen.getByText("欠缺董事、成員確認書").closest("details")).toBeNull();
+    const summary = screen.getByText("另有 2 項");
+    expect(summary.closest("details")?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(screen.getByText("已退回 NAR1").closest("details")?.open).toBe(true);
+    expect(screen.getByText("欠缺章程")).toBeTruthy();
+    expect(screen.queryByText(/已送出|供應商已接受/)).toBeNull();
+    expect(state.decisions).toHaveBeenCalledExactlyOnceWith({
+      data: { caseIds: [id], q: "Harbour" },
+    });
+    expect(screen.getByRole("link", { name: "開啟案件" }).getAttribute("data-search")).toContain(
+      "cursor=page-two",
+    );
+  });
+
+  it.each([
+    [{ caseId: id, status: "skipped", reason: "no_primary_contact" }, "沒有主要聯絡人"],
+    [{ caseId: id, status: "requires_review" }, "文件已退回 · 需人手跟進"],
+    [{ caseId: id, status: "historical" }, "歷史匯入 · 不會自動提醒"],
+    [{ caseId: id, status: "none" }, "本次沒有自動提醒"],
+  ])("explains the safe next step for %j", async (row, label) => {
+    state.decisions.mockResolvedValue([row]);
+    await mount();
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /發送|寄出|啟用/ })).toBeNull();
+  });
+
+  it("keeps the case openable and clears eligibility during an unsuccessful refresh, then retries once", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await mount(client);
+    await screen.findByText("符合電郵提醒條件");
+    state.decisions.mockRejectedValueOnce(new Error("private database details"));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["annual-return", "today-reminders"] });
+    });
+    await screen.findByText("提醒狀態未能確認");
+    expect(screen.queryByText(/符合電郵提醒條件|private database details/)).toBeNull();
+    expect(screen.getByRole("link", { name: "開啟案件" })).toBeTruthy();
+    const retry = screen.getByRole("button", { name: "重試提醒預覽" });
+    act(() => {
+      retry.click();
+      retry.click();
+    });
+    await screen.findByText("符合電郵提醒條件");
+    expect(state.decisions).toHaveBeenCalledTimes(3);
+    expect(state.query).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a late response from the previous team even with the same case ID", async () => {
+    let finish!: (rows: unknown[]) => void;
+    state.decisions
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue([]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <Suspense>
+          <Page />
+        </Suspense>
+      </QueryClientProvider>
+    );
+    await Page.preload?.();
+    const view = render(tree());
+    await screen.findByText("正在核對提醒…");
+    state.actor = { ...state.actor!, teamId: "west" };
+    view.rerender(tree());
+    await screen.findByText("提醒狀態未能確認");
+    await act(async () => finish([eligible]));
+    expect(screen.queryByText("符合電郵提醒條件")).toBeNull();
+    expect(screen.getByRole("button", { name: "重試提醒預覽" })).toBeTruthy();
+  });
+
+  it("does not load reminder decisions for other views", async () => {
+    state.search.view = "newlyReceived";
+    state.query.mockResolvedValue([
+      {
+        definition: WORK_VIEWS[1],
+        rows: [{ caseId: id, companyName: "Review A", blocker: "等待", daysRemaining: 3 }],
+      },
+    ]);
+    await mount();
+    await screen.findByText("Review A");
+    expect(state.decisions).not.toHaveBeenCalled();
   });
 });
 
