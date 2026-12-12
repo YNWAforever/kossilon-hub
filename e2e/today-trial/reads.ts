@@ -31,18 +31,22 @@ const decisions = [
 // Fixed exercise date makes the two sets comparable even if the trial spans weeks.
 export const rows = Array.from({ length: 100 }, (_, i): WorkViewRow => {
   const n = String(i + 1).padStart(3, "0");
+  // Each round has ten queues of five cases. Rotate the company in each
+  // successive block, keeping the evidence load the same in matched rounds.
+  const slot = i % 50;
+  const group = (i < 50 ? "A" : "B") + ((slot + 3 * Math.floor(slot / 10) + 1) % 10);
   const days = Math.floor(i / 3) - 4;
   const evidence: NonNullable<WorkViewRow["evidence"]> = [
     { label: documents[i % 5], status: i % 5 === 1 ? "Rejected" : "Missing" },
   ];
-  if (i % 3 === 0)
+  if (slot % 3 === 0)
     evidence.push(
       { label: "董事、成員確認書", status: "Missing" },
       { label: "公司章程", status: "Missing" },
     );
   return {
     caseId: `de000000-0000-4000-8000-000000000${n}`,
-    companyName: `${companies[i % 10]}有限公司 · ${n}`,
+    companyName: `${companies[i % 10]}有限公司 · ${n} · ${group}`,
     ownerName: owners[i % 4],
     returnYear: 2026,
     daysRemaining: days,

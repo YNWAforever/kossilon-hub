@@ -192,9 +192,11 @@ describe("chase decisions", () => {
     expect(screen.getByText("已退回 NAR1").closest("details")?.open).toBe(true);
     expect(screen.getByText("欠缺章程")).toBeTruthy();
     expect(screen.queryByText(/已送出|供應商已接受/)).toBeNull();
-    expect(state.decisions).toHaveBeenCalledExactlyOnceWith({
-      data: { caseIds: [id], q: "Harbour" },
-    });
+    expect(state.decisions).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        data: { caseIds: [id], q: "Harbour" },
+      }),
+    );
     expect(screen.getByRole("link", { name: "開啟案件" }).getAttribute("data-search")).toContain(
       "cursor=page-two",
     );
@@ -260,6 +262,85 @@ describe("chase decisions", () => {
     await act(async () => finish([eligible]));
     expect(screen.queryByText("符合電郵提醒條件")).toBeNull();
     expect(screen.getByRole("button", { name: "重試提醒預覽" })).toBeTruthy();
+  });
+
+  it.each(["refresh", "return"])(
+    "discards an older preview for unchanged IDs after %s",
+    async (mode) => {
+      let finish!: (rows: unknown[]) => void;
+      let firstSignal: AbortSignal | undefined;
+      state.decisions
+        .mockImplementationOnce(({ signal }) => {
+          firstSignal = signal;
+          return new Promise((resolve) => {
+            finish = resolve;
+          });
+        })
+        .mockResolvedValue([{ caseId: id, status: "none" }]);
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const tree = () => (
+        <QueryClientProvider client={client}>
+          <Suspense>
+            <Page />
+          </Suspense>
+        </QueryClientProvider>
+      );
+      await Page.preload?.();
+      const view = render(tree());
+      await screen.findByText("正在核對提醒…");
+      if (mode === "refresh") {
+        let release!: (rows: unknown[]) => void;
+        state.query.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              release = resolve;
+            }),
+        );
+        const refresh = client.refetchQueries({ queryKey: ["annual-return", "work-views"] });
+        await screen.findByText("正在載入今日工作…");
+        await act(async () => {
+          release(annualRows());
+          await refresh;
+        });
+      } else {
+        state.search = { ...state.search, q: "Other" };
+        view.rerender(tree());
+        await screen.findByText("本次沒有自動提醒");
+        state.search = { ...state.search, q: "Harbour" };
+        view.rerender(tree());
+      }
+      await screen.findByText("本次沒有自動提醒");
+      await act(async () => finish([eligible]));
+      expect(screen.queryByText("符合電郵提醒條件")).toBeNull();
+      expect(firstSignal?.aborted).toBe(true);
+    },
+  );
+
+  it("refreshes an open chase page, counts and decisions at midnight in Hong Kong", async () => {
+    await Page.preload?.();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-12-12T15:59:58.000Z"));
+    try {
+      state.decisions.mockResolvedValueOnce([{ caseId: id, status: "none" }]);
+      await mount();
+      const flush = async (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      await flush(20);
+      await flush(20);
+      expect(screen.getByText("本次沒有自動提醒")).toBeTruthy();
+      await flush(2000);
+      await flush(20);
+      await flush(20);
+      expect(screen.getByText("符合電郵提醒條件")).toBeTruthy();
+      expect(state.query).toHaveBeenCalledTimes(2);
+      expect(state.metrics).toHaveBeenCalledTimes(2);
+      expect(state.decisions).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 
   it("does not load reminder decisions for other views", async () => {

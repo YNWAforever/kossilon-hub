@@ -77,16 +77,18 @@ export function TodayChaseList({
   actor,
   search,
   rows,
+  pageKey,
 }: {
   actor: AuthenticatedActor | null;
   search: DailyViewSearch;
   rows: WorkViewRow[];
+  pageKey: string;
 }) {
   const caseIds = rows.map((row) => row.caseId);
   const enabled = !!actor?.active && actor.role !== "Client" && caseIds.length > 0;
   const preview = useQuery({
-    queryKey: ["annual-return", "today-reminders", actor, search, caseIds],
-    queryFn: () => getTodayReminderDecisions({ data: { caseIds, q: search.q } }),
+    queryKey: ["annual-return", "today-reminders", actor, search, caseIds, pageKey],
+    queryFn: ({ signal }) => getTodayReminderDecisions({ data: { caseIds, q: search.q }, signal }),
     enabled,
     retry: false,
     gcTime: 0,

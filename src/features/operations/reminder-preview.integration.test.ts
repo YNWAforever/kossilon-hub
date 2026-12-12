@@ -96,6 +96,7 @@ describe.skipIf(!databaseUrl)("reminder preview repository", () => {
         insert into companies(company_name,cr_number,br_number,incorporation_date,annual_return_basis_date,registered_office,company_secretary,assigned_owner_id,assigned_team_id)
         select ${prefix}||' Co '||lpad(i::text,3,'0'), ${prefix}||i, ${prefix}||i, '2020-01-01','2026-01-01','Sample','Sample',${owner}::uuid,${team}::uuid
         from generate_series(1,100) i`;
+          await tx`update companies set data_origin='historical' where company_name=${prefix + " Co 054"}`;
           await tx`
         insert into annual_return_cases(company_id,return_year,made_up_date,filing_due_date,current_status,owner_id,import_origin)
         select id,2026,'2026-07-01','2026-09-15'::date + right(company_name,3)::integer,
@@ -158,7 +159,14 @@ describe.skipIf(!databaseUrl)("reminder preview repository", () => {
             status: "skipped",
             reason: "no_primary_contact",
           });
-          expect(decisions.filter((r) => r.status === "eligible")).toHaveLength(48);
+          expect(decisions[3]).toEqual({ caseId: ids[3], status: "historical" });
+          expect(decisions.filter((r) => r.status === "eligible")).toHaveLength(47);
+          const operations = await preview.loadCandidates({
+            businessDate: BUSINESS_DATE,
+            scope: { annualFilters: scope, companyTeamId: team },
+          });
+          expect(operations.annual).toHaveLength(98);
+          expect(operations.annual.map((c) => c.referenceId)).not.toContain(ids[3]);
           expect(JSON.stringify(decisions)).not.toContain("example.test");
           const match = await listWorkView(
             tx,
@@ -185,6 +193,17 @@ describe.skipIf(!databaseUrl)("reminder preview repository", () => {
             ]);
           }
           expect(await snapshot()).toEqual(before);
+          const reviewerId = crypto.randomUUID();
+          const reviewer = { ...actor, userId: reviewerId };
+          await tx`insert into users(id,name,email,role,team_id,active) values(${reviewerId},'Trial reviewer',${reviewerId + "@example.test"},'Staff',${team},true)`;
+          await tx`update annual_return_cases set reviewer_id=${reviewerId} where id=${ids[2]}`;
+          expect(await getTodayReminderDecisionsForActor(reviewer, visible, options)).toEqual([
+            { caseId: ids[2], status: "eligible", channel: "email" },
+          ]);
+          await tx`update annual_return_cases set reviewer_id=null where id=${ids[2]}`;
+          expect(await getTodayReminderDecisionsForActor(reviewer, visible, options)).toEqual([
+            { caseId: ids[2], status: "unknown" },
+          ]);
           throw rollback;
         }),
       ).rejects.toBe(rollback);

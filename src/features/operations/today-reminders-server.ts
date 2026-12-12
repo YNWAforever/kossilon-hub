@@ -5,7 +5,7 @@ import type { TodayDecision } from "./today-reminders";
 export const todayReminderRequest = z
   .object({
     caseIds: z
-      .array(z.string().uuid().toLowerCase())
+      .array(z.string().guid().toLowerCase())
       .min(1)
       .max(50)
       .refine((ids) => new Set(ids).size === ids.length),

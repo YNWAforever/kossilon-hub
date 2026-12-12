@@ -110,11 +110,13 @@ describe("Today's page of reminder decisions", () => {
 
   it("accepts at most 50 distinct case IDs without client-supplied access filters", () => {
     const caseIds = Array.from({ length: 50 }, () => crypto.randomUUID());
+    caseIds[0] = "30000000-0000-0000-0000-000000000001";
     expect(todayReminderRequest.parse({ caseIds }).caseIds).toHaveLength(50);
     for (const data of [
       { caseIds: [] },
       { caseIds: [...caseIds, other] },
       { caseIds: [id, id] },
+      { caseIds: [id, id.toUpperCase()] },
       { caseIds: ["bad"] },
       { ...input, teamId: "east" },
     ]) {

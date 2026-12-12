@@ -25,9 +25,8 @@ import type {
  * by `buildReminderPreview` with the same `dueMilestone`, `shouldChaseClient`
  * and `resolveReminderRecipient` the sweeps use.
  *
- * Only `companies.data_origin = 'client'` rows are included. The sweep also
- * filters historical origins, and fixture companies are suppressed at dispatch,
- * so previewing either would count messages that can never reach a person.
+ * Operations uses only live candidates. The bounded Today read can identify
+ * a historical exclusion, but never feeds those records into the preview.
  */
 
 /** Matches the reminder sweeps' scan limit; a preview must not understate them. */
@@ -104,7 +103,7 @@ export function createReminderPreviewRepository(
     return sql<AnnualCaseRow[]>`
           select
             arc.id::text as case_id,
-            coalesce(arc.import_origin, 'client') = 'historical' as historical,
+            (c.data_origin = 'historical' or arc.import_origin = 'historical') is true as historical,
             arc.company_id::text as company_id,
             c.company_name,
             arc.filing_due_date::text as filing_due_date,
@@ -130,7 +129,7 @@ export function createReminderPreviewRepository(
             where company_id = arc.company_id and is_primary = true
             limit 1
           ) contact on true
-          where c.data_origin = 'client'
+          where (c.data_origin = 'client' or (${includeHistorical} and c.data_origin = 'historical'))
             and (${includeHistorical} or coalesce(arc.import_origin, 'client') = 'client')
             and arc.locked_at is null
             and arc.completed_at is null

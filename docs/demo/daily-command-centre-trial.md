@@ -13,12 +13,14 @@ The trial has no sign-in, database or sending service. Use only fictional inform
 ## Run the comparison
 
 1. Invite two staff members to participate outside client work. Use the same device, screen size and zoom for both rounds. Do not show them the answer key.
-2. Start each round on 今日工作 → 今日要追, sorted by 到期日先後. Use the three-digit code in 搜尋今日工作 to select the exercise. Choose set A for operator 1 before and set B after. Reverse the sets for operator 2. Shuffle task order within each set.
-3. For the outage task only, click **模擬預覽失敗** after the row has loaded. In the original version the failure appears when the operator opens the reference sheet. In the proposed version it appears in the queue. The control is part of the offline exercise only.
-4. Start the clock when the prepared queue is visible. Ask **「呢宗申報邊位跟進？仲欠咩文件？系統會點處理提醒？下一步應該做咩？」** Record the time when all four answers are given. Count each change of screen, excluding expansion of document details. A wrong delivery claim is a separate failure.
+2. Start each round on 今日工作 → 今日要追, sorted by 到期日先後. Use the **group** in 搜尋今日工作, for example A1. Confirm five competing cases are visible. Keep individual case codes hidden from the operator until scoring. Choose groups A1, A2, A3, A4 and A6 for operator 1 before and B1, B2, B3, B4 and B6 after. Reverse the sets for operator 2. Shuffle task order within each set.
+3. For the outage task only (A6 and B6), click **模擬預覽失敗** once after the five rows load. In the original version the failure appears when the operator opens the reference sheet. In the proposed version it appears in the queue. The control is part of the offline exercise only.
+4. Start the clock when the prepared queue is visible. Ask **「邊宗申報最早到期？邊位跟進？第一份欠缺或退回嘅文件係咩？下一步應該點做？」** Record the time when all four answers are given. Score the earliest case, its owner, the first missing or rejected item and the safe next action given the reminder status. Only the handover asks for every document. Count each change of screen, excluding expansion of document details. A wrong delivery claim is a separate failure.
 5. Finish with a handover. Clear search and ask the covering colleague to choose the earliest filing. The expected first row is 001. Ask for all three missing documents and why the automatic reminder cannot proceed. Use the extra-item disclosure with the keyboard. Open the case and return, then check the second page starts at 051.
 
 ### Facilitator key
+
+The last digit of the group selects the exercise, for example A2 → 002 and B2 → 052.
 
 | Set A | Set B | First document | Safe next action |
 | --- | --- | --- | --- |

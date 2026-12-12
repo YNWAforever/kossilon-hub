@@ -61,6 +61,19 @@ try {
     await expect(first).toContainText("文件已退回");
     await search.fill("");
     await expect(rows).toHaveCount(50);
+    for (const task of [1, 2, 3, 4, 6]) {
+      const complexity = [];
+      for (const group of ["A", "B"]) {
+        await search.fill(group + task);
+        await expect(rows).toHaveCount(5);
+        const wanted = (group === "A" ? 0 : 50) + task;
+        await expect(first).toContainText(String(wanted).padStart(3, "0"));
+        const dates = await rows.locator("time").allTextContents();
+        expect(dates[0] < dates[1]).toBe(true);
+        complexity.push(await first.locator("summary").allTextContents());
+      }
+      expect(complexity[0]).toEqual(complexity[1]);
+    }
     await page.evaluate(axe);
     const issues = await page.evaluate(async () =>
       (
