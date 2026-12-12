@@ -7,7 +7,6 @@ import { pilotRequestPath } from "@/features/onboarding/pilot";
 import { PRODUCTION_ORIGIN } from "@/features/runtime/public-origins";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { useAuth } from "./auth-context-neon";
-import { rememberDemoLocale } from "./demo-locale";
 import { roleLabel } from "./role-labels";
 
 export function DemoIdentityPicker({ locale }: { locale: "zh-HK" | "en" }) {
@@ -22,8 +21,6 @@ export function DemoIdentityPicker({ locale }: { locale: "zh-HK" | "en" }) {
     if (!isHydrated || pending) return;
     setPending(id);
     setFailed(false);
-    // The provider can mount the dashboard before the login promise resolves.
-    rememberDemoLocale(locale);
     try {
       const result = await loginDemo(id);
       if (result.ok) return;

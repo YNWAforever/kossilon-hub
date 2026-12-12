@@ -19,6 +19,7 @@ import { administratorMailto } from "@/features/auth/administrator-contact";
 import { classifyAuthFailure, useAuth } from "@/features/auth/auth-context-neon";
 import { authMethodsFor } from "@/features/auth/auth-methods";
 import { DemoIdentityPicker } from "@/features/auth/demo-identity-picker";
+import { rememberDemoLocale } from "@/features/auth/demo-locale";
 import {
   consumeRedirectPath,
   getSafeRedirectPath,
@@ -98,8 +99,11 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
     const storedRedirect = consumeRedirectPath(undefined, fallback);
     const redirectPath =
       searchRedirect && safeSearchRedirect === searchRedirect ? safeSearchRedirect : storedRedirect;
+    // Both role selection and session restoration arrive here. The demo
+    // banner reads this tab's preference as soon as the workspace mounts.
+    if (demoAuth) rememberDemoLocale(locale);
     void navigate({ href: redirectPath, replace: true });
-  }, [demoAuth, isHydrated, navigate, session]);
+  }, [demoAuth, isHydrated, locale, navigate, session]);
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("denied") !== "1") return;

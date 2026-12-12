@@ -132,6 +132,26 @@ test("English demo entry reaches the Crestview filing and client preview", async
   await expect(heading).toBeVisible();
 });
 
+test("a restored demo session follows the entry language in each tab", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/login");
+  await page.getByRole("button", { name: /Mei Lam/ }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const other = await context.newPage();
+  const request = other.getByRole("link", { name: "申請試行開通" });
+  for (const prefix of ["/en", ""]) {
+    await other.goto(`${prefix}/login`);
+    await expect(other).toHaveURL(/\/dashboard$/);
+    await expect(request).toHaveAttribute(
+      "href",
+      `https://kossilon-hub.vercel.app${prefix}/request-access?intent=pilot`,
+    );
+  }
+  await other.close();
+});
+
 test("English demo sign-in preserves a filing deep link", async ({ page }) => {
   await page.goto("/en/login?redirect=%2Fannual-returns%2Far-crestview");
   await page.getByRole("button", { name: /Amy Chan/ }).click();

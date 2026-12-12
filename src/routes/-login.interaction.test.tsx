@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AuthSession } from "@/features/auth/session";
 import { demoUsers } from "@/features/auth/session";
+import { readDemoLocale } from "@/features/auth/demo-locale";
 
 const navigate = vi.fn();
 const login = vi.fn();
@@ -210,6 +211,29 @@ describe("LoginPage", () => {
       }
     },
   );
+  it("remembers the English entry before redirecting a restored demo session", async () => {
+    const originalHref = window.location.href;
+    history.replaceState(null, "", "/en/login");
+    window.sessionStorage.clear();
+    vi.stubEnv("VITE_ENABLE_DEMO_AUTH", "true");
+    mockSession = { ...demoUsers[0], signedInAt: "2026-10-02T00:00:00Z" };
+    let localeAtRedirect: string | undefined;
+    navigate.mockImplementationOnce(() => {
+      localeAtRedirect = readDemoLocale();
+    });
+    try {
+      render(<LoginPage locale="en" />);
+      await waitFor(() =>
+        expect(navigate).toHaveBeenCalledWith({ href: "/dashboard", replace: true }),
+      );
+      expect(localeAtRedirect).toBe("en");
+      expect(loginDemo).not.toHaveBeenCalled();
+    } finally {
+      window.sessionStorage.clear();
+      history.replaceState(null, "", originalHref);
+    }
+  });
+
   it("lands demo staff on the populated dashboard instead of the empty 今日工作", async () => {
     const originalHref = window.location.href;
     history.replaceState(null, "", "/login");
