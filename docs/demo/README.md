@@ -5,15 +5,15 @@ Internal enablement pack for showing ComSec OS to potential customers. The demo 
 
 ## Links
 
-| Purpose                       | Link                                                                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Demo entry                    | [Chinese](https://kossilon-hub-demo.vercel.app/) · [English](https://kossilon-hub-demo.vercel.app/en)                    |
-| Persona picker                | [Chinese](https://kossilon-hub-demo.vercel.app/login) · [English](https://kossilon-hub-demo.vercel.app/en/login)         |
-| Request a pilot conversation  | [Chinese](https://kossilon-hub.vercel.app/request-access) · [English](https://kossilon-hub.vercel.app/en/request-access) |
-| Guided script                 | [guided-script-15min.md](guided-script-15min.md)                                                                         |
-| Security & FAQ one-pager      | [security-faq.md](security-faq.md)                                                                                       |
-| Feedback form + outreach copy | [feedback-and-outreach.md](feedback-and-outreach.md)                                                                     |
-| Pilot scope for prospects     | [pilot-scope.md](pilot-scope.md)                                                                                         |
+| Purpose                       | Link                                                                                                                                               |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Demo entry                    | [Chinese](https://kossilon-hub-demo.vercel.app/) · [English](https://kossilon-hub-demo.vercel.app/en)                                              |
+| Persona picker                | [Chinese](https://kossilon-hub-demo.vercel.app/login) · [English](https://kossilon-hub-demo.vercel.app/en/login)                                   |
+| Request a pilot conversation  | [Chinese](https://kossilon-hub.vercel.app/request-access?intent=pilot) · [English](https://kossilon-hub.vercel.app/en/request-access?intent=pilot) |
+| Guided script                 | [guided-script-15min.md](guided-script-15min.md)                                                                                                   |
+| Security & FAQ one-pager      | [security-faq.md](security-faq.md)                                                                                                                 |
+| Feedback form + outreach copy | [feedback-and-outreach.md](feedback-and-outreach.md)                                                                                               |
+| Pilot scope for prospects     | [pilot-scope.md](pilot-scope.md)                                                                                                                   |
 
 Do **not** share production `/demo` (it is the “demo is not enabled here” page) or the production workspace.
 
@@ -25,7 +25,7 @@ Do **not** share production `/demo` (it is the “demo is not enabled here” pa
 | **Ken Wong** | Manager | Manager navigation and the read-only annual-return fixture                 |
 | **Mei Lam**  | Staff   | Staff navigation and the read-only annual-return fixture                   |
 
-Fixtures use `@kossilon.test` addresses. Reloading resets everything; there is nothing to clean up afterwards.
+The demo remembers your role across reloads. Sign out to switch roles. Example dates follow the Hong Kong business day when the demo loads. Crestview is overdue, Delta is due within seven days and Harbour is ready to file.
 
 ## Before every demo (5 minutes)
 
@@ -39,7 +39,7 @@ Fixtures use `@kossilon.test` addresses. Reloading resets everything; there is n
 
 - Never enter a prospect’s real company names, client data, emails or documents anywhere in the demo.
 - Say “read-only” before a write action so inert controls do not look broken.
-- Label unprovisioned integrations as roadmap: WhatsApp, outbound email, document scanner, R2 upload/scan.
+- Check current integration settings before the call. Even if configured, demonstrate live email delivery or a scanner verdict only after verifying that workflow separately.
 - Do not claim certifications, PDPO compliance, live WhatsApp/email, or a completed production UAT.
 - Pricing is not published; answer with the pilot discussion, not an invented price.
 

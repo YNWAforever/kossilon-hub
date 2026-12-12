@@ -4,25 +4,21 @@ import { openNavigation } from "./read-only-demo-journey";
 /**
  * Critical entry journeys for the read-only local demo.
  *
- * Production-mode Google/magic-link UI needs real Neon Auth methods, so those
- * branches stay covered by the component interaction tests; this runner proves
- * the browser-visible entry surface, the password field affordance, the
- * request-access fallback and the demo identity path.
+ * The fixture site offers roles only. Production credentials and provider
+ * controls are covered separately in the login component tests.
  */
 test("entry surfaces are usable at 390 and 1280", async ({ page }, info) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
   await page.goto("/login");
-  await expect(page.getByRole("heading", { name: "登入工作空間" })).toBeVisible();
-  await expect(page.getByLabel("電郵")).toBeVisible();
-  const password = page.locator("#login-password");
-  await expect(password).toHaveAttribute("type", "password");
-  await expect(page.getByRole("button", { name: "顯示密碼" })).toBeVisible();
-
-  // The demo login hides the invite-only footer link, so enter the public page
-  // directly. Migration 0083 is applied, so the persisted form is the live state;
-  // the mailto fallback is still accepted where the table is absent.
+  await expect(page.getByRole("heading", { name: "選擇示範身份" })).toBeVisible();
+  await expect(page.locator("form, input")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("demo-picker-zh-HK.png"), fullPage: true });
+  await expect(page.getByRole("link", { name: "申請試行開通" })).toHaveAttribute(
+    "href",
+    "https://kossilon-hub.vercel.app/request-access?intent=pilot",
+  );
   await page.goto("/request-access");
   const requestName = page.getByLabel("姓名");
   const adminEmail = page.getByRole("link", { name: "電郵公司管理員" });
@@ -45,15 +41,15 @@ test("entry surfaces are usable at 390 and 1280", async ({ page }, info) => {
   expect(pageErrors).toEqual([]);
 });
 
-test("English entry mirrors the journey", async ({ page }) => {
+test("English entry mirrors the journey", async ({ page }, info) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
   await page.goto("/en/login");
-  await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Show password" })).toBeVisible();
-  await expect(page.getByLabel("Email")).toBeVisible();
-
+  await expect(page.getByRole("heading", { name: "Choose a demo role" })).toBeVisible();
+  await expect(page.locator("form, input")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Mei Lam Staff/ })).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("demo-picker-en.png"), fullPage: true });
   await page.goto("/en/request-access");
   await expect(page).toHaveURL(/\/en\/request-access$/);
   await expect(page.getByRole("heading", { name: "Request workspace access" })).toBeVisible();
@@ -71,17 +67,56 @@ test("English entry mirrors the journey", async ({ page }) => {
   expect(pageErrors).toEqual([]);
 });
 
+for (const [prefix, title, member, general] of [
+  ["", "申請試行開通", "申請加入現有工作空間", "申請工作空間開通"],
+  [
+    "/en",
+    "Request pilot access",
+    "Request access to an existing workspace",
+    "Request workspace access",
+  ],
+]) {
+  test(`${title} stays separate from member access`, async ({ page }, info) => {
+    await page.goto(`${prefix}/request-access?intent=pilot`, { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    const goal = page.getByRole("combobox");
+    if (await goal.isVisible()) {
+      await goal.selectOption("review");
+      await expect(goal).toHaveValue("review");
+    } else {
+      await expect(page.locator("a[href^='mailto:']")).toHaveAttribute("href", /Pilot|%E8%A9%A6/);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({ path: info.outputPath("pilot.png"), fullPage: true });
+    await page.getByRole("link", { name: member }).click();
+    await expect(page.getByRole("heading", { name: general, exact: true })).toBeVisible();
+    await expect(goal).toHaveCount(0);
+  });
+}
+
 test("English demo entry reaches the Crestview filing and client preview", async ({ page }) => {
   await page.goto("/en");
   await page.locator(".comsec-hero").getByRole("link", { name: "Try the demo" }).click();
   await expect(page).toHaveURL(/\/en\/login$/);
   await expect(page.getByRole("link", { name: "Request pilot access" })).toHaveAttribute(
     "href",
-    "https://kossilon-hub.vercel.app/en/request-access",
+    "https://kossilon-hub.vercel.app/en/request-access?intent=pilot",
   );
   await page.getByRole("button", { name: /Amy Chan/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "總覽", exact: true })).toBeVisible();
 
+  const pilot = page.getByRole("link", { name: "申請試行開通" });
+  await expect(pilot).toHaveAttribute(
+    "href",
+    "https://kossilon-hub.vercel.app/en/request-access?intent=pilot",
+  );
+  await page.reload();
+  await expect(pilot).toHaveAttribute(
+    "href",
+    "https://kossilon-hub.vercel.app/en/request-access?intent=pilot",
+  );
   const company = "Crestview Logistics Limited";
   const annualReturns = await openNavigation(page);
   await annualReturns.getByRole("link", { name: "周年申報", exact: true }).click();

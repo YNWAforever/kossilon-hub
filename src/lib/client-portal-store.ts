@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { type AnnualReturnCase, getPacketStatus } from "./annual-return-store";
+import { demoDate } from "./demo-calendar";
 
 export type ClientPortalDocumentCategory =
   | "identity"
@@ -313,9 +314,9 @@ const initialSnapshot: ClientPortalSnapshot = {
       source: "client-portal",
       status: "rejected",
       actor: "Joanna Poon",
-      createdAt: "2026-07-08T02:15:00.000Z",
+      createdAt: `${demoDate(-2)}T02:15:00.000Z`,
       reviewedBy: "Operations",
-      reviewedAt: "2026-07-08T06:40:00.000Z",
+      reviewedAt: `${demoDate(-2)}T06:40:00.000Z`,
       reviewSummary: "Operations 已退回",
       reviewReasonCode: "missing-signature",
       reviewReasonLabel: "缺少必要簽署",
@@ -333,9 +334,9 @@ const initialSnapshot: ClientPortalSnapshot = {
       source: "client-portal",
       status: "accepted",
       actor: "Joanna Poon",
-      createdAt: "2026-07-08T02:18:00.000Z",
+      createdAt: `${demoDate(-2)}T02:18:00.000Z`,
       reviewedBy: "Operations",
-      reviewedAt: "2026-07-08T06:42:00.000Z",
+      reviewedAt: `${demoDate(-2)}T06:42:00.000Z`,
       reviewSummary: "Operations 已接納",
     },
   ],
@@ -349,9 +350,9 @@ const initialSnapshot: ClientPortalSnapshot = {
       origin: "client-portal",
       status: "superseded",
       uploadedBy: "Joanna Poon",
-      uploadedAt: "2026-07-09T01:05:00.000Z",
+      uploadedAt: `${demoDate(-1)}T01:05:00.000Z`,
       reviewedBy: "Operations",
-      reviewedAt: "2026-07-09T03:20:00.000Z",
+      reviewedAt: `${demoDate(-1)}T03:20:00.000Z`,
       reviewSummary: "Operations 已退回",
       reviewReasonCode: "unreadable",
       reviewReasonLabel: "證明不清晰、被裁切或不完整",
@@ -366,10 +367,10 @@ const initialSnapshot: ClientPortalSnapshot = {
       origin: "client-portal",
       status: "accepted",
       uploadedBy: "Joanna Poon",
-      uploadedAt: "2026-07-09T04:10:00.000Z",
+      uploadedAt: `${demoDate(-1)}T04:10:00.000Z`,
       supersedesProofId: "proof-delta-superseded",
       reviewedBy: "Operations",
-      reviewedAt: "2026-07-09T05:00:00.000Z",
+      reviewedAt: `${demoDate(-1)}T05:00:00.000Z`,
       reviewSummary: "Operations 已接納",
     },
   ],

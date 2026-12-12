@@ -106,6 +106,9 @@ async function flush(ms = 1) {
   });
 }
 async function mount() {
+  // Resolve the split route before timing the health UI. A cold transform
+  // can otherwise consume the entire wait while Suspense shows its fallback.
+  await Page.preload?.();
   await act(async () => {
     render(
       <QueryClientProvider client={client}>

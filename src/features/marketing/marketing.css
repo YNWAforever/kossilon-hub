@@ -196,6 +196,16 @@
 .comsec-marketing .comsec-button:hover {
   background: #095e58;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .comsec-marketing .comsec-button {
+    transition:
+      scale 150ms cubic-bezier(0.2, 0, 0, 1),
+      background-color 150ms;
+  }
+  .comsec-marketing .comsec-button:active {
+    scale: 0.96;
+  }
+}
 .comsec-marketing .comsec-text-link {
   display: inline-flex;
   align-items: center;
@@ -436,7 +446,7 @@
 }
 .comsec-pricing {
   display: grid;
-  grid-template-columns: 1fr 230px;
+  grid-template-columns: 1fr 260px;
   gap: 60px;
   align-items: center;
   padding: 44px 48px;
@@ -454,21 +464,17 @@
   color: var(--comsec-copy);
   font-size: 14px;
 }
-.comsec-price {
+.comsec-pilot-actions {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
   padding-left: 30px;
   border-left: 1px solid #c5d9ce;
 }
-.comsec-price strong {
-  display: block;
-  color: var(--comsec-accent);
-  font-size: 44px;
-  font-weight: 600;
-  letter-spacing: -0.05em;
-}
-.comsec-price span {
-  display: block;
+.comsec-pilot-actions span {
   color: var(--comsec-copy);
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .comsec-faq {
   max-width: 920px;
@@ -537,6 +543,9 @@
   background: #cfe9dc;
   border-color: #cfe9dc;
   color: var(--comsec-ink);
+}
+.comsec-marketing .comsec-closing .comsec-button:hover {
+  background: #e4f5ed;
 }
 .comsec-closing a:focus-visible {
   outline-color: #cfe9dc;
@@ -654,7 +663,6 @@
   .comsec-pricing {
     gap: 30px;
     padding: 34px;
-    grid-template-columns: 1fr 180px;
   }
 }
 @media (max-width: 767px) {
@@ -793,13 +801,10 @@
   .comsec-pricing h2 {
     font-size: 26px;
   }
-  .comsec-price {
+  .comsec-pilot-actions {
     border-left: 0;
     border-top: 1px solid #c5d9ce;
     padding: 18px 0 0;
-  }
-  .comsec-price strong {
-    font-size: 38px;
   }
   .comsec-faq summary {
     gap: 10px;

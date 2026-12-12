@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input, Textarea } from "@/components/ui/field";
+import { Input, Select, Textarea } from "@/components/ui/field";
+import { pilotGoals, pilotMessage, pilotNoteLimit } from "@/features/onboarding/pilot";
 import { submitRequestAccessRequest } from "@/features/onboarding/server-fns";
 import { administratorMailto } from "./administrator-contact";
 
@@ -15,13 +16,14 @@ type FormState = "idle" | "submitting" | "success" | "error";
  * on the serving database. It stores contact details in the review queue; it
  * never creates an auth account and never sends documents.
  */
-export function RequestAccessForm({ locale }: { locale: Locale }) {
+export function RequestAccessForm({ locale, pilot = false }: { locale: Locale; pilot?: boolean }) {
   const en = locale === "en";
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [firm, setFirm] = useState("");
   const [team, setTeam] = useState("");
   const [note, setNote] = useState("");
+  const [goal, setGoal] = useState("");
   const [consent, setConsent] = useState(false);
   const [website, setWebsite] = useState("");
   const [state, setState] = useState<FormState>("idle");
@@ -30,6 +32,7 @@ export function RequestAccessForm({ locale }: { locale: Locale }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (state === "submitting") return;
     setState("submitting");
     setError(null);
 
@@ -50,7 +53,7 @@ export function RequestAccessForm({ locale }: { locale: Locale }) {
           email,
           firm,
           team,
-          message: note,
+          message: pilot ? pilotMessage(goal, note) : note,
           consent: true,
           website,
         },
@@ -95,10 +98,14 @@ export function RequestAccessForm({ locale }: { locale: Locale }) {
           {duplicate
             ? en
               ? "There is already a pending request for this address. An administrator will review it."
-              : "此電郵已有待處理的申請，管理員會一併處理。"
-            : en
-              ? "An administrator will review it and invite you through the sign-in email if approved."
-              : "管理員會審核申請，如獲批准會以登入電郵邀請你。"}
+              : "此電郵已有待處理的申請，管理員會審核原有申請。"
+            : pilot
+              ? en
+                ? "An administrator will review your pilot scope. Access requires a separate invitation."
+                : "管理員會審核試行範圍。你需要另行收到邀請才可登入。"
+              : en
+                ? "An administrator will review it and invite you through the sign-in email if approved."
+                : "管理員會審核申請，如獲批准會以登入電郵邀請你。"}
         </p>
         <p className="mt-2 text-xs opacity-80">
           {en
@@ -178,6 +185,27 @@ export function RequestAccessForm({ locale }: { locale: Locale }) {
         />
       </div>
 
+      {pilot && (
+        <div>
+          <label htmlFor="pilot-goal" className="text-xs font-medium text-muted-foreground">
+            {en ? "What would you like to try? (optional)" : "想試行哪個流程？（選填）"}
+          </label>
+          <Select
+            id="pilot-goal"
+            className="mt-1.5 w-full"
+            value={goal}
+            onChange={(event) => setGoal(event.target.value)}
+          >
+            <option value="">{en ? "Choose a workflow" : "選擇工作流程"}</option>
+            {pilotGoals.map((item) => (
+              <option key={item.id} value={item.id}>
+                {en ? item.en : item.zh}
+              </option>
+            ))}
+          </Select>
+        </div>
+      )}
+
       <div>
         <label
           htmlFor="request-access-message"
@@ -189,7 +217,7 @@ export function RequestAccessForm({ locale }: { locale: Locale }) {
           id="request-access-message"
           value={note}
           onChange={(event) => setNote(event.target.value)}
-          maxLength={2000}
+          maxLength={pilot ? pilotNoteLimit : 2000}
           rows={3}
           className="mt-1.5 w-full"
         />
@@ -228,7 +256,7 @@ export function RequestAccessForm({ locale }: { locale: Locale }) {
       {error && (
         <div className="text-xs leading-5 text-status-red-text">
           <p role="alert">{error}</p>
-          <a className="underline" href={administratorMailto(locale, "access")}>
+          <a className="underline" href={administratorMailto(locale, pilot ? "pilot" : "access")}>
             {en ? "Email the administrator" : "電郵公司管理員"}
           </a>
         </div>

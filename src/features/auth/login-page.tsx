@@ -9,7 +9,6 @@ import {
   Loader2,
   Mail,
   ShieldCheck,
-  UserRound,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -19,7 +18,7 @@ import { Input } from "@/components/ui/field";
 import { administratorMailto } from "@/features/auth/administrator-contact";
 import { classifyAuthFailure, useAuth } from "@/features/auth/auth-context-neon";
 import { authMethodsFor } from "@/features/auth/auth-methods";
-import { roleLabel } from "@/features/auth/role-labels";
+import { DemoIdentityPicker } from "@/features/auth/demo-identity-picker";
 import {
   consumeRedirectPath,
   getSafeRedirectPath,
@@ -28,7 +27,6 @@ import {
   peekRedirectPath,
   rememberRedirectPath,
 } from "@/features/auth/route-guard";
-import { PRODUCTION_ORIGIN } from "@/features/runtime/public-origins";
 import { PRODUCT_NAME, PRODUCT_TAGLINE_ZH } from "@/lib/brand";
 
 type LoginMode = "password" | "magic-link";
@@ -47,8 +45,6 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
     login,
     loginWithMagicLink,
     loginWithGoogle,
-    loginDemo,
-    demoUsers,
     signOut,
     authIssue,
     signOutState,
@@ -190,11 +186,6 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
     }
   }
 
-  async function submitDemoLogin(userId: string) {
-    const result = await loginDemo(userId);
-    setError(result.ok ? null : result.error);
-  }
-
   async function submitGoogleLogin() {
     setGoogleSubmitting(true);
     setError(null);
@@ -225,6 +216,8 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
       setIsSubmitting(false);
     }
   }
+
+  if (demoAuth) return <DemoIdentityPicker locale={locale} />;
 
   const year = new Date().getFullYear();
 
@@ -265,8 +258,8 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
           </p>
           <p className="mt-4 max-w-md text-sm leading-6 text-primary-foreground/75">
             {t(
-              "Coordinate annual returns, WhatsApp enquiries, document chasing and approvals in one workspace.",
-              "在同一系統統籌周年申報、WhatsApp 查詢、文件追收及審批。",
+              "Track deadlines, follow up on missing documents and review annual returns with your team.",
+              "在同一系統跟進申報期限、追收欠缺文件及覆核周年申報。",
             )}
           </p>
         </div>
@@ -485,17 +478,15 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
                       )}
                     </Button>
                   </div>
-                  {!demoAuth && (
-                    <a
-                      href={administratorMailto(locale, "sign-in")}
-                      className="mt-2 inline-block text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                    >
-                      {t(
-                        "Forgot your password? Email the administrator.",
-                        "忘記密碼？請電郵公司管理員。",
-                      )}
-                    </a>
-                  )}
+                  <a
+                    href={administratorMailto(locale, "sign-in")}
+                    className="mt-2 inline-block text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  >
+                    {t(
+                      "Forgot your password? Email the administrator.",
+                      "忘記密碼？請電郵公司管理員。",
+                    )}
+                  </a>
                 </div>
               )}
 
@@ -510,7 +501,6 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
                     {!error &&
                       !authIssue &&
                       callbackError &&
-                      !demoAuth &&
                       (magicLinkEnabled ? (
                         <Button
                           variant="link"
@@ -575,79 +565,15 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
               </Button>
             )}
 
-            {!isDemoAuthEnabled() && (
-              <div className="mt-6 border-t border-border pt-5 text-center text-xs leading-5 text-muted-foreground">
-                {t("Access is invite-only.", "只限受邀用戶使用。")}{" "}
-                <a
-                  href={requestAccessPath}
-                  className="font-medium text-primary underline-offset-4 hover:underline"
-                >
-                  {t("Request access", "申請邀請")}
-                </a>
-              </div>
-            )}
-
-            {demoUsers.length > 0 && (
-              <div className="mt-6 border-t border-border pt-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      {t("Demo identities", "示範身份")}
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-5 text-muted-foreground">
-                      {t(
-                        "Pick any identity to enter the read-only demo.",
-                        "選擇任何身份即可進入示範，資料為唯讀。",
-                      )}
-                    </p>
-                  </div>
-                  <Building2
-                    className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                </div>
-
-                <div className="mt-3 space-y-2">
-                  {demoUsers.map((user) => (
-                    <button
-                      key={user.id}
-                      type="button"
-                      onClick={() => submitDemoLogin(user.id)}
-                      disabled={!isHydrated}
-                      className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2.5 text-left transition hover:border-primary/40 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <span className="flex min-w-0 items-center gap-3">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sand text-xs font-semibold text-white">
-                          {user.initials}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium">{user.name}</span>
-                          <span className="block truncate text-[11px] text-muted-foreground">
-                            {user.email}
-                          </span>
-                        </span>
-                      </span>
-
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        <UserRound
-                          className="h-3.5 w-3.5 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                        <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                          {roleLabel(user.role)}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <a
-                  href={`${PRODUCTION_ORIGIN}${requestAccessPath}`}
-                  className="mt-4 inline-block text-xs font-medium text-primary underline-offset-4 hover:underline"
-                >
-                  {t("Request pilot access", "申請試行開通")}
-                </a>
-              </div>
-            )}
+            <div className="mt-6 border-t border-border pt-5 text-center text-xs leading-5 text-muted-foreground">
+              {t("Access is invite-only.", "只限受邀用戶使用。")}{" "}
+              <a
+                href={requestAccessPath}
+                className="font-medium text-primary underline-offset-4 hover:underline"
+              >
+                {t("Request access", "申請邀請")}
+              </a>
+            </div>
           </div>
 
           <p className="mt-6 text-center text-[11px] leading-5 text-muted-foreground">

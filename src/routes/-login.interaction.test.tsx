@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AuthSession } from "@/features/auth/session";
+import { demoUsers } from "@/features/auth/session";
 
 const navigate = vi.fn();
 const login = vi.fn();
@@ -34,7 +35,7 @@ vi.mock("@/features/auth/auth-context-neon", () => ({
   useAuth: () => ({
     session: mockSession,
     isHydrated: mockIsHydrated,
-    demoUsers: [],
+    demoUsers: import.meta.env.VITE_ENABLE_DEMO_AUTH === "true" ? demoUsers : [],
     login,
     loginWithMagicLink,
     loginDemo,
@@ -73,6 +74,47 @@ beforeEach(() => {
 });
 
 describe("LoginPage", () => {
+  it.each(["en", "zh-HK"] as const)(
+    "opens the %s demo by role without requesting credentials",
+    async (locale) => {
+      vi.stubEnv("VITE_ENABLE_DEMO_AUTH", "true");
+      const { container } = render(<LoginPage locale={locale} />);
+      expect(container.querySelector("input, form")).toBeNull();
+      const english = locale === "en";
+      const pilot = screen.getByRole("link", {
+        name: english ? "Request pilot access" : "申請試行開通",
+      });
+      expect(pilot.getAttribute("href")).toBe(
+        `https://kossilon-hub.vercel.app${english ? "/en" : ""}/request-access?intent=pilot`,
+      );
+      expect(screen.getAllByRole("button")).toHaveLength(3);
+      fireEvent.click(screen.getByRole("button", { name: /Mei Lam/ }));
+      await waitFor(() => expect(loginDemo).toHaveBeenCalledWith("u-mei"));
+      expect(login).not.toHaveBeenCalled();
+    },
+  );
+
+  it("lets a visitor retry after a failed demo selection", async () => {
+    vi.stubEnv("VITE_ENABLE_DEMO_AUTH", "true");
+    loginDemo.mockRejectedValueOnce(new Error("storage problem"));
+    render(<LoginPage locale="en" />);
+    const admin = screen.getByRole("button", { name: /Amy Chan/ });
+    fireEvent.click(admin);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/try again/i);
+    fireEvent.click(admin);
+    await waitFor(() => expect(loginDemo).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps production login separate from the sample roles", () => {
+    render(<LoginPage locale="en" />);
+    expect(screen.getByLabelText("Email")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Amy Chan/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Request access" }).getAttribute("href")).toBe(
+      "/en/request-access",
+    );
+  });
+
   it("explains a transient session failure and retries without losing a safe return", async () => {
     const originalHref = window.location.href;
     history.replaceState(null, "", "/login?redirect=%2Fdocuments%3Fsearch%3Dannual");

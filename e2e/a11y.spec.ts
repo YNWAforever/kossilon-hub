@@ -47,6 +47,8 @@ const entryPages = [
   ["en login", "/en/login"],
   ["zh-HK request access", "/request-access"],
   ["en request access", "/en/request-access"],
+  ["zh-HK pilot request", "/request-access?intent=pilot"],
+  ["en pilot request", "/en/request-access?intent=pilot"],
   ["zh-HK marketing", "/"],
   ["en marketing", "/en"],
   ["demo entry", "/demo"],

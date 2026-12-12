@@ -1,5 +1,48 @@
 import { expect, test } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import postgres from "postgres";
+
+test("a pilot enquiry reaches the review queue once, without granting access", async ({ page }) => {
+  const databaseUrl = process.env.DATABASE_URL;
+  test.skip(!databaseUrl, "requires the CI database (DATABASE_URL)");
+  const email = `pilot-${randomUUID()}@example.test`;
+  const sql = postgres(databaseUrl!, {
+    ssl: process.env.DATABASE_SSL === "disable" ? false : "require",
+    max: 1,
+    connect_timeout: 15,
+  });
+  const rows = () => sql`
+    select id, status, message, reviewed_at from request_access_requests where email = ${email}
+  `;
+  const submit = async (goal: string) => {
+    await page.goto("/en/request-access?intent=pilot", { waitUntil: "networkidle" });
+    await page.getByLabel("Name", { exact: true }).fill("Pilot Tester");
+    await page.getByLabel("Work email").fill(email);
+    await page.getByLabel("Firm", { exact: true }).fill("Sample Pilot Ltd");
+    await page.getByRole("combobox").selectOption(goal);
+    await page.getByLabel("Anything else? (optional)").fill("Test handover");
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Send request" }).click();
+  };
+  try {
+    expect(await rows()).toHaveLength(0);
+    await submit("documents");
+    await expect(page.getByRole("status")).toContainText("separate invitation");
+    const pending = await rows();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      status: "pending",
+      message: "試行查詢 · 文件追收\nTest handover",
+      reviewed_at: null,
+    });
+    await submit("review");
+    await expect(page.getByRole("status")).toContainText("already a pending request");
+    expect(await rows()).toEqual(pending);
+  } finally {
+    await sql`delete from request_access_requests where email = ${email} and firm = 'Sample Pilot Ltd'`;
+    await sql.end({ timeout: 5 });
+  }
+});
 
 /**
  * End-to-end proof for the applied request-access migration:
