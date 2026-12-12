@@ -8,6 +8,12 @@ import {
 import { oneYearLater } from "@/lib/date-math";
 import { dueMilestone, type ReminderMilestone } from "@/lib/reminder-cadence";
 import { enqueueNotification } from "@/features/notifications/outbox";
+import {
+  currentReminderChannels,
+  reminderSkipDescription,
+  resolveReminderRecipient,
+  type ReminderChannels,
+} from "@/features/notifications/reminder-recipient";
 import { hongKongBusinessDate, toHongKongBusinessDate } from "@/lib/hong-kong-time";
 import { ServiceSubscriptionWriteError, rethrowServiceSubscriptionWriteError } from "./errors";
 import { buildServiceSubscriptionReminderDraft } from "./reminder-draft";
@@ -25,6 +31,7 @@ type TransactionSqlClient = postgres.TransactionSql;
 
 export type CreateServiceSubscriptionRepositoryOptions = CreateSqlClientOptions & {
   sql?: QueryClient;
+  reminderChannels?: ReminderChannels;
 };
 
 export type ServiceSubscriptionRepository = {
@@ -66,107 +73,6 @@ function mapSubscription(row: SubscriptionRow): ServiceSubscription {
     renewalDate: dateOnly(row.renewal_date),
     cancelledAt: row.cancelled_at ? timestampString(row.cancelled_at) : null,
   };
-}
-
-type ReminderEventLayout = "fresh" | "historic";
-
-type LockedSubscription = {
-  id: string;
-  status: "Active" | "Cancelled";
-  renewal_date: string;
-};
-
-// Fresh installs (0018) have no renewal_date column and a two-column unique
-// constraint on (subscription_id, milestone). The observed production PG18
-// legacy table instead has a nullable renewal_date and a partial unique index
-// on (subscription_id, renewal_date, milestone) WHERE renewal_date IS NOT NULL,
-// with no two-column constraint; the old ON CONFLICT target errors there.
-// Detect the installed layout once per sweep rather than guessing from a row.
-async function reminderEventLayout(client: QueryClient): Promise<ReminderEventLayout> {
-  const rows = await client<{ has_renewal_date: boolean }[]>`
-    select exists (
-      select 1
-      from information_schema.columns
-      where table_schema = 'public'
-        and table_name = 'service_subscription_reminder_events'
-        and column_name = 'renewal_date'
-    ) as has_renewal_date
-  `;
-  return rows[0]?.has_renewal_date ? "historic" : "fresh";
-}
-
-function lockSubscriptionForReminder(
-  client: QueryClient,
-  subscriptionId: string,
-): Promise<LockedSubscription[]> {
-  // The renewal date is read under the same lock that protects the
-  // subscription, so the period used for the milestone and for the historic
-  // event row cannot be a pre-lock snapshot. service_subscriptions carries the
-  // column on both layouts; only the reminder-event table differs.
-  return client<LockedSubscription[]>`
-    select id, status, renewal_date::text as renewal_date
-    from service_subscriptions
-    where id = ${subscriptionId}
-    for update
-  `;
-}
-
-function readFiredReminders(
-  client: QueryClient,
-  subscriptionId: string,
-  layout: ReminderEventLayout,
-  renewalDate: string,
-): Promise<{ milestone: ReminderMilestone }[]> {
-  if (layout === "historic") {
-    // Dated rows scope history to the locked period, so next year's anniversary
-    // can fire again. Undated rows predate period keying; treat them as already
-    // fired for this period (conservative: never replay an old send), matching
-    // the historical migration's legacy_hold classification.
-    return client<{ milestone: ReminderMilestone }[]>`
-      select milestone
-      from service_subscription_reminder_events
-      where subscription_id = ${subscriptionId}
-        and (renewal_date = ${renewalDate}::date or renewal_date is null)
-    `;
-  }
-  return client<{ milestone: ReminderMilestone }[]>`
-    select milestone from service_subscription_reminder_events where subscription_id = ${subscriptionId}
-  `;
-}
-
-function insertReminderEvent(
-  client: QueryClient,
-  input: {
-    layout: ReminderEventLayout;
-    subscriptionId: string;
-    milestone: ReminderMilestone;
-    occurredAt: string;
-    renewalDate: string;
-  },
-): Promise<{ id: string }[]> {
-  if (input.layout === "historic") {
-    // The partial unique index only covers dated rows, so the conflict target
-    // must repeat its predicate. Values stay parameterized in the tagged
-    // template; only the layout-specific statement shape differs.
-    return client<{ id: string }[]>`
-      insert into service_subscription_reminder_events (
-        subscription_id, milestone, renewal_date, occurred_at
-      ) values (
-        ${input.subscriptionId}, ${input.milestone}, ${input.renewalDate}::date,
-        ${input.occurredAt}
-      )
-      on conflict (subscription_id, renewal_date, milestone)
-        where renewal_date is not null
-      do nothing
-      returning id
-    `;
-  }
-  return client<{ id: string }[]>`
-    insert into service_subscription_reminder_events (subscription_id, milestone, occurred_at)
-    values (${input.subscriptionId}, ${input.milestone}, ${input.occurredAt})
-    on conflict (subscription_id, milestone) do nothing
-    returning id
-  `;
 }
 
 function withTransaction<T>(
@@ -376,15 +282,14 @@ export function createServiceSubscriptionRepository(
     // business date, and normalising here rather than trusting the caller is
     // what stops a raw cron instant sweeping the wrong day's renewals.
     const now = toHongKongBusinessDate(businessDateOrInstant);
-    const layout = await reminderEventLayout(sql);
-    const candidates = await sql<
-      { id: string; company_id: string; company_name: string; renewal_date: string }[]
-    >`
-      select ss.id, ss.company_id, c.company_name, ss.renewal_date::text
+    const channels = options.reminderChannels ?? currentReminderChannels();
+    const candidates = await sql<{ id: string }[]>`
+      select ss.id
       from service_subscriptions ss
       join companies c on c.id = ss.company_id
-      where ss.status = 'Active'
+      where ss.status = 'Active' and c.data_origin = 'client'
         and ss.renewal_date <= (${now}::date + interval '30 days')
+      order by ss.renewal_date, c.company_name, ss.id
     `;
 
     let sent = 0;
@@ -392,108 +297,96 @@ export function createServiceSubscriptionRepository(
 
     for (const candidate of candidates) {
       const outcome = await withTransaction(sql, async (tx) => {
-        const lockedRows = await lockSubscriptionForReminder(tx, candidate.id);
-        const locked = lockedRows[0];
-        // Re-check under lock: a subscription cancelled by staff while this
-        // sweep was still processing an earlier row must not receive a
-        // reminder for a service that's no longer active — the same race
-        // annual-return's evaluateReminders guards against for a case
-        // marked Filed mid-sweep.
+        const [locked] = await tx<(SubscriptionRow & { company_name: string })[]>`
+          select ss.id, ss.company_id, c.company_name, ss.service_type, ss.fee, ss.status, ss.renewal_date, ss.cancelled_at
+          from service_subscriptions ss join companies c on c.id=ss.company_id
+          where ss.id = ${candidate.id} and c.data_origin = 'client' for update of ss, c
+        `;
         if (!locked || locked.status !== "Active") return null;
-
-        const periodRenewalDate = locked.renewal_date;
-
-        const firedRows = await readFiredReminders(tx, candidate.id, layout, periodRenewalDate);
+        const subscription = mapSubscription(locked);
+        const firedRows = await tx<{ milestone: ReminderMilestone }[]>`
+          select milestone from service_subscription_reminder_periods
+          where subscription_id = ${candidate.id} and renewal_date = ${subscription.renewalDate}
+        `;
         const milestone = dueMilestone(
-          periodRenewalDate,
+          subscription.renewalDate,
           now,
           firedRows.map((row) => row.milestone),
         );
         if (!milestone) return null;
 
-        const insertedEvent = await insertReminderEvent(tx, {
-          layout,
-          subscriptionId: candidate.id,
-          milestone,
-          occurredAt: now,
-          renewalDate: periodRenewalDate,
-        });
-        if (!insertedEvent[0]) return null;
-
         const contactRows = await tx<
           { name: string; email: string | null; phone: string | null }[]
         >`
           select name, email, phone from company_contacts
-          where company_id = ${candidate.company_id} and is_primary = true
+          where company_id = ${locked.company_id} and is_primary = true
           limit 1
         `;
         const contact = contactRows[0];
-
-        if (!contact) {
+        const target = resolveReminderRecipient(contact ?? null, channels);
+        const period = {
+          subscriptionId: candidate.id,
+          renewalDate: subscription.renewalDate,
+          milestone,
+        };
+        if ("reason" in target) {
+          const metadata = tx.json({ ...period, reason: target.reason });
           await tx`
-            insert into timeline_events (
-              company_id, event_type, actor_type, actor_id, description, metadata
-            ) values (
-              ${candidate.company_id}, 'service_subscription_reminder_skipped',
-              'system', null, 'Automated reminder skipped: no primary contact on file.',
-              ${tx.json({ subscriptionId: candidate.id, milestone, reason: "no_primary_contact" })}
-            )
-          `;
+            insert into timeline_events (company_id, event_type, actor_type, description, metadata)
+            select ${locked.company_id}, 'service_subscription_reminder_skipped', 'system',
+              ${reminderSkipDescription[target.reason]}, ${metadata}::jsonb
+            where not exists (
+              select 1 from timeline_events where company_id = ${locked.company_id}
+                and event_type = 'service_subscription_reminder_skipped' and metadata @> ${metadata}::jsonb
+            )`;
           return "skipped" as const;
         }
-
-        const channel: "whatsapp" | "email" = contact.phone ? "whatsapp" : "email";
-        const recipient = contact.phone ?? contact.email;
-
-        if (!recipient) {
-          await tx`
-            insert into timeline_events (
-              company_id, event_type, actor_type, actor_id, description, metadata
-            ) values (
-              ${candidate.company_id}, 'service_subscription_reminder_skipped',
-              'system', null, 'Automated reminder skipped: primary contact has neither phone nor email.',
-              ${tx.json({ subscriptionId: candidate.id, milestone, reason: "unreachable_primary_contact" })}
-            )
-          `;
-          return "skipped" as const;
-        }
-
-        const fullRows = await tx<SubscriptionRow[]>`
-          select id, company_id, service_type, fee, status, renewal_date, cancelled_at
-          from service_subscriptions where id = ${candidate.id}
-        `;
-        const subscription = mapSubscription(fullRows[0]);
-
-        await enqueueNotification(tx, {
-          companyId: candidate.company_id,
+        const { channel, recipient } = target;
+        const key = `service-subscription-reminder:${candidate.id}:${subscription.renewalDate}:${milestone}:${channel}:${recipient}`;
+        const notification = {
+          companyId: locked.company_id,
           channel,
           notificationType: `service_subscription_reminder_${milestone}`,
           recipient,
-          // Scoped to the subscription AND its renewal date. The subscription id
-          // alone is not enough: a subscription renews annually under the same
-          // id, so without the date next year's reminder would collapse onto
-          // this year's spent row and never be queued.
-          idempotencyKey: `service-subscription-reminder:${candidate.id}:${subscription.renewalDate}:${milestone}:${channel}:${recipient}`,
+          idempotencyKey: key,
           payload: {
-            subscriptionId: candidate.id,
-            milestone,
-            subject: `「${candidate.company_name}」服務續期提醒`,
+            ...period,
+            subject: `「${locked.company_name}」服務續期提醒`,
             body: buildServiceSubscriptionReminderDraft(
               subscription,
-              candidate.company_name,
+              locked.company_name,
               contact.name,
               now,
             ),
           },
-        });
+        };
+        let queued = await enqueueNotification(tx, notification);
+        // The migration releases provably unsent legacy rows but preserves their
+        // unique keys for audit. Use one stable retry key only for those rows.
+        if (
+          queued.idempotentReplay &&
+          (queued.status === "cancelled" ||
+            (queued.status === "failed" && queued.lastErrorCode === "dispatch_stranded"))
+        ) {
+          queued = await enqueueNotification(tx, {
+            ...notification,
+            idempotencyKey: `${key}:released:${queued.id}`,
+          });
+        }
+
+        await tx`
+          insert into service_subscription_reminder_periods (subscription_id, renewal_date, milestone, outcome)
+          values (${candidate.id}, ${subscription.renewalDate}, ${milestone}, 'queued')
+          on conflict (subscription_id, renewal_date, milestone) do nothing`;
+        if (queued.idempotentReplay) return "skipped" as const;
 
         await tx`
           insert into timeline_events (
             company_id, event_type, actor_type, actor_id, description, metadata
           ) values (
-            ${candidate.company_id}, 'service_subscription_reminder_sent',
-            'system', null, 'Automated reminder sent.',
-            ${tx.json({ subscriptionId: candidate.id, milestone, channel })}
+            ${locked.company_id}, 'service_subscription_reminder_queued',
+            'system', null, 'Automated reminder queued.',
+            ${tx.json({ ...period, channel, outboxId: queued.id })}
           )
         `;
 

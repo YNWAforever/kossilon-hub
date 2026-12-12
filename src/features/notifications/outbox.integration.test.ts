@@ -884,4 +884,167 @@ describe.skipIf(!databaseUrl)("notification outbox staleness", () => {
     },
     INTEGRATION_TEST_TIMEOUT_MS,
   );
+
+  /**
+   * The reminder counter moved at ENQUEUE before this change. It now moves only
+   * on a confirmed provider acknowledgement of a NEW queued reminder. Every arm
+   * below is a way that claim could be wrong: the replay fence, a simulated
+   * send, a legacy row whose counter already moved at enqueue, and the
+   * attempt_count fence. The queue event is the case-scoped link (the payload is
+   * redacted at retention), so it is written here exactly as the sweep writes it.
+   */
+  it(
+    "counts a queued reminder once, only on confirmed provider acceptance",
+    async () => {
+      const rollback = new Error("rollback reminder acceptance fixture");
+      const now = new Date().toISOString();
+      let verified = false;
+      // This file's first suite closes the module-level `testSql` in its afterAll.
+      // A test appended after that suite must own its client, like the staleness
+      // suite does, or it reuses a closed handle (CONNECTION_ENDED).
+      const sql = createSqlClient(databaseUrl!, { max: 1 });
+      try {
+        await sql.begin(async (tx) => {
+          const [target] = await tx<{ id: string; company_id: string }[]>`
+            select arc.id, arc.company_id
+            from annual_return_cases arc
+            where arc.current_status <> 'Completed'
+            order by arc.created_at asc
+            limit 1
+          `;
+          if (!target) {
+            throw new Error("Reminder acceptance test needs a seeded annual return case.");
+          }
+          await tx`
+            update annual_return_cases
+            set reminders_sent = 0, current_status = 'Upcoming'
+            where id = ${target.id}::uuid
+          `;
+
+          const repository = createNotificationOutboxRepository({ sql: tx });
+          const queue = async (input: { withQueuedEvent: boolean }) => {
+            const row = await repository.enqueue({
+              companyId: target.company_id,
+              channel: "email",
+              notificationType: "annual_return_reminder_1_month",
+              idempotencyKey: TEST_KEY_PREFIX + crypto.randomUUID(),
+              recipient: "client@example.test",
+              payload: { caseId: target.id, milestone: "1_month" },
+            });
+            if (input.withQueuedEvent) {
+              await tx`
+                insert into timeline_events (
+                  company_id, case_id, event_type, actor_type, actor_id, description, metadata
+                ) values (
+                  ${target.company_id}, ${target.id}::uuid, 'annual_return_reminder_queued',
+                  'system', null, 'Automated reminder queued.',
+                  ${tx.json({ outboxId: row.id, milestone: "1_month", channel: "email" })}
+                )
+              `;
+            }
+            await tx`
+              update notification_outbox
+              set status = 'processing', attempt_count = 1, next_attempt_at = ${now}
+              where id = ${row.id}
+            `;
+            return row.id;
+          };
+
+          const acceptedId = await queue({ withQueuedEvent: true });
+          await expect(
+            repository.markSent(acceptedId, {
+              providerMessageId: "wamid.accept-1",
+              delivery: "provider",
+              sentAt: now,
+              attemptCount: 1,
+            }),
+          ).resolves.toBe(true);
+
+          const [afterAccept] = await tx<{ reminders_sent: number; current_status: string }[]>`
+            select reminders_sent, current_status
+            from annual_return_cases where id = ${target.id}::uuid
+          `;
+          expect(afterAccept).toMatchObject({
+            reminders_sent: 1,
+            current_status: "Client reminder sent",
+          });
+          const [acceptedEvent] = await tx<{ metadata: Record<string, unknown> }[]>`
+            select metadata from timeline_events
+            where case_id = ${target.id}::uuid
+              and event_type = 'annual_return_reminder_sent'
+              and metadata->>'outboxId' = ${acceptedId}
+          `;
+          expect(acceptedEvent?.metadata).toMatchObject({
+            outboxId: acceptedId,
+            providerMessageId: "wamid.accept-1",
+          });
+
+          // Replay: the claim fence means this returns false and changes nothing.
+          await expect(
+            repository.markSent(acceptedId, {
+              providerMessageId: "wamid.accept-1",
+              delivery: "provider",
+              sentAt: now,
+              attemptCount: 1,
+            }),
+          ).resolves.toBe(false);
+
+          // Simulated delivery carries no provider id and must never count.
+          const simulatedId = await queue({ withQueuedEvent: true });
+          await expect(
+            repository.markSent(simulatedId, {
+              providerMessageId: null,
+              delivery: "simulated",
+              sentAt: now,
+              attemptCount: 1,
+            }),
+          ).resolves.toBe(true);
+
+          // Legacy row: no queue event, because its counter already moved at enqueue.
+          const legacyId = await queue({ withQueuedEvent: false });
+          await expect(
+            repository.markSent(legacyId, {
+              providerMessageId: "wamid.legacy",
+              delivery: "provider",
+              sentAt: now,
+              attemptCount: 1,
+            }),
+          ).resolves.toBe(true);
+
+          // Wrong attempt fence: the claim this outcome belongs to is gone.
+          const fencedId = await queue({ withQueuedEvent: true });
+          await expect(
+            repository.markSent(fencedId, {
+              providerMessageId: "wamid.fenced",
+              delivery: "provider",
+              sentAt: now,
+              attemptCount: 2,
+            }),
+          ).resolves.toBe(false);
+
+          const [finalCase] = await tx<{ reminders_sent: number }[]>`
+            select reminders_sent from annual_return_cases where id = ${target.id}::uuid
+          `;
+          expect(finalCase.reminders_sent).toBe(1);
+
+          const wrongEvidence = await tx<{ id: string }[]>`
+            select id from timeline_events
+            where case_id = ${target.id}::uuid
+              and event_type = 'annual_return_reminder_sent'
+              and metadata->>'outboxId' in (${simulatedId}, ${legacyId}, ${fencedId})
+          `;
+          expect(wrongEvidence).toHaveLength(0);
+
+          verified = true;
+          throw rollback;
+        });
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== rollback.message) throw error;
+      } finally {
+        await sql.end();
+      }
+      expect(verified).toBe(true);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
 });

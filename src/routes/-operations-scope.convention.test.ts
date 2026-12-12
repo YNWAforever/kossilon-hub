@@ -37,7 +37,12 @@ describe("operations execution scope copy", () => {
     expect(OPERATIONS_SOURCE).toContain(`${expected}項維護`);
   });
 
-  it("still tells the operator which passes are not enabled", () => {
-    expect(OPERATIONS_SOURCE).toContain("未啟用掃描、分析");
+  it("still tells the operator what the document pass does and does not do", () => {
+    // Scanning is now in the approved job list, bounded to one claim per tick.
+    // What has not changed is the honest fallback: with no scanner configured the
+    // pass reports the queue and claims nothing, rather than pretending the
+    // backlog is zero.
+    expect(OPERATIONS_SOURCE).toContain("文件掃描每批一件");
+    expect(OPERATIONS_SOURCE).toContain("未配置掃描器時只報告隊列");
   });
 });

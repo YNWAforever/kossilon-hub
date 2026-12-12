@@ -32,8 +32,13 @@ import {
   getAnnualReturnCase,
   listAnnualReturnCaseHistory,
   listAnnualReturnCaseNotes,
+  listAnnualReturnReminderEvidence,
 } from "../server-fns";
 import { describeCaseHistoryEntry } from "../case-history";
+import {
+  ReminderDeliveryEvidenceList,
+  summariseReminderDeliveryEvidence,
+} from "./reminder-delivery-evidence";
 import {
   annualReturnStatusLabel,
   checklistStatusLabel,
@@ -177,6 +182,10 @@ function CaseDetail({
   const historyQuery = useQuery({
     queryKey: annualReturnQueryKeys.history(caseId),
     queryFn: () => listAnnualReturnCaseHistory({ data: { caseId } }),
+  });
+  const reminderEvidenceQuery = useQuery({
+    queryKey: [...annualReturnQueryKeys.detail(caseId), "reminder-evidence"],
+    queryFn: () => listAnnualReturnReminderEvidence({ data: { caseId } }),
   });
 
   const [ownerId, setOwnerId] = useState("");
@@ -909,6 +918,28 @@ function CaseDetail({
                     );
                   })}
               </ul>
+            )}
+          </section>
+
+          <section className="border-b pb-4">
+            <h2 className="text-base font-semibold">提醒送達證據</h2>
+            {reminderEvidenceQuery.isPending ? (
+              <p className="mt-2 text-sm text-muted-foreground">正在載入送達證據…</p>
+            ) : reminderEvidenceQuery.isError ? (
+              <p role="alert" className="mt-2 text-sm text-destructive">
+                {reminderEvidenceQuery.error.message}
+              </p>
+            ) : (
+              <div className="mt-2">
+                {/* Outbound evidence only: this ledger never claims the client
+                    read or confirmed anything (see reminder-delivery-evidence). */}
+                <ReminderDeliveryEvidenceList
+                  evidence={summariseReminderDeliveryEvidence(
+                    reminderEvidenceQuery.data?.events ?? [],
+                    reminderEvidenceQuery.data?.remindersSent ?? 0,
+                  )}
+                />
+              </div>
             )}
           </section>
 

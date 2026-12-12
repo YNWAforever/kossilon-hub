@@ -835,14 +835,19 @@ function ProductionDocumentsSection({
           const matchedChecklistItem = caseItem?.checklist?.find(
             (item) => item.documentId === document.id,
           );
-          const checklistItemId = checklistItemIds[document.id] ?? matchedChecklistItem?.id ?? "";
+          const checklistItemId =
+            document.checklistItemId ??
+            checklistItemIds[document.id] ??
+            matchedChecklistItem?.id ??
+            "";
           const safety = documentSafetyOf(document);
           // Approving is what later releases a file to a client and into a
           // filing package, so it needs a genuine scan verdict -- not the
           // deterministic fixture's, however long ago it landed.
           const canReview =
             isUuid(document.caseId ?? undefined) &&
-            (!isChecklistEvidence || isUuid(checklistItemId)) &&
+            (!isChecklistEvidence ||
+              (caseItem?.id === document.caseId && isUuid(checklistItemId))) &&
             safety === "verified";
           const pending = pendingDocumentIds.includes(document.id);
 
@@ -893,6 +898,7 @@ function ProductionDocumentsSection({
                       aria-label={`「${document.fileName}」對應的清單項目`}
                       className="mt-2 w-full"
                       value={checklistItemId}
+                      disabled={Boolean(document.checklistItemId)}
                       onChange={(event) =>
                         setChecklistItemIds((current) => ({
                           ...current,

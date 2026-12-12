@@ -172,6 +172,12 @@ export function createAnnualReturnEvidenceService(
             if (!input.checklistItemId) {
               throw new Error("Checklist evidence requires a checklist item.");
             }
+            if (
+              validated.document.checklistItemId &&
+              validated.document.checklistItemId !== input.checklistItemId
+            ) {
+              throw new Error("Document was submitted for a different checklist item.");
+            }
             checklistItem = validated.caseItem.checklist.find(
               (item) => item.id === input.checklistItemId,
             );

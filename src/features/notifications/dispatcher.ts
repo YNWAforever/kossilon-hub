@@ -33,7 +33,35 @@ export type NotificationDispatcherOptions = {
    * to their previous behaviour.
    */
   lastInboundResolver?: LastInboundResolver;
+  /**
+   * Domain gate called immediately before a claimed row is handed to a
+   * transport. Returning `{ applies: false }` settles the row as cancelled
+   * instead of sending: the work it was queued for has been filed, settled, or
+   * superseded, and a statutory reminder about it would be wrong.
+   *
+   * Only the scheduled annual-return milestone types are routed through it (see
+   * `isScheduledAnnualReturnReminder`): a manual reminder is a person's explicit
+   * action on the current state, not a stale queue entry.
+   */
+  recheckChase?: (notification: NotificationOutboxRecord) => Promise<ChaseRecheckVerdict>;
 };
+
+export type ChaseRecheckVerdict = { applies: boolean; reason?: string };
+
+const SCHEDULED_ANNUAL_RETURN_REMINDER_TYPES = new Set([
+  "annual_return_reminder_1_month",
+  "annual_return_reminder_2_week",
+  "annual_return_reminder_1_week",
+]);
+
+/**
+ * The sweep's own notification types. Broader prefixes (a future manual
+ * reminder) must not be cancelled by a recheck that only understands scheduled
+ * milestones.
+ */
+export function isScheduledAnnualReturnReminder(notificationType: string): boolean {
+  return SCHEDULED_ANNUAL_RETURN_REMINDER_TYPES.has(notificationType);
+}
 
 /**
  * Chooses TEXT or TEMPLATE on WhatsApp's actual rule. Runs here rather than in the
@@ -138,6 +166,31 @@ export function createNotificationDispatcher(
                   ),
                 }
               : undefined;
+          // Immediately before sending: the queue entry may describe a filing
+          // that has since been filed, settled, or had its outstanding items
+          // change. A recheck that cannot run must not send (an unverified chase
+          // is exactly what this gate exists to stop); throwing here lands in the
+          // outer catch, which retries rather than dispatches.
+          if (
+            options.recheckChase &&
+            isScheduledAnnualReturnReminder(notification.notificationType)
+          ) {
+            const verdict = await options.recheckChase(notification);
+            if (!verdict.applies) {
+              const reason = verdict.reason ?? "The reminder chase no longer applies.";
+              const cancelled = await repository.cancel?.(notification.id, {
+                attemptCount: notification.attemptCount,
+                reason,
+              });
+              if (cancelled) {
+                summary.cancelledNoLongerApplicable =
+                  (summary.cancelledNoLongerApplicable ?? 0) + 1;
+              } else {
+                summary.superseded += 1;
+              }
+              continue;
+            }
+          }
           // Before the send, not after. Everything above can still fail without a
           // message having gone anywhere (a missing fallback template throws in
           // resolveWhatsAppSendMode), and those failures retry normally. From the

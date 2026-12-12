@@ -136,10 +136,30 @@ export function completionBlockers(case_: AnnualReturnCase): CompletionBlocker[]
   return blockers;
 }
 
+/**
+ * The only case fields the reminder text is allowed to read.
+ *
+ * Callers hand in a locked filing date and the checklist they already mapped,
+ * rather than the broad hydrated snapshot: a reminder composed from a stale
+ * snapshot could quote a due date or outstanding items that a concurrent write
+ * has since changed.
+ */
+export type ReminderDraftCase = Pick<
+  AnnualReturnCase,
+  "companyName" | "filingDueDate" | "checklist"
+>;
+
 export function buildReminderDraft(
-  case_: AnnualReturnCase,
+  case_: ReminderDraftCase,
   contactName: string,
   today: string,
+  /**
+   * Absolute, sign-in-gated link to the client portal filing
+   * (`clientPortalFilingUrl` in `@/features/auth/portal-link`). Omitted when the
+   * deployment has no `APP_BASE_URL`; the draft then carries no link rather than
+   * a relative one.
+   */
+  portalLink?: string | null,
 ): string {
   // Not `status !== "Verified"`. That set includes every document the client has
   // already sent and staff have not yet reviewed, so the reminder asked for them
@@ -150,19 +170,29 @@ export function buildReminderDraft(
     daysRemaining >= 0 ? `距離現時尚餘 ${daysRemaining} 天` : `已逾期 ${-daysRemaining} 天`;
 
   const missingSection =
-    missingItems.length > 0
-      ? [
-          "我們已為貴公司準備申報文件，現需要您提供以下資料以便如期遞交：",
-          ...missingItems.map((item) => `- ${item.itemLabel}`),
-          "",
-          "如所有文件已齊備，我們會即時安排遞交，並在完成後把回條發送給您。",
-        ].join("\n")
-      : "貴公司提供的文件已經齊備，我們將繼續為貴公司準備及跟進申報事宜。";
+    case_.checklist.length === 0
+      ? // No checklist rows recorded yet. That is an unknown state, not evidence
+        // that everything arrived: saying "documents are complete" here tells the
+        // client to stop, when the firm may still be waiting on the file.
+        "我們尚未收到貴公司的文件清單。請登入客戶專區查看申報詳情，或與我們聯絡確認所需文件。"
+      : missingItems.length > 0
+        ? [
+            "我們已為貴公司準備申報文件，現需要您提供以下資料以便如期遞交：",
+            ...missingItems.map((item) => `- ${item.itemLabel}`),
+            "",
+            "如所有文件已齊備，我們會即時安排遞交，並在完成後把回條發送給您。",
+          ].join("\n")
+        : "貴公司提供的文件已經齊備，我們將繼續為貴公司準備及跟進申報事宜。";
+
+  const portalSection = portalLink
+    ? ["您可登入客戶專區查看申報進度及提交所需文件：", portalLink]
+    : [];
 
   return [
     `${contactName} 您好，我是高仕輪企業服務。`,
     `提提您，${case_.companyName} 的周年申報表（NAR1）申報限期為 ${case_.filingDueDate}，${daysRemainingText}。`,
     missingSection,
+    ...portalSection,
     "請留意：若周年申報表在申報日起計 42 天後才遞交，會按逾期時間產生罰款，最低 HK$870，最高 HK$3,480。",
     "如有任何疑問，歡迎隨時聯絡我們。",
     "高仕輪企業服務",

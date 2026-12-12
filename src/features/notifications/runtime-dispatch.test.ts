@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { WhatsAppRepository } from "@/features/whatsapp/repository";
 import type { NotificationOutboxRecord, NotificationOutboxRepository } from "./types";
 import { createSimulatedNotificationTransport } from "./simulated-transport";
 import {
+  assertSecureWhatsAppEndpoint,
   dispatchDueNotificationsForActor,
   dispatchDueNotificationsWithDependencies,
 } from "./runtime-dispatch";
@@ -583,5 +585,81 @@ describe("dispatchDueNotificationsForActor", () => {
     );
 
     logSpy.mockRestore();
+  });
+});
+
+/**
+ * The live-config seam and the pre-send guard are wiring, not policy: the
+ * WhatsApp endpoint assertion has to survive the move off the all-or-nothing
+ * firm env, and the recheck repository has to be the thing that closes.
+ */
+describe("runtime dispatch wiring", () => {
+  it("accepts only an https WhatsApp endpoint", () => {
+    expect(() => assertSecureWhatsAppEndpoint("https://api.woztell.test")).not.toThrow();
+    for (const value of ["http://api.woztell.test", "not a url", "ftp://api.woztell.test"]) {
+      expect(() => assertSecureWhatsAppEndpoint(value)).toThrow();
+    }
+  });
+
+  it("resolves live WhatsApp config from its own bindings and keeps the endpoint assertion", () => {
+    const source = readFileSync(new URL("./runtime-dispatch.ts", import.meta.url), "utf8");
+    const serverWiring = source.slice(source.indexOf("dispatchDueNotificationsOnServer"));
+    // Scoped to the getLiveConfig arm: a comment elsewhere may legitimately name
+    // the all-or-nothing env it replaced.
+    const liveConfigWiring = serverWiring.slice(
+      serverWiring.indexOf("getLiveConfig:"),
+      serverWiring.indexOf("getResendConfig:"),
+    );
+
+    expect(liveConfigWiring).toContain("getWhatsAppProviderConfig");
+    expect(liveConfigWiring).toContain("assertSecureWhatsAppEndpoint");
+    expect(liveConfigWiring).not.toMatch(/\bgetFirmRuntimeEnv\s*\(/);
+  });
+
+  it("rechecks a claimed scheduled reminder and releases the recheck repository", async () => {
+    const reminder: NotificationOutboxRecord = {
+      ...row,
+      notificationType: "annual_return_reminder_1_week",
+    };
+    const repo = repository([reminder]);
+    repo.cancel = vi.fn(async () => true);
+    const recheck = vi.fn(async () => ({ applies: false, reason: "Already filed." }));
+    const close = vi.fn(async () => undefined);
+
+    const summary = await dispatchDueNotificationsWithDependencies(
+      { now: "2026-07-14T09:00:00.000Z" },
+      {
+        currentProviderMode: () => "local",
+        createRepository: () => repo,
+        createReminderRecheckRepository: () => ({
+          recheckAnnualReturnReminderForDispatch: recheck,
+          close,
+        }),
+      },
+    );
+
+    expect(recheck).toHaveBeenCalledWith(reminder.id);
+    expect(repo.cancel).toHaveBeenCalledWith(reminder.id, {
+      attemptCount: 1,
+      reason: "Already filed.",
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(summary.cancelledNoLongerApplicable).toBe(1);
+    expect(summary.sent).toBe(0);
+  });
+
+  it("does not require a recheck repository", async () => {
+    const repo = repository([row]);
+
+    const summary = await dispatchDueNotificationsWithDependencies(
+      { now: "2026-07-14T09:00:00.000Z" },
+      {
+        currentProviderMode: () => "local",
+        createRepository: () => repo,
+      },
+    );
+
+    expect(summary.sent).toBe(1);
+    expect(summary.cancelledNoLongerApplicable).toBeUndefined();
   });
 });

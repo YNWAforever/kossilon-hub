@@ -14,7 +14,8 @@ import {
   type PartyType,
   type RequirementInstanceDraft,
 } from "./requirement-template";
-import { shouldChaseClient } from "./outstanding";
+import { outstandingForClient, shouldChaseClient } from "./outstanding";
+import { clientPortalFilingUrl } from "@/features/auth/portal-link";
 import { buildDailyDigest, type DigestCase, type DailyDigest } from "@/lib/daily-digest";
 import { caseRiskSql, caseScopeSql, countScopedCases, type ScopedCaseMetrics } from "./case-scope";
 import { attachCaseReadiness } from "./readiness-repository";
@@ -29,6 +30,12 @@ import { ReadinessConflictError, readinessForCase } from "./readiness";
 import { verifiedPaymentCredit } from "./payment-evidence-state";
 import { ensureWorkItemForEvent } from "@/features/work-items/repository";
 import { enqueueNotification } from "@/features/notifications/outbox";
+import {
+  currentReminderChannels,
+  reminderSkipDescription,
+  resolveReminderRecipient,
+  type ReminderChannels,
+} from "@/features/notifications/reminder-recipient";
 import type postgres from "postgres";
 import { assertApplicationWriteSchema } from "@/server/application-schema";
 import {
@@ -58,7 +65,7 @@ import {
   FILING_CONFIRMATION_FILE_TYPES,
   PAYMENT_PROOF_FILE_TYPES,
 } from "./evidence-file-types";
-import type { AuditEventRow, AssignmentEventRow } from "./case-history";
+import type { AuditEventRow, AssignmentEventRow, JsonValue } from "./case-history";
 import type {
   AnnualReturnCase,
   AnnualReturnCaseNote,
@@ -140,6 +147,7 @@ type ActorRow = {
 };
 
 type LockedCaseRow = {
+  filing_due_date: string | Date;
   data_origin: import("@/features/clients/data-origin").CompanyDataOrigin;
   id: string;
   company_id: string;
@@ -349,6 +357,7 @@ export type UpdateAnnualReturnFilingProofInput = {
 
 export type CreateAnnualReturnRepositoryOptions = CreateSqlClientOptions & {
   sql?: QueryClient;
+  reminderChannels?: ReminderChannels;
   today?: string | (() => string);
 };
 
@@ -406,6 +415,18 @@ export type CasePartyRecord = {
   confirmedByUserId: string | null;
   confirmedAt: string | null;
   active: boolean;
+};
+
+/**
+ * One automated-reminder delivery-evidence row as staff may see it.
+ *
+ * `metadata` carries the outbox id and milestone; the case counter is read
+ * separately so the view can flag legacy bookkeeping that has no queue record.
+ */
+export type ReminderDeliveryEventRow = {
+  eventType: string;
+  metadata: Record<string, JsonValue> | null;
+  createdAt: string;
 };
 
 export type AnnualReturnRepository = {
@@ -546,6 +567,16 @@ export type AnnualReturnRepository = {
    * Driven by evaluateReminders, which is what the five-minute cron calls.
    */
   reconcileFailedReminders(now: string): Promise<{ retracted: number }>;
+  recheckAnnualReturnReminderForDispatch(
+    outboxId: string,
+  ): Promise<{ applies: boolean; reason?: string }>;
+  /**
+   * Queue/acceptance/failure/supersession/uncertainty records for the staff case
+   * view, oldest first. Read-only and bounded; the case's own reminder counter
+   * supplies the legacy caution (a counter with no accepted record predates
+   * provider-acceptance accounting).
+   */
+  listReminderDeliveryEvents(caseId: string): Promise<ReminderDeliveryEventRow[]>;
   recordReminder(input: RecordAnnualReturnReminderInput): Promise<AnnualReturnCase>;
   updateChecklistItem(input: UpdateAnnualReturnChecklistItemInput): Promise<AnnualReturnCase>;
   /**
@@ -598,6 +629,13 @@ const REMINDER_SWEEP_SCAN_LIMIT = 5000;
  * than only in that doc.
  */
 export const CASE_HISTORY_ROW_LIMIT = 200;
+
+/**
+ * How many reminder identities (outbox ids) the staff delivery-evidence read
+ * returns. The window is taken newest-first, then every sibling record for those
+ * identities is fetched so a receipt never arrives without its queue record.
+ */
+export const REMINDER_EVIDENCE_OUTBOX_LIMIT = 100;
 
 const COMPLETED_CASE_LOCKED_MESSAGE = "Completed annual return cases are locked.";
 // Accepted `documents.file_type` values per evidence kind. Previously three bare
@@ -832,6 +870,7 @@ export function createAnnualReturnRepository(
       select
         arc.id,
         arc.company_id,
+        arc.filing_due_date::text,
         c.company_name,
         case when c.data_origin='client' then coalesce(arc.import_origin,c.data_origin) else c.data_origin end as data_origin,
         c.assigned_team_id as company_team_id,
@@ -1731,6 +1770,57 @@ export function createAnnualReturnRepository(
     `;
   }
 
+  async function listReminderDeliveryEvents(caseId: string): Promise<ReminderDeliveryEventRow[]> {
+    // Two windows, not one row cap. A plain oldest-200 row limit hid every new
+    // reminder once a long-lived case crossed 200 rows. Instead, take the newest
+    // N reminder identities by their latest record, then fetch ALL sibling
+    // records for just those identities: the returned window is complete per
+    // outbox (queue + terminal + identity fields) and still bounded by
+    // N * records-per-reminder. Ordering is oldest-first so a fold does not
+    // depend on sort direction.
+    const rows = await sql<
+      {
+        event_type: string;
+        metadata: Record<string, JsonValue> | null;
+        created_at: string | Date;
+      }[]
+    >`
+      with recent as (
+        select metadata->>'outboxId' as outbox_id
+        from timeline_events
+        where case_id = ${caseId}::uuid
+          and metadata->>'outboxId' is not null
+          and event_type in (
+            'annual_return_reminder_queued',
+            'annual_return_reminder_sent',
+            'annual_return_reminder_failed',
+            'annual_return_reminder_outcome_unknown',
+            'annual_return_reminder_superseded'
+          )
+        group by 1
+        order by max(created_at) desc, outbox_id
+        limit ${REMINDER_EVIDENCE_OUTBOX_LIMIT}
+      )
+      select e.event_type, e.metadata, e.created_at
+      from timeline_events e
+      join recent r on e.metadata->>'outboxId' = r.outbox_id
+      where e.case_id = ${caseId}::uuid
+        and e.event_type in (
+          'annual_return_reminder_queued',
+          'annual_return_reminder_sent',
+          'annual_return_reminder_failed',
+          'annual_return_reminder_outcome_unknown',
+          'annual_return_reminder_superseded'
+        )
+      order by e.created_at asc, e.id asc
+    `;
+    return rows.map((row) => ({
+      eventType: row.event_type,
+      metadata: row.metadata ?? null,
+      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+    }));
+  }
+
   async function listAssignmentEventsForCase(caseId: string): Promise<AssignmentEventRow[]> {
     return sql<AssignmentEventRow[]>`
       select
@@ -2480,35 +2570,17 @@ export function createAnnualReturnRepository(
     });
   }
 
-  /**
-   * Retracts "we reminded this client" for a reminder that can never be sent.
-   *
-   * reminders_sent + 1, the 'Client reminder sent' status and the
-   * "Automated reminder sent." timeline event are all written in the ENQUEUE
-   * transaction, because that is the only moment this sweep is still holding the
-   * case. Nothing was dispatched at that point, and if the outbox row later failed
-   * terminally nothing reconciled it: the milestone was already spent, so
-   * dueMilestone never fired again, and the case went on telling staff -- and any
-   * audit of the firm -- that a statutory reminder had gone out when none had.
-   *
-   * The claim is retracted rather than deferred to markSent because the dispatcher
-   * is generic over every producer and knows nothing about annual-return cases;
-   * teaching it would couple the outbox to one feature. The window is one cron
-   * tick's worth of optimism, and it closes with a visible failure rather than
-   * with silence.
-   *
-   * Deliberately NOT re-firing the milestone: the failed outbox row still holds
-   * this reminder's idempotency key, so a re-enqueue would deduplicate against it
-   * and count as sent all over again. A permanent failure is a thing a person has
-   * to look at, which is what the timeline event is for.
-   *
-   * Keyed on idempotency_key rather than on the payload because retention nulls
-   * the payload, and a row redacted before anyone reconciled it would silently
-   * keep the false claim forever.
-   */
+  /** Record terminal outcomes. Legacy automated and manual reminders counted a send at
+   * enqueue, so only those older claims need their counter retracted on definite failure.
+   * A marked transport with an unknown outcome always requires staff follow-up. */
   async function reconcileFailedReminders(now: string): Promise<{ retracted: number }> {
     const rows = await sql<
-      { idempotency_key: string; outbox_id: string; outcome_unknown: boolean }[]
+      {
+        idempotency_key: string;
+        outbox_id: string;
+        outcome_unknown: boolean;
+        superseded: boolean;
+      }[]
     >`
       select
         -- The whole key, parsed in TypeScript rather than pulled apart with
@@ -2522,7 +2594,8 @@ export function createAnnualReturnRepository(
         -- already hold the message. Such a row is 'failed' with its attempts
         -- spent, so it matched this selector exactly and was retracted as a
         -- definite non-delivery. It gets its own arm below instead.
-        last_error_code = 'dispatch_outcome_unknown' as outcome_unknown
+        last_error_code = 'dispatch_outcome_unknown' as outcome_unknown,
+        status = 'cancelled' and last_error_code in ('stale-superseded','chase_no_longer_applies') as superseded
       from notification_outbox
       where idempotency_key like 'annual-return-reminder:%'
         and (
@@ -2546,6 +2619,7 @@ export function createAnnualReturnRepository(
           select 1 from timeline_events
           where event_type in (
               'annual_return_reminder_failed',
+              'annual_return_reminder_superseded',
               'annual_return_reminder_outcome_unknown'
             )
             and metadata->>'outboxId' = notification_outbox.id::text
@@ -2581,6 +2655,12 @@ export function createAnnualReturnRepository(
 
         // The ordinary case: the outbox is certain nothing was delivered.
         if (!row.outcome_unknown) {
+          const eventType = row.superseded
+            ? "annual_return_reminder_superseded"
+            : "annual_return_reminder_failed";
+          const description = row.superseded
+            ? "Automated reminder superseded before dispatch."
+            : "Automated reminder could not be delivered. The client has NOT been reminded.";
           // One retraction per outbox row, whatever else shares the case. Without
           // this the counter would be decremented again on every five-minute tick.
           const inserted = await tx<{ id: string }[]>`
@@ -2588,16 +2668,15 @@ export function createAnnualReturnRepository(
               company_id, case_id, event_type, actor_type, actor_id, description, metadata
             )
             select
-              ${caseRows[0].company_id}, ${caseId}::uuid, 'annual_return_reminder_failed',
-              'system', null,
-              'Automated reminder could not be delivered. The client has NOT been reminded.',
+              ${caseRows[0].company_id}, ${caseId}::uuid, ${eventType},
+              'system', null, ${description},
               -- Built from the parsed key and nothing else, so a manual reminder's
               -- phone number can no longer arrive here labelled as a milestone.
               ${tx.json({ milestone: parsed.milestone, outboxId: row.outbox_id, reconciledAt: now })}
             where not exists (
               select 1 from timeline_events
               where case_id = ${caseId}::uuid
-                and event_type = 'annual_return_reminder_failed'
+                and event_type = ${eventType}
                 and metadata->>'outboxId' = ${row.outbox_id}
             )
             returning id
@@ -2611,11 +2690,15 @@ export function createAnnualReturnRepository(
                 -- have moved the case on since, and undoing their work to correct our
                 -- bookkeeping would be the worse error.
                 current_status = case
-                  when current_status = 'Client reminder sent' then 'Upcoming'
+                  when current_status = 'Client reminder sent' and reminders_sent <= 1 then 'Upcoming'
                   else current_status
                 end,
                 updated_at = now()
             where id = ${caseId}::uuid
+              and not exists (
+                select 1 from timeline_events where case_id = ${caseId}::uuid
+                  and event_type = 'annual_return_reminder_queued' and metadata->>'outboxId' = ${row.outbox_id}
+              )
           `;
           return true;
         }
@@ -2707,6 +2790,7 @@ export function createAnnualReturnRepository(
     // a raw cron instant must not be able to make this sweep run on the UTC day:
     // 16:00Z onward is already tomorrow in Hong Kong.
     const now = toHongKongBusinessDate(businessDateOrInstant);
+    const channels = options.reminderChannels ?? currentReminderChannels();
     // Before this tick's enqueues, so a reminder that failed terminally since the
     // last tick stops claiming to have been sent as early as possible. Run here
     // rather than wired separately into maintenance: this is already the pass the
@@ -2714,10 +2798,14 @@ export function createAnnualReturnRepository(
     // reconciliation that never runs.
     await reconcileFailedReminders(now);
 
-    const candidates = await listCasesForToday({ limit: REMINDER_SWEEP_SCAN_LIMIT }, now);
-    const openCases = candidates.filter(
-      (case_) => case_.currentStatus !== "Filed" && case_.currentStatus !== "Completed",
-    );
+    const openCases = await sql<{ id: string }[]>`
+      select arc.id from annual_return_cases arc join companies c on c.id = arc.company_id
+      where c.data_origin = 'client' and coalesce(arc.import_origin, 'client') = 'client'
+        and arc.locked_at is null and arc.completed_at is null
+        and arc.current_status not in ('Filed', 'Completed')
+        and arc.filing_due_date <= (${now}::date + 30)
+      order by arc.filing_due_date, c.company_name, arc.id limit ${REMINDER_SWEEP_SCAN_LIMIT}
+    `;
 
     let sent = 0;
     let skipped = 0;
@@ -2732,14 +2820,15 @@ export function createAnnualReturnRepository(
         // member marks Filed while an earlier case in this same sweep is still processing
         // would otherwise pass the fresh re-fetch and receive a live client-facing
         // reminder about a case that no longer needs one.
-        if (lockedCase.current_status === "Filed" || lockedCase.data_origin === "historical")
+        if (lockedCase.current_status === "Filed" || lockedCase.data_origin !== "client")
           return null;
 
         const firedRows = await tx<{ milestone: ReminderMilestone }[]>`
           select milestone from annual_return_reminder_events where case_id = ${case_.id}
         `;
+        const filingDueDate = dateOnly(lockedCase.filing_due_date);
         const milestone = dueMilestone(
-          case_.filingDueDate,
+          filingDueDate,
           now,
           firedRows.map((row) => row.milestone),
         );
@@ -2794,9 +2883,10 @@ export function createAnnualReturnRepository(
         // Re-read under the lock rather than trusting the pre-loop snapshot: the
         // staleness window is small, but it runs in exactly the wrong direction
         // -- a document that arrived since the snapshot would be chased for.
-        const checklistForChase = await tx<{ required: boolean; status: ChecklistStatus }[]>`
-          select required, status from annual_return_checklist_items
-          where case_id = ${case_.id}
+        const checklistForChase = await tx<ChecklistRow[]>`
+          select id, case_id, item_label, required, status, due_date, received_at, verified_at, document_id
+          from annual_return_checklist_items where case_id = ${case_.id}
+          order by due_date, item_label, id
         `;
 
         // `unknown` (no checklist rows at all) deliberately does NOT suppress.
@@ -2818,27 +2908,15 @@ export function createAnnualReturnRepository(
           limit 1
         `;
         const contact = contactRows[0];
-
-        if (!contact) {
+        const target = resolveReminderRecipient(contact ?? null, channels);
+        if ("reason" in target)
+          return recordSkip(target.reason, reminderSkipDescription[target.reason]);
+        const { channel, recipient } = target;
+        const portalLink = channel === "email" ? clientPortalFilingUrl(case_.id) : null;
+        if (channel === "email" && !portalLink) {
           return recordSkip(
-            "no_primary_contact",
-            "Automated reminder skipped: no primary contact on file.",
-          );
-        }
-
-        const channel: "whatsapp" | "email" = contact.phone ? "whatsapp" : "email";
-        const recipient = contact.phone ?? contact.email;
-
-        // company_contacts only guarantees email IS NOT NULL OR phone IS NOT NULL, not
-        // that either is a non-empty string, so this is reachable on a data anomaly (e.g.
-        // phone: ''). withTransaction's `for` loop has no try/catch around it, so throwing
-        // here would propagate out of the whole evaluateReminders() call and silently
-        // abandon every case still queued behind this one for the rest of the sweep.
-        // Skip this case the same way an entirely missing contact is skipped above.
-        if (!recipient) {
-          return recordSkip(
-            "unreachable_primary_contact",
-            "Automated reminder skipped: primary contact has neither phone nor email.",
+            "no_portal_origin",
+            "Automated reminder skipped: the protected filing link needs a configured app origin.",
           );
         }
 
@@ -2873,8 +2951,21 @@ export function createAnnualReturnRepository(
           payload: {
             caseId: case_.id,
             milestone,
-            subject: `「${case_.companyName}」周年申報表提醒 — 請於 ${case_.filingDueDate} 前提供文件`,
-            body: buildReminderDraft(case_, contact.name, now),
+            filingDueDate,
+            outstandingItemIds: outstandingForClient(checklistForChase)
+              .map((item) => item.id)
+              .sort(),
+            subject: `「${lockedCase.company_name}」周年申報表提醒 — 請於 ${filingDueDate} 前提供文件`,
+            body: buildReminderDraft(
+              {
+                companyName: lockedCase.company_name,
+                filingDueDate,
+                checklist: checklistForChase.map(mapChecklist),
+              },
+              contact.name,
+              now,
+              portalLink,
+            ),
           },
         });
 
@@ -2894,23 +2985,12 @@ export function createAnnualReturnRepository(
         }
 
         await tx`
-          update annual_return_cases
-          set reminders_sent = reminders_sent + 1,
-              current_status = case
-                when current_status = 'Upcoming' then 'Client reminder sent'
-                else current_status
-              end,
-              updated_at = now()
-          where id = ${case_.id}
-        `;
-
-        await tx`
           insert into timeline_events (
             company_id, case_id, event_type, actor_type, actor_id, description, metadata
           ) values (
-            ${lockedCase.company_id}, ${case_.id}, 'annual_return_reminder_sent',
-            'system', null, 'Automated reminder sent.',
-            ${tx.json({ milestone, channel })}
+            ${lockedCase.company_id}, ${case_.id}, 'annual_return_reminder_queued',
+            'system', null, 'Automated reminder queued.',
+            ${tx.json({ milestone, channel, outboxId: queued.id })}
           )
         `;
 
@@ -2922,6 +3002,41 @@ export function createAnnualReturnRepository(
     }
 
     return { sent, skipped };
+  }
+
+  async function recheckAnnualReturnReminderForDispatch(
+    outboxId: string,
+  ): Promise<{ applies: boolean; reason?: string }> {
+    // Compare the durable snapshot to one current database snapshot. Only an exact
+    // case/company/queue-event match can authorize an automated filing reminder.
+    const [row] = await sql<{ applies: boolean }[]>`
+      select exists (
+        select 1 from notification_outbox o
+        join timeline_events q on q.company_id=o.company_id
+          and q.event_type='annual_return_reminder_queued' and q.metadata->>'outboxId'=o.id::text
+        join annual_return_cases arc on arc.id=q.case_id and arc.company_id=o.company_id
+        join companies c on c.id=arc.company_id
+        join company_contacts contact on contact.company_id=c.id and contact.is_primary
+        where o.id=${outboxId} and o.status in ('pending','processing','failed')
+          and o.notification_type='annual_return_reminder_' || (q.metadata->>'milestone')
+          and o.payload->>'caseId'=arc.id::text and o.payload->>'filingDueDate'=arc.filing_due_date::text
+          and o.recipient=case when o.channel='email' then trim(contact.email) when o.channel='whatsapp' then trim(contact.phone) end
+          and c.data_origin='client' and coalesce(arc.import_origin,'client')='client'
+          and arc.locked_at is null and arc.completed_at is null and arc.current_status not in ('Filed','Completed')
+          and o.payload->'outstandingItemIds'=(
+            select coalesce(jsonb_agg(i.id order by i.id), '[]'::jsonb)
+            from annual_return_checklist_items i where i.case_id=arc.id and i.required and i.status in ('Missing','Rejected')
+          )
+          and (o.payload->'outstandingItemIds' <> '[]'::jsonb or not exists (
+            select 1 from annual_return_checklist_items i where i.case_id=arc.id
+          ))
+          and not exists (select 1 from timeline_events e where e.case_id=arc.id
+            and e.event_type in ('annual_return_reminder_sent','annual_return_reminder_failed','annual_return_reminder_outcome_unknown','annual_return_reminder_superseded')
+            and e.metadata->>'outboxId'=o.id::text)
+      ) as applies`;
+    return row.applies
+      ? { applies: true }
+      : { applies: false, reason: "filing-reminder-superseded" };
   }
 
   async function close(): Promise<void> {
@@ -3161,6 +3276,8 @@ export function createAnnualReturnRepository(
     listCompanyContactPhones,
     readManualReminderOutbox,
     reconcileFailedReminders,
+    recheckAnnualReturnReminderForDispatch,
+    listReminderDeliveryEvents,
     recordReminder,
     updateChecklistItem,
     linkRequirementEvidence,

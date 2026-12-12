@@ -238,6 +238,27 @@ describe("annual return evidence service", () => {
     });
   });
 
+  it("keeps a portal submission bound to its selected requirement during review", async () => {
+    const harness = createHarness({
+      ...baseDocument,
+      category: "signature",
+      checklistItemId: "99999999-9999-4999-8999-999999999999",
+    });
+
+    await expect(
+      harness.service.reviewEvidence({
+        caseId,
+        documentId,
+        checklistItemId,
+        decision: "verified",
+        actorId,
+        expectedDocumentVersionId: baseDocument.currentVersionId!,
+      }),
+    ).rejects.toThrow("Document was submitted for a different checklist item.");
+    expect(harness.documents.reviewDocument).not.toHaveBeenCalled();
+    expect(harness.annualReturns.updateChecklistItem).not.toHaveBeenCalled();
+  });
+
   it("rejects evidence belonging to another case", async () => {
     const harness = createHarness({
       ...baseDocument,

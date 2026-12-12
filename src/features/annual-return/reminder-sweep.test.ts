@@ -33,11 +33,15 @@ describe("a skipped annual-return milestone is not consumed", () => {
     const insertMilestone = sweep.indexOf("insert into annual_return_reminder_events");
     expect(insertMilestone).toBeGreaterThan(-1);
 
-    for (const reason of ["nothing_outstanding", "no_primary_contact"]) {
-      expect(
-        sweep.indexOf(reason),
-        `the ${reason} skip still runs after the milestone is spent`,
-      ).toBeLessThan(insertMilestone);
+    for (const gate of [
+      '"nothing_outstanding"',
+      "resolveReminderRecipient(contact",
+      "recordSkip(target.reason",
+      '"no_portal_origin"',
+    ]) {
+      const position = sweep.indexOf(gate);
+      expect(position, `missing pre-enqueue gate: ${gate}`).toBeGreaterThanOrEqual(0);
+      expect(position, `late pre-enqueue gate: ${gate}`).toBeLessThan(insertMilestone);
     }
   });
 

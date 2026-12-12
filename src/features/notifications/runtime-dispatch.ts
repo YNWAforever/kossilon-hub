@@ -15,6 +15,36 @@ const dispatchInputSchema = z
   })
   .strict();
 
+/**
+ * The annual-return repository's pre-send recheck. The method is required in
+ * production (it now exists); test doubles omit the whole injected repository,
+ * which is why the dependency itself stays optional. `close` is part of the view
+ * so the dispatch pass owns the resource it opened.
+ */
+export type ReminderRecheckRepository = {
+  recheckAnnualReturnReminderForDispatch(
+    outboxId: string,
+  ): Promise<{ applies: boolean; reason?: string }>;
+  close?(): Promise<void>;
+};
+
+/**
+ * The existing `getFirmRuntimeEnv` check, applied to the WhatsApp-only config so
+ * switching the source cannot silently accept an insecure endpoint: the WOZTELL
+ * base URL must parse and must be https before any token is sent to it.
+ */
+export function assertSecureWhatsAppEndpoint(apiBaseUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(apiBaseUrl);
+  } catch {
+    throw new Error("WOZTELL_API_BASE_URL is not a valid URL.");
+  }
+  if (url.protocol !== "https:") {
+    throw new Error("WOZTELL_API_BASE_URL must use https.");
+  }
+}
+
 export type RuntimeDispatchDependencies = {
   currentProviderMode(): ProviderMode;
   createRepository(): NotificationOutboxRepository;
@@ -26,6 +56,7 @@ export type RuntimeDispatchDependencies = {
   getLiveConfig?(): WhatsAppProviderConfig;
   getResendConfig?(): ResendConfig | null;
   createWhatsAppRepository?(): WhatsAppRepository;
+  createReminderRecheckRepository?(): ReminderRecheckRepository;
 };
 
 export async function dispatchDueNotificationsWithDependencies(
@@ -35,6 +66,7 @@ export async function dispatchDueNotificationsWithDependencies(
   const data = dispatchInputSchema.parse(input);
   const repository = dependencies.createRepository();
   const whatsAppRepository = dependencies.createWhatsAppRepository?.();
+  const reminderRecheckRepository = dependencies.createReminderRecheckRepository?.();
   try {
     const providerMode = dependencies.currentProviderMode();
     // `getFirmRuntimeEnv` is all-or-nothing across bindings that include the
@@ -55,6 +87,10 @@ export async function dispatchDueNotificationsWithDependencies(
       config,
       resendConfig,
     });
+    const recheck = reminderRecheckRepository
+      ? (notification: { id: string }) =>
+          reminderRecheckRepository.recheckAnnualReturnReminderForDispatch(notification.id)
+      : undefined;
     return await createNotificationDispatcher(repository, transport, {
       whatsAppRepository,
       // Gated exactly as config/resendConfig are above. Scoped to the resolver
@@ -64,34 +100,44 @@ export async function dispatchDueNotificationsWithDependencies(
         providerMode === "live" && whatsAppRepository
           ? (phoneDigits) => whatsAppRepository.lastInboundAtForPhoneDigits(phoneDigits)
           : undefined,
+      recheckChase: recheck,
     }).dispatchDue(data.now, data.limit);
   } finally {
     await repository.close();
     await whatsAppRepository?.close();
+    await reminderRecheckRepository?.close?.();
   }
 }
 
 export const dispatchDueNotificationsOnServer = createServerOnlyFn(
   async (input: { now: string; limit?: number }) => {
-    const [providerModeModule, outboxModule, runtimeEnvModule, whatsAppModule] = await Promise.all([
+    const [
+      providerModeModule,
+      outboxModule,
+      runtimeEnvModule,
+      whatsAppModule,
+      whatsAppConfigModule,
+      annualReturnModule,
+    ] = await Promise.all([
       import("@/server/provider-mode"),
       import("./outbox"),
       import("@/server/runtime-env"),
       import("@/features/whatsapp/repository"),
+      import("@/features/whatsapp/config"),
+      import("@/features/annual-return/repository"),
     ]);
     return dispatchDueNotificationsWithDependencies(input, {
       currentProviderMode: providerModeModule.currentProviderMode,
       createRepository: () => outboxModule.createNotificationOutboxRepository(),
       createWhatsAppRepository: () => whatsAppModule.createWhatsAppRepository(),
+      createReminderRecheckRepository: () => annualReturnModule.createAnnualReturnRepository(),
       getLiveConfig: () => {
-        const env = runtimeEnvModule.getFirmRuntimeEnv();
-        return {
-          provider: "woztell",
-          apiBaseUrl: env.woztellApiBaseUrl,
-          accessToken: env.woztellAccessToken,
-          channelId: env.woztellChannelId,
-          webhookSecret: env.woztellWebhookSecret,
-        };
+        // WhatsApp-only bindings, not the all-or-nothing firm runtime env: an
+        // email-only firm must dispatch without them. The endpoint assertion keeps
+        // the https check `getFirmRuntimeEnv` used to perform.
+        const config = whatsAppConfigModule.getWhatsAppProviderConfig();
+        assertSecureWhatsAppEndpoint(config.apiBaseUrl);
+        return config;
       },
       getResendConfig: () => runtimeEnvModule.getResendConfig(),
     });

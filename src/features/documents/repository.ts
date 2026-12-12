@@ -30,6 +30,11 @@ import { assertStaffDocumentAccess } from "./authorization";
 import { enqueueDocumentAnalysisJob } from "./analysis-jobs";
 import { enqueueDocumentScanJob } from "./scan-jobs";
 import { DocumentVersionConflictError } from "./version-conflict";
+import {
+  isCurrentRejection,
+  replacementDocumentFor,
+  type ReplacementRequirement,
+} from "./versions";
 import { paymentProofWasReturned } from "@/features/annual-return/payment-evidence-state";
 import {
   type DocumentCategory,
@@ -92,6 +97,13 @@ export type PrivateDocument = {
   currentVersionId?: string | null;
   scannedVersionId?: string | null;
   reviewedVersionId?: string | null;
+  /**
+   * The checklist requirement this document's current version answers, taken
+   * from the upload intent that produced it. The finalized-upload result carries
+   * it so the page can report the server's actual target rather than re-deriving
+   * one from a possibly stale document page.
+   */
+  checklistItemId?: string | null;
   verifiedChecksum?: string | null;
   id: string;
   companyId: string;
@@ -156,6 +168,13 @@ export type DocumentSummary = Omit<
   /** Listing metadata does not check storage or prove that an object exists. */
   objectAvailability?: "not_checked";
   uploadSource?: "staff" | "client" | "system";
+  /**
+   * The checklist requirement this document answers, when its current version
+   * came from an upload intent that named one. Client-facing replacement needs
+   * it to connect "this requirement was rejected" to the exact document whose
+   * current version must be superseded.
+   */
+  checklistItemId?: string | null;
   /** Client-facing instruction for the rejected current version only. */
   rejectionReason?: string | null;
 };
@@ -273,6 +292,7 @@ type DocumentRow = {
   upload_status: DocumentStatus | null;
   upload_source?: "staff" | "client" | "system";
   scan_verdict_source: ScanVerdictSource | null;
+  checklist_item_id?: string | null;
   current_version_id?: string | null;
   intent_id?: string | null;
   verified_checksum_sha256?: string | null;
@@ -338,6 +358,7 @@ function mapDocument(row: DocumentRow): PrivateDocument {
     currentVersionId: row.current_version_id ?? null,
     scannedVersionId: row.scan_document_version_id ?? null,
     reviewedVersionId: row.reviewed_document_version_id ?? null,
+    checklistItemId: row.checklist_item_id ?? null,
     verifiedChecksum: row.verified_checksum_sha256 ?? null,
     id: row.id,
     companyId: row.company_id,
@@ -401,6 +422,7 @@ function mapDocumentSummary(row: DocumentRow): DocumentSummary {
     uploadedAt: new Date(row.uploaded_at).toISOString(),
     currentVersionId: row.current_version_id ?? null,
     intentId: row.intent_id ?? null,
+    checklistItemId: row.checklist_item_id ?? null,
     availability: availabilityOf(row),
     objectAvailability: "not_checked",
     uploadSource: row.upload_source,
@@ -563,7 +585,7 @@ export function createDocumentRepository(
         )
       order by d.uploaded_at desc, d.id limit ${limit + (extra ? 1 : 0)})
       select d.*, d.uploaded_at::text as cursor_uploaded_at, i.content_type, i.expected_size_bytes, i.checksum_sha256, i.status upload_status,
-        i.scan_verdict_source,i.scan_document_version_id,v.id current_version_id,i.id intent_id,v.verified_checksum_sha256,
+        i.scan_verdict_source,i.scan_document_version_id,v.id current_version_id,i.id intent_id,v.verified_checksum_sha256,i.checklist_item_id,
         review.rejection_reason,
         md5(jsonb_build_object('document',to_jsonb(d),'version',to_jsonb(v),'intent',to_jsonb(i))::text) version_token
       from page d left join lateral (
@@ -653,23 +675,45 @@ export function createDocumentRepository(
             );
           }
         }
+        let requirementReplacementDocumentId: string | null = null;
         if (input.checklistItemId) {
           // Checked against the case, not merely for existence. A client-supplied
           // checklist item id from another company's case would otherwise let one
           // client's upload satisfy another client's requirement.
           if (!input.caseId) throw new Error("A checklist item requires a case.");
-          const items = await tx<{ case_id: string }[]>`
-            select case_id from annual_return_checklist_items
+          const items = await tx<
+            {
+              case_id: string;
+              status: ReplacementRequirement["status"];
+              document_id: string | null;
+            }[]
+          >`
+            select case_id, status, document_id from annual_return_checklist_items
             where id = ${input.checklistItemId} for update`;
           if (!items[0] || items[0].case_id !== input.caseId)
             throw new Error("Checklist item does not belong to the case.");
+          // The checklist row is the authority for which document a rejection is
+          // about. It derives the target when the client names only the
+          // requirement, and it refuses a stale explicit id (same-item guard).
+          requirementReplacementDocumentId = replacementDocumentFor({
+            checklistItem: { status: items[0].status, documentId: items[0].document_id },
+            requestedDocumentId: input.replacementDocumentId ?? null,
+          });
         }
-        if (input.replacementDocumentId) {
+        const replacementDocumentId = input.checklistItemId
+          ? requirementReplacementDocumentId
+          : (input.replacementDocumentId ?? null);
+        if (replacementDocumentId) {
           const replaced = await tx<
-            { company_id: string; case_id: string | null; verification_status: string }[]
+            {
+              company_id: string;
+              case_id: string | null;
+              verification_status: "pending" | "verified" | "rejected";
+              reviewed_document_version_id: string | null;
+            }[]
           >`
-            select company_id, case_id, verification_status from documents
-            where id = ${input.replacementDocumentId} for update`;
+            select company_id, case_id, verification_status, reviewed_document_version_id
+            from documents where id = ${replacementDocumentId} for update`;
           if (
             !replaced[0] ||
             replaced[0].company_id !== input.companyId ||
@@ -679,13 +723,21 @@ export function createDocumentRepository(
           }
           const [currentVersion] = await tx<
             { id: string }[]
-          >`select id from document_versions where document_id=${input.replacementDocumentId} and superseded_by_version_id is null`;
+          >`select id from document_versions where document_id=${replacementDocumentId} and superseded_by_version_id is null`;
           const paymentReturned =
             input.category === "payment" &&
             currentVersion &&
-            (await paymentProofWasReturned(tx, input.replacementDocumentId, currentVersion.id));
-          if (replaced[0].verification_status !== "rejected" && !paymentReturned)
-            throw new Error("Only rejected documents may be replaced.");
+            (await paymentProofWasReturned(tx, replacementDocumentId, currentVersion.id));
+          // A document id alone is not the rejected evidence: the reviewer named
+          // a version. A target whose version moved on, or whose rejection is no
+          // longer the current decision, is stale and must not be replaced.
+          const currentRejection = isCurrentRejection({
+            verificationStatus: replaced[0].verification_status,
+            currentVersionId: currentVersion?.id ?? null,
+            reviewedVersionId: replaced[0].reviewed_document_version_id,
+          });
+          if (!currentRejection && !paymentReturned)
+            throw new Error("Only the rejected current version may be replaced.");
         }
         // There used to be a guard here refusing any new intent when a *verified*
         // document already existed for (company, case, category). `category` is
@@ -894,7 +946,11 @@ export function createDocumentRepository(
           from documents d join document_upload_intents i on i.document_id = d.id
           where d.id = ${documents[0].id}`;
         if (!updated[0] || !rows[0]) throw new Error("Unable to finalize document metadata.");
-        return mapDocument({ ...rows[0], current_version_id: versions[0].id });
+        return mapDocument({
+          ...rows[0],
+          current_version_id: versions[0].id,
+          checklist_item_id: intent.checklistItemId,
+        });
       });
     },
     async getDocument(id) {

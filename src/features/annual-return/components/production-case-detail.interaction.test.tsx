@@ -14,6 +14,7 @@ const serverFns = vi.hoisted(() => ({
   getAnnualReturnCase: vi.fn(),
   listAnnualReturnCaseNotes: vi.fn(),
   listAnnualReturnCaseHistory: vi.fn(),
+  listAnnualReturnReminderEvidence: vi.fn(),
   listAnnualReturnCaseFindings: vi.fn(),
   listAnnualReturnCaseParties: vi.fn(),
   assignAnnualReturnCaseOwner: vi.fn(),
@@ -153,6 +154,8 @@ beforeEach(() => {
   serverFns.listAnnualReturnCaseNotes.mockResolvedValue([]);
   serverFns.listAnnualReturnCaseHistory.mockReset();
   serverFns.listAnnualReturnCaseHistory.mockResolvedValue([]);
+  serverFns.listAnnualReturnReminderEvidence.mockReset();
+  serverFns.listAnnualReturnReminderEvidence.mockResolvedValue({ remindersSent: 0, events: [] });
   serverFns.listAnnualReturnCaseFindings.mockResolvedValue([]);
   serverFns.listAnnualReturnCaseParties.mockResolvedValue([]);
   serverFns.assignAnnualReturnCaseOwner.mockResolvedValue(caseItem);
@@ -1555,4 +1558,95 @@ it("shows the immutable stored pair rather than an unsaved draft after backgroun
     true,
   );
   expect(serverFns.updateAnnualReturnFilingProof).not.toHaveBeenCalled();
+});
+
+/**
+ * The delivery ledger is the only place a staff member can see what happened to
+ * an automated reminder after it was queued. These pull it through the real
+ * server-fn mock surface, so a broken query key or an exception swallowed by the
+ * component fails the test rather than rendering a blank section.
+ */
+describe("ProductionAnnualReturnCaseDetail delivery evidence", () => {
+  const reminderOutboxId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+  function queuedEvent(overrides: Record<string, unknown> = {}) {
+    return {
+      eventType: "annual_return_reminder_queued",
+      metadata: {
+        outboxId: reminderOutboxId,
+        milestone: "1_month",
+        channel: "email",
+        ...overrides,
+      },
+      createdAt: "2026-07-12T00:00:00.000Z",
+    };
+  }
+
+  function acceptedEvent() {
+    return {
+      eventType: "annual_return_reminder_sent",
+      metadata: {
+        outboxId: reminderOutboxId,
+        milestone: "1_month",
+        channel: "email",
+        providerMessageId: "wamid.evidence",
+      },
+      createdAt: "2026-07-12T00:05:00.000Z",
+    };
+  }
+
+  it("shows an unresolved provider outcome instead of claiming the reminder was sent", async () => {
+    serverFns.listAnnualReturnReminderEvidence.mockResolvedValue({
+      remindersSent: 1,
+      events: [
+        queuedEvent(),
+        {
+          eventType: "annual_return_reminder_outcome_unknown",
+          metadata: { outboxId: reminderOutboxId, milestone: "1_month", channel: "email" },
+          createdAt: "2026-07-12T00:05:00.000Z",
+        },
+      ],
+    });
+
+    renderDetail();
+
+    expect(await screen.findByText(/送出結果未確定/)).toBeTruthy();
+    expect(screen.queryByText(/供應商已接受/)).toBeNull();
+  });
+
+  it("cautions when several reminders are counted but only one has accepted evidence", async () => {
+    serverFns.getAnnualReturnCase.mockResolvedValue({ ...caseItem, remindersSent: 3 });
+    serverFns.listAnnualReturnReminderEvidence.mockResolvedValue({
+      remindersSent: 3,
+      events: [queuedEvent(), acceptedEvent()],
+    });
+
+    renderDetail();
+
+    expect(await screen.findByText(/供應商已接受/)).toBeTruthy();
+    expect(screen.getByText(reminderOutboxId)).toBeTruthy();
+    expect(screen.getByText("wamid.evidence")).toBeTruthy();
+    expect(await screen.findByText(/未經供應商確認/)).toBeTruthy();
+  });
+
+  it("never infers that the client confirmed from an inbound message", async () => {
+    serverFns.listAnnualReturnReminderEvidence.mockResolvedValue({
+      remindersSent: 1,
+      events: [
+        queuedEvent(),
+        acceptedEvent(),
+        {
+          eventType: "whatsapp_message_inbound",
+          metadata: { body: "收到，明天回覆你" },
+          createdAt: "2026-07-12T00:10:00.000Z",
+        },
+      ],
+    });
+
+    renderDetail();
+
+    expect(await screen.findByText(/供應商已接受/)).toBeTruthy();
+    expect(screen.queryByText(/客戶.*(確認|收到)/)).toBeNull();
+    expect(screen.queryByText(/已回覆/)).toBeNull();
+  });
 });

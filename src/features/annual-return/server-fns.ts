@@ -7,6 +7,7 @@ import type {
   AssignableStaffMember,
   CaseFilters,
   EligibleCompanyForCase,
+  ReminderDeliveryEventRow,
 } from "./repository";
 import {
   assertAnnualReturnCaseVisible,
@@ -497,7 +498,35 @@ export async function listAnnualReturnCaseHistoryForActor(
 }
 
 /**
- * The people this actor may name as an owner or reviewer.
+ * Delivery evidence for the staff case view.
+ *
+ * Scoped exactly like the history read: the actor must be able to see the case,
+ * and only then is the bounded reminder timeline returned. The counter travels
+ * with the events because a counter with no accepted record is the legacy shape
+ * the screen must flag as unverified bookkeeping.
+ */
+export async function listAnnualReturnReminderEvidenceForActor(
+  actor: AuthenticatedActor,
+  input: { caseId: string },
+  dependencies: {
+    repository: Pick<AnnualReturnRepository, "getCase" | "listReminderDeliveryEvents">;
+  },
+): Promise<{ remindersSent: number; events: ReminderDeliveryEventRow[] }> {
+  const case_ = await dependencies.repository.getCase(input.caseId);
+
+  if (!case_) {
+    throw new Error("Annual return case not found.");
+  }
+
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), case_);
+
+  return {
+    remindersSent: case_.remindersSent,
+    events: await dependencies.repository.listReminderDeliveryEvents(input.caseId),
+  };
+}
+
+/**
  *
  * Scoped identically to listCompaniesEligibleForCaseForActor and to
  * getAnnualReturnActionPermission itself, so the picker never offers someone the
@@ -1004,6 +1033,14 @@ export const listAnnualReturnCaseHistory = createServerFn({ method: "GET" })
   .handler(({ data }) =>
     withAnnualReturnActorRepository((repository, actor) =>
       listAnnualReturnCaseHistoryForActor(actor, data, { repository }),
+    ),
+  );
+
+export const listAnnualReturnReminderEvidence = createServerFn({ method: "GET" })
+  .validator(annualReturnCaseIdSchema)
+  .handler(({ data }) =>
+    withAnnualReturnActorRepository((repository, actor) =>
+      listAnnualReturnReminderEvidenceForActor(actor, data, { repository }),
     ),
   );
 

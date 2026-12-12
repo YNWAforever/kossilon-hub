@@ -81,13 +81,9 @@ JSON file at `%USERPROFILE%\.kossilon-r2.json` (override with `R2_CREDENTIALS_FI
 npm run drill:storage -- --write
 ```
 
-A full **R2 restore** (recovering bytes from versioning/backup) is still a separate owner-run procedure; this check
-only proves that the database and the live bucket agree on what exists.
+The November 10 Neon drill recovered a production database branch. The December 1 local drill restored a synthetic filing and its current document version from a PostgreSQL archive, recovered its 44-byte object into a separate S3-compatible bucket, and verified its SHA-256 through the application adapter. [Neon branch receipt](../releases/backup-drill-latest.json) · [Paired recovery receipt](../releases/2026-12-01-pilot-paired-restore.md)
 
-Scope: this proves the **Postgres branch restore** path (copy-on-write from production). The read-only **DB↔R2 pairing
-check now exists** (`npm run drill:storage`) but has not been executed against production; a **full R2 object restore**
-remains unexercised and is still a pilot risk. Receipts: `docs/releases/backup-drill-latest.json` and, once run,
-`docs/releases/storage-pairing-latest.json`.
+Hosted recovery still requires a read-only pairing check and a restore from the firm's R2 backup into an isolated target. Record the restored version, checksum, byte length, review outcome, recovery point and time. Use the application's authenticated read path for the final check.
 
 Branch note: a Neon branch copy has no compute endpoint by default; the drill creates one `read_write` endpoint and
 passes its id to the connection-URI request. The API key used for the drill was local-only and must be revoked/deleted

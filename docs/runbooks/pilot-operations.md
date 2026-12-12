@@ -43,6 +43,20 @@ Use the exact candidate SHA in each evidence record. Refresh hosted evidence bef
 
 Before starting a paid pilot, confirm the scope with the owner and complete the first-firm exercise. Record a passing test for each capability included in the pilot.
 
+## First annual-return reminder and review
+
+Record the following evidence for one nominated company in the operator's restricted pilot record. Use the same case and requirement throughout. Keep mailbox addresses, login links and file contents out of release notes.
+
+| Step | Action and evidence |
+| --- | --- |
+| Before the reminder | Verify the production revision and that migration `0086` is recorded. Open the staff reminder preview in Operations. Record the case, due milestone, email channel and outstanding requirement. Check for other eligible recipients before enabling delivery. A truncated preview needs a complete scoped check. |
+| Scheduled email | Record the platform maintenance run, outbox ID and provider message reference. Ask the nominated recipient to confirm arrival and record the time separately. For an unknown outcome, check the provider and mailbox before attempting another send. |
+| Client filing | Have the invited client open the email link from a signed-out browser. Confirm the filing after sign-in and submit the agreed harmless file against that requirement. Record the document and current version IDs. |
+| Scan and review | Record the scheduled scan run, checksum and scanner reference for that version. Have the reviewer open the same filing and record the decision. For approval, check that the client sees `Verified` and the next tick leaves the satisfied requirement alone. For rejection, check the reason, submit a replacement and record its new version. |
+| Recovery | Restore the matching row and object into isolated database and storage targets. Read the restored object under the intended access scope and compare its SHA-256 with the reviewed version. Record the observation time and target identifiers. |
+
+The historical migration procedure and the local paired-restore receipt cover the two rehearsals. [Migration procedure](migration-0086-historical-transaction.md) · [Local recovery receipt](../releases/2026-12-01-pilot-paired-restore.md)
+
 ## The one thing to check every morning
 
 `/operations` scheduler state (or `GET /api/health`):

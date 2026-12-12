@@ -22,6 +22,7 @@ vi.mock("../server-fns", () => ({
   getAnnualReturnCase: rpc.case,
   listAnnualReturnCaseNotes: async () => [],
   listAnnualReturnCaseHistory: async () => [],
+  listAnnualReturnReminderEvidence: async () => ({ remindersSent: 0, events: [] }),
   assignAnnualReturnCaseOwner: vi.fn(),
   updateAnnualReturnStatus: vi.fn(),
   updateAnnualReturnChecklistItem: vi.fn(),

@@ -234,6 +234,14 @@ export type NotificationOutboxRepository = {
   ): Promise<boolean>;
   failStranded(now: string, limit?: number): Promise<{ failed: number }>;
   redactExpired(now: string, limit?: number): Promise<{ redacted: number }>;
+  /**
+   * Settles a claimed row as 'cancelled' because the chase it was queued for no
+   * longer applies. Not a failure: the recipient was not contacted, but nothing
+   * broke either, so it must not be retried and must not be recorded with an
+   * error code that reads as a delivery failure. Fenced on the claim's
+   * attempt_count, exactly like the other terminal writes.
+   */
+  cancel(id: string, input: { attemptCount: number; reason: string }): Promise<boolean>;
   close(): Promise<void>;
 };
 
@@ -398,17 +406,95 @@ export function createNotificationOutboxRepository(
       `;
       return rows.length === 1;
     },
+    /**
+     * Terminal send. In the same statement as `status = 'sent'`, and only for a
+     * confirmed live-provider acknowledgement of a NEW automated reminder, it
+     * records the acceptance evidence that moves the filing's reminder counter.
+     *
+     * Why here and not in a caller hook: the claim fence and this update are one
+     * atomic fact. A second write after it (even a few milliseconds later) can be
+     * lost by a crash, and the reminder then sits accepted-by-the-provider with
+     * `reminders_sent` still short by one. The queue event already carries the
+     * case and milestone, so the link is `metadata->>'outboxId'` and no payload
+     * read (which retention nulls) is involved.
+     *
+     * Scope is deliberately narrow: simulated/local deliveries never count, a
+     * missing provider id never counts (the invariant in types.ts ties it to a
+     * real provider acknowledgement), and a row with no
+     * `annual_return_reminder_queued` event is a legacy row whose counter was
+     * already advanced at enqueue — it must not be counted twice.
+     *
+     * Both the evidence insert and the counter update are guarded on the outbox
+     * id, so even a replayed call records nothing the second time.
+     */
     async markSent(id, input) {
-      const rows = await sql<{ id: string }[]>`
-        update notification_outbox set status = 'sent', provider_message_id = ${input.providerMessageId},
-          delivery = ${input.delivery}, sent_at = ${input.sentAt}, updated_at = now(),
-          -- Outcome recorded, so the row is no longer unknown and the marker has
-          -- done its job. Left set, it would only make the row unclaimable.
-          dispatch_started_attempt = null
-        where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}
-        returning id
+      const rows = await sql<{ applied: number; accepted: number }[]>`
+        with updated as (
+          update notification_outbox set status = 'sent', provider_message_id = ${input.providerMessageId},
+            delivery = ${input.delivery}, sent_at = ${input.sentAt}, updated_at = now(),
+            -- Outcome recorded, so the row is no longer unknown and the marker has
+            -- done its job. Left set, it would only make the row unclaimable.
+            dispatch_started_attempt = null
+          where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}
+          returning id, notification_type
+        ),
+        queued as (
+          select
+            te.case_id,
+            te.company_id,
+            te.metadata->>'milestone' as milestone,
+            te.metadata->>'channel' as channel
+          from updated u
+          join timeline_events te
+            on te.event_type = 'annual_return_reminder_queued'
+            and te.metadata->>'outboxId' = u.id::text
+          where u.notification_type like 'annual_return_reminder_%'
+            and ${input.delivery}::text = 'provider'
+            and ${input.providerMessageId}::text is not null
+          limit 1
+        ),
+        accepted as (
+          insert into timeline_events (
+            company_id, case_id, event_type, actor_type, actor_id, description, metadata
+          )
+          select
+            q.company_id, q.case_id, 'annual_return_reminder_sent', 'system', null,
+            'Automated reminder accepted by the provider.',
+            jsonb_build_object(
+              'milestone', q.milestone,
+              'channel', q.channel,
+              'outboxId', ${id}::text,
+              'providerMessageId', ${input.providerMessageId}::text,
+              'acceptedAt', ${input.sentAt}::text
+            )
+          from queued q
+          where not exists (
+            select 1 from timeline_events evidence
+            where evidence.case_id = q.case_id
+              and evidence.event_type = 'annual_return_reminder_sent'
+              and evidence.metadata->>'outboxId' = ${id}::text
+          )
+          returning case_id
+        ),
+        counted as (
+          update annual_return_cases arc
+          set reminders_sent = arc.reminders_sent + 1,
+              -- Only the status the sweep advances. A person may have moved the
+              -- case on while the provider was being called; their work wins.
+              current_status = case
+                when arc.current_status = 'Upcoming' then 'Client reminder sent'
+                else arc.current_status
+              end,
+              updated_at = now()
+          from accepted a
+          where arc.id = a.case_id
+          returning arc.id
+        )
+        select
+          (select count(*)::int from updated) as applied,
+          (select count(*)::int from counted) as accepted
       `;
-      return rows.length === 1;
+      return rows[0]?.applied === 1;
     },
     async markRetry(id, input) {
       let applied = false;
@@ -430,6 +516,23 @@ export function createNotificationOutboxRepository(
         applied = updated.length === 1;
       });
       return applied;
+    },
+    /**
+     * A claim-time recheck refused the send. `cancelled` is a settlement, not a
+     * delivery failure: nothing was attempted, so no error code that an operator
+     * could mistake for "the message bounced", and no attempt is spent.
+     */
+    async cancel(id, input) {
+      const rows = await sql<{ id: string }[]>`
+        update notification_outbox
+        set status = 'cancelled', updated_at = now(),
+            last_error_code = 'chase_no_longer_applies',
+            last_error_message = ${input.reason},
+            dispatch_started_attempt = null
+        where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}
+        returning id
+      `;
+      return rows.length === 1;
     },
     async markFailed(id, input) {
       const rows = await sql<{ id: string }[]>`

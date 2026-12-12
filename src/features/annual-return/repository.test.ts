@@ -1,4 +1,15 @@
 import "dotenv/config";
+import { createHash } from "node:crypto";
+import { createNotificationDispatcher } from "@/features/notifications/dispatcher";
+import { createDocumentRepository } from "@/features/documents/repository";
+import { createDocumentScanJobRepository } from "@/features/documents/scan-jobs";
+import { drainDocumentScanJobs } from "@/features/documents/scan-worker";
+import { createLiveDocumentScanner } from "@/features/documents/live-scanner";
+import { buildReminderPreview } from "@/features/operations/reminder-preview";
+import { createReminderPreviewRepository } from "@/features/operations/reminder-preview-repository";
+import { englishPdf } from "@/test/synthetic-pdf";
+import { getClientPortalCaseForActor } from "./client-portal-server-fns";
+import { createAnnualReturnEvidenceService } from "./evidence-service";
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWhatsAppRepository } from "@/features/whatsapp/repository";
@@ -79,8 +90,11 @@ type MutableAnnualReturnFixture = {
   paymentId: string;
 };
 
-function repositoryFor(today = "2026-07-05"): ClosableRepository {
-  const repository = createAnnualReturnRepository(databaseUrl!, { today });
+function repositoryFor(
+  today = "2026-07-05",
+  reminderChannels = { whatsapp: true, email: true },
+): ClosableRepository {
+  const repository = createAnnualReturnRepository(databaseUrl!, { today, reminderChannels });
   repositories.push(repository);
   return repository;
 }
@@ -1999,13 +2013,158 @@ describe.skipIf(!databaseUrl)("annual return repository", () => {
 
 describe.skipIf(!databaseUrl)("evaluateReminders", () => {
   beforeEach(async () => {
+    vi.stubEnv("APP_BASE_URL", "https://filings.example.test");
     await cleanupAnnualReturnTestFixtures();
   });
 
   afterEach(async () => {
     await cleanupAnnualReturnTestFixtures();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
+
+  it.each(["verified", "rejected"] as const)(
+    "carries the review decision '%s' from a scheduled email through two ticks",
+    async (decision) => {
+      const fixture = await createMutableAnnualReturnFixture({ sequence: 55 });
+      const rollback = new Error("isolated pilot rehearsal");
+      await expect(
+        sqlForTests().begin(async (tx) => {
+          const annual = createAnnualReturnRepository({
+            sql: tx,
+            reminderChannels: { email: true, whatsapp: false },
+          });
+          await tx`insert into company_contacts(company_id,name,role,email,is_primary) values(${fixture.companyId},'Test client','Director','pilot@example.test',true)`;
+          // Dispatch and scan claims are database-wide. Isolate this row inside the rollback.
+          await tx`update notification_outbox set next_attempt_at=now()+interval '1 day' where status in ('pending','failed')`;
+          await tx`update document_scan_jobs set next_attempt_at=now()+interval '1 day' where status='pending'`;
+          await annual.evaluateReminders("2026-07-13");
+          const [queued] = await tx<
+            { id: string; body: string }[]
+          >`select id,payload->>'body' as body from notification_outbox where company_id=${fixture.companyId}`;
+          const protectedUrl = new URL(queued.body.match(/https:\/\/[^\s]+/)![0]);
+          const caseId = protectedUrl.searchParams.get("caseId")!;
+          expect(caseId).toBe(fixture.caseId);
+          const clock = new Date(Date.now() + 60_000).toISOString();
+          const dispatcher = createNotificationDispatcher(
+            notificationOutbox.createNotificationOutboxRepository({ sql: tx }),
+            {
+              dispatch: async (message) => {
+                expect(message.id).toBe(queued.id);
+                return { delivery: "provider", providerMessageId: "test-provider-reference" };
+              },
+            },
+            { recheckChase: ({ id }) => annual.recheckAnnualReturnReminderForDispatch(id) },
+          );
+          expect(await dispatcher.dispatchDue(clock, 1)).toMatchObject({ sent: 1 });
+          const [accepted] = await tx<
+            { provider_id: string }[]
+          >`select metadata->>'providerMessageId' as provider_id from timeline_events where case_id=${caseId} and event_type='annual_return_reminder_sent' and metadata->>'outboxId'=${queued.id}`;
+          expect(accepted.provider_id).toBe("test-provider-reference");
+          const portal = (companyId: string) =>
+            getClientPortalCaseForActor(
+              { caseId },
+              { repository: annual, listCompanyIds: async () => [companyId] },
+            );
+          expect(await portal(crypto.randomUUID())).toBeNull();
+          const filing = await portal(fixture.companyId);
+          expect(filing?.checklist).toHaveLength(1);
+          const documentBytes = new Uint8Array(englishPdf());
+          const checksum = createHash("sha256").update(documentBytes).digest("hex");
+          const docs = createDocumentRepository({ sql: tx });
+          const metadata = {
+            objectKey: `documents/${crypto.randomUUID()}`,
+            checksum,
+            sizeBytes: documentBytes.length,
+            contentType: "application/pdf",
+          };
+          const intent = await docs.createUploadIntent({
+            ...metadata,
+            companyId: fixture.companyId,
+            caseId,
+            checklistItemId: filing!.checklist[0].id,
+            requestedByAuthUserId: "test-pilot",
+            category: "registry",
+            fileName: "sample.pdf",
+            expectedSizeBytes: documentBytes.length,
+            expiresAt: new Date(Date.now() + 900_000).toISOString(),
+          });
+          const doc = await docs.finalizeUploadIntent({
+            intentId: intent.id,
+            uploadedBy: null,
+            source: "client",
+          });
+          expect((await portal(fixture.companyId))?.checklist[0].status).toBe("Received");
+          const storage = {
+            head: async () => metadata,
+            get: async () => ({ ...metadata, body: documentBytes.slice().buffer }),
+            put: vi.fn(),
+            delete: vi.fn(),
+          };
+          const scanner = createLiveDocumentScanner({
+            storage,
+            config: { endpoint: "https://scanner.example.test/scan", apiKey: "fixture" },
+            fetchImpl: async (_url, request) => {
+              expect(new Uint8Array(request!.body as ArrayBuffer)).toEqual(documentBytes);
+              return Response.json({ verdict: "clean", reference: "test-scan-reference" });
+            },
+          });
+          expect(
+            await drainDocumentScanJobs(
+              { now: clock, limit: 1 },
+              {
+                jobs: createDocumentScanJobRepository({ sql: tx }),
+                documents: docs,
+                storage,
+                scanner,
+              },
+            ),
+          ).toMatchObject({ claimed: 1, clean: 1 });
+          const reviewed = await createAnnualReturnEvidenceService({ sql: tx }).reviewEvidence({
+            caseId,
+            checklistItemId: fixture.checklistItemId,
+            documentId: doc.id,
+            expectedDocumentVersionId: doc.currentVersionId!,
+            actorId: USER_AMY_ID,
+            decision,
+            reason: decision === "rejected" ? "Please upload the signed copy." : undefined,
+          });
+          expect(reviewed.document.reviewedVersionId).toBe(doc.currentVersionId);
+          const status = decision === "verified" ? "Verified" : "Rejected";
+          expect(
+            await tx`select status,document_id from annual_return_checklist_items where id=${fixture.checklistItemId}`,
+          ).toEqual([{ status, document_id: doc.id }]);
+          expect((await portal(fixture.companyId))?.checklist[0].status).toBe(status);
+          const businessDate = "2026-08-05";
+          const { annual: candidates } = await createReminderPreviewRepository({
+            sql: tx,
+          }).loadCandidates({
+            businessDate,
+            scope: { annualFilters: { companyIds: [fixture.companyId] }, companyTeamId: null },
+          });
+          const preview = buildReminderPreview({
+            businessDate,
+            candidates,
+            channels: { email: true, whatsapp: false },
+            portalOriginAvailable: true,
+          });
+          const eligible = preview.rows.some(
+            (row) => row.referenceId === caseId && row.status === "eligible",
+          );
+          expect(eligible).toBe(decision === "rejected");
+          await annual.evaluateReminders(businessDate);
+          const next =
+            await tx`select payload->'outstandingItemIds' as items from notification_outbox where company_id=${fixture.companyId} and id <> ${queued.id}`;
+          expect(next).toEqual(
+            decision === "rejected" ? [{ items: [fixture.checklistItemId] }] : [],
+          );
+          expect((await annual.getCase(caseId))?.remindersSent).toBe(1);
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
 
   it(
     "enqueues the milestone on the Hong Kong day of an overnight cron instant",
@@ -2205,14 +2364,14 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
       ]);
 
       const updatedCase = await repository.getCase(fixture.caseId);
-      expect(updatedCase?.remindersSent).toBe(1);
-      expect(updatedCase?.currentStatus).toBe("Client reminder sent");
+      expect(updatedCase?.remindersSent).toBe(0);
+      expect(updatedCase?.currentStatus).toBe("Upcoming");
 
       const timelineRows = await sql<{ event_type: string; actor_type: string }[]>`
         select event_type, actor_type from timeline_events where case_id = ${fixture.caseId}
       `;
       expect(timelineRows).toEqual([
-        { event_type: "annual_return_reminder_sent", actor_type: "system" },
+        { event_type: "annual_return_reminder_queued", actor_type: "system" },
       ]);
     },
     INTEGRATION_TEST_TIMEOUT_MS,
@@ -2228,8 +2387,12 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
       const repository = repositoryFor("2026-07-13");
-
-      await repository.evaluateReminders();
+      const secondConnection = repositoryFor("2026-07-13");
+      const overlapping = await Promise.all([
+        repository.evaluateReminders(),
+        secondConnection.evaluateReminders(),
+      ]);
+      expect(overlapping.reduce((sum, result) => sum + result.sent, 0)).toBe(1);
       const secondResult = await repository.evaluateReminders();
 
       // Nothing anywhere in the book is sent a second time. This is the
@@ -2256,7 +2419,32 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         select id from notification_outbox where company_id = ${fixture.companyId}
       `;
       expect(outboxRows).toHaveLength(1);
-      expect((await repository.getCase(fixture.caseId))?.remindersSent).toBe(1);
+      expect((await repository.getCase(fixture.caseId))?.remindersSent).toBe(0);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "retries the same email milestone after the portal origin is corrected",
+    async () => {
+      const fixture = await createMutableAnnualReturnFixture({ sequence: 56 });
+      const sql = sqlForTests();
+      await sql`insert into company_contacts(company_id,name,role,email,is_primary) values(${fixture.companyId},'Portal contact','Director','origin@example.test',true)`;
+      const repository = repositoryFor("2026-07-13");
+      vi.stubEnv("APP_BASE_URL", "http://example.test");
+      vi.stubEnv("VERCEL_ENV", "preview");
+      await repository.evaluateReminders();
+      expect(
+        await sql`select milestone from annual_return_reminder_events where case_id=${fixture.caseId}`,
+      ).toHaveLength(0);
+      expect(
+        await sql`select id from timeline_events where case_id=${fixture.caseId} and metadata->>'reason'='no_portal_origin'`,
+      ).toHaveLength(1);
+      vi.stubEnv("APP_BASE_URL", "https://filings.example.test");
+      await repository.evaluateReminders();
+      expect(
+        await sql`select id from notification_outbox where company_id=${fixture.companyId}`,
+      ).toHaveLength(1);
     },
     INTEGRATION_TEST_TIMEOUT_MS,
   );
@@ -2278,6 +2466,32 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         select channel, recipient from notification_outbox where company_id = ${fixture.companyId}
       `;
       expect(outboxRows).toEqual([{ channel: "email", recipient: "ada@example.test" }]);
+      const [queued] = await sql<
+        { id: string; body: string }[]
+      >`select id,payload->>'body' as body from notification_outbox where company_id=${fixture.companyId}`;
+      expect(queued.body).toContain(`https://filings.example.test/portal?caseId=${fixture.caseId}`);
+      expect(await repository.recheckAnnualReturnReminderForDispatch(queued.id)).toEqual({
+        applies: true,
+      });
+      await sql`update company_contacts set email='corrected@example.test' where company_id=${fixture.companyId} and is_primary`;
+      expect(await repository.recheckAnnualReturnReminderForDispatch(queued.id)).toMatchObject({
+        applies: false,
+      });
+      await sql`update company_contacts set email='ada@example.test' where company_id=${fixture.companyId} and is_primary`;
+      await sql`update annual_return_checklist_items set status='Received' where id=${fixture.checklistItemId}`;
+      expect(await repository.recheckAnnualReturnReminderForDispatch(queued.id)).toMatchObject({
+        applies: false,
+      });
+      await sql`update notification_outbox set status='cancelled', last_error_code='chase_no_longer_applies' where id=${queued.id}`;
+      await repository.reconcileFailedReminders("2026-07-13");
+      await repository.reconcileFailedReminders("2026-07-13");
+      const settled = await sql<{ event_type: string }[]>`
+        select event_type from timeline_events where case_id=${fixture.caseId} and metadata->>'outboxId'=${queued.id}
+        order by event_type`;
+      expect(settled.map((event) => event.event_type)).toEqual([
+        "annual_return_reminder_queued",
+        "annual_return_reminder_superseded",
+      ]);
     },
     INTEGRATION_TEST_TIMEOUT_MS,
   );
@@ -2363,7 +2577,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
       const claimed = await sql<{ reminders_sent: number; current_status: string }[]>`
         select reminders_sent, current_status from annual_return_cases where id = ${fixture.caseId}
       `;
-      expect(claimed[0].reminders_sent).toBe(1);
+      expect(claimed[0].reminders_sent).toBe(0);
 
       // The dispatcher exhausts the attempt budget; the client has nothing.
       await sql`
@@ -2377,7 +2591,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
       const after = await sql<{ reminders_sent: number; current_status: string }[]>`
         select reminders_sent, current_status from annual_return_cases where id = ${fixture.caseId}
       `;
-      expect(after[0].reminders_sent).toBe(claimed[0].reminders_sent - 1);
+      expect(after[0].reminders_sent).toBe(claimed[0].reminders_sent);
       expect(after[0].current_status).toBe("Upcoming");
 
       const failures = await sql<{ id: string }[]>`
@@ -2407,7 +2621,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
     async () => {
       const fixture = await createMutableAnnualReturnFixture({ sequence: 33 });
       const sql = sqlForTests();
-      const repository = repositoryFor("2026-07-13");
+      const repository = repositoryFor("2026-07-13", { whatsapp: false, email: true });
 
       // No contact on file yet.
       await repository.evaluateReminders();
@@ -2423,8 +2637,8 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
       await repository.evaluateReminders();
 
       expect(
-        await sql`select id from notification_outbox where company_id = ${fixture.companyId}`,
-      ).toHaveLength(1);
+        await sql`select channel, recipient from notification_outbox where company_id = ${fixture.companyId}`,
+      ).toEqual([{ channel: "email", recipient: "ada@example.test" }]);
 
       // The skip was recorded once, not on every one of those sweeps.
       const skips = await sql<{ id: string }[]>`

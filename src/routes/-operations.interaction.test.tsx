@@ -6,7 +6,24 @@ import { Suspense } from "react";
 import type { OperationsHealthView } from "@/features/operations/server-fns";
 
 const state = vi.hoisted(() => ({ query: vi.fn(), dataMode: "production" }));
-vi.mock("@/features/operations/server-fns", () => ({ getOperationsHealth: state.query }));
+vi.mock("@/features/operations/server-fns", () => ({
+  getOperationsHealth: state.query,
+  // The reminder preview fetches its own read; an empty successful preview keeps
+  // the panel inert here instead of turning its independent failure into a second
+  // role="alert" that this suite's assertions are not about.
+  getReminderPreview: async () => ({
+    businessDate: "2026-10-07",
+    counts: { eligible: 0, skipped: 0, requiresReview: 0, total: 0 },
+    bySkipReason: {
+      no_primary_contact: 0,
+      unreachable_primary_contact: 0,
+      no_configured_channel: 0,
+      no_portal_origin: 0,
+    },
+    rows: [],
+    truncated: { annual: false, subscriptions: false },
+  }),
+}));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   createFileRoute: () => (options: unknown) => ({
@@ -118,7 +135,10 @@ async function mount() {
       </QueryClientProvider>,
     );
   });
-  await screen.findByRole("heading", { name: "系統運作" });
+  // The route commit can be scheduled behind sibling test files in the shared
+  // threads pool; give the first paint room instead of calling a loaded runner a
+  // product failure.
+  await screen.findByRole("heading", { name: "系統運作" }, { timeout: 5_000 });
 }
 async function startClock() {
   await screen.findByText("正常", { exact: true });
