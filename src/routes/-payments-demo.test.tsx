@@ -3,6 +3,7 @@ import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/rea
 import { createElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { getAnnualReturnCaseById } from "@/lib/annual-return-store";
 import { formatDate } from "@/lib/format-date";
 
 vi.mock("../styles.css?url", () => ({ default: "/styles.css" }));
@@ -34,8 +35,9 @@ describe("demo payments board", () => {
   it("formats due dates for people rather than printing ISO strings", async () => {
     const html = await renderPayments();
 
-    expect(html).toContain(`到期日 ${formatDate("2026-06-10")}`);
-    expect(html).not.toMatch(/\| 2026-\d\d-\d\d/);
+    const dueDate = getAnnualReturnCaseById("ar-crestview")!.dueDate;
+    expect(html).toContain(`到期日 ${formatDate(dueDate)}`);
+    expect(html).not.toMatch(/\| \d{4}-\d\d-\d\d/);
   });
 
   it("explains a closed case instead of showing a dead button beside '等待證明'", async () => {

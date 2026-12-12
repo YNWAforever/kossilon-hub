@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { clients, findEnquiryForClient } from "./app-data";
+import { demoDate } from "./demo-calendar";
 import { hongKongBusinessDate } from "./hong-kong-time";
 
 export type AnnualReturnStatus =
@@ -341,7 +342,7 @@ function buildCaseFromClient(clientId: string, owner: string): AnnualReturnCase 
     submission:
       client.status === "Filed"
         ? {
-            reference: `NAR1-${client.annualReturnCaseId.toUpperCase()}-2026`,
+            reference: `NAR1-${client.annualReturnCaseId.toUpperCase()}-${client.dueDate.slice(0, 4)}`,
             submittedAt: `${client.dueDate}T10:00:00.000Z`,
             submittedBy: owner,
           }
@@ -349,7 +350,7 @@ function buildCaseFromClient(clientId: string, owner: string): AnnualReturnCase 
     receipt:
       client.status === "Filed"
         ? {
-            receiptNumber: `CR-${client.annualReturnCaseId.toUpperCase()}-2026`,
+            receiptNumber: `CR-${client.annualReturnCaseId.toUpperCase()}-${client.dueDate.slice(0, 4)}`,
             acceptedAt: `${client.dueDate}T16:00:00.000Z`,
             acceptedBy: owner,
           }
@@ -379,8 +380,8 @@ const seedAnnualReturnCases: AnnualReturnCase[] = [
     contactName: "Samuel Cheng",
     phone: "+852 9555 1122",
     owner: "Calvin Ho",
-    basisDate: "2026-05-01",
-    dueDate: "2026-06-10",
+    basisDate: demoDate(-43),
+    dueDate: demoDate(-3),
     status: "waiting-documents",
     documents: [
       { id: "signed-nar1", label: "Signed NAR1", received: false, required: true },
@@ -410,7 +411,7 @@ const seedAnnualReturnCases: AnnualReturnCase[] = [
         id: "timeline-ar-crestview-seed",
         label: "Case seeded",
         detail: "Overdue case awaiting missing signed NAR1 and payment.",
-        createdAt: "2026-06-11T09:00:00.000Z",
+        createdAt: `${demoDate(-2)}T09:00:00.000Z`,
       },
     ],
   },
@@ -422,8 +423,8 @@ const seedAnnualReturnCases: AnnualReturnCase[] = [
     contactName: "Joanna Poon",
     phone: "+852 9333 2211",
     owner: "Iris Wong",
-    basisDate: "2026-06-04",
-    dueDate: "2026-07-15",
+    basisDate: demoDate(-36),
+    dueDate: demoDate(5),
     status: "waiting-documents",
     documents: [
       { id: "signed-nar1", label: "Signed NAR1", received: false, required: true },
@@ -453,7 +454,7 @@ const seedAnnualReturnCases: AnnualReturnCase[] = [
         id: "timeline-ar-delta-seed",
         label: "Case seeded",
         detail: "Due-soon case blocked by documents, payment, and review.",
-        createdAt: "2026-07-01T09:00:00.000Z",
+        createdAt: `${demoDate(-9)}T09:00:00.000Z`,
       },
     ],
   },

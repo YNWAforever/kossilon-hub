@@ -26,6 +26,52 @@ function fillRequiredFields() {
 }
 
 describe("RequestAccessForm", () => {
+  it("passes the chosen pilot workflow and note to the existing review queue", async () => {
+    submitRequestAccessRequest.mockResolvedValue({ ok: true, duplicate: false });
+    render(<RequestAccessForm locale="zh-HK" pilot />);
+    fillRequiredFields();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "documents" } });
+    fireEvent.change(screen.getByLabelText("其他補充（選填）"), {
+      target: { value: "需要兩位同事覆核" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "送出申請" }));
+    await screen.findByText("已收到申請");
+    expect(submitRequestAccessRequest).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        message: "試行查詢 · 文件追收\n需要兩位同事覆核",
+        consent: true,
+      }),
+    });
+    expect(screen.getByRole("status").textContent).toContain("試行範圍");
+  });
+
+  it("labels a pilot without a selected goal, fits the note limit and keeps it on retry", async () => {
+    submitRequestAccessRequest
+      .mockResolvedValueOnce({ ok: false, code: "error" })
+      .mockResolvedValueOnce({ ok: true, duplicate: true });
+    render(<RequestAccessForm locale="en" pilot />);
+    for (const [label, value] of [
+      ["Name", "Tester"],
+      ["Work email", "pilot@example.test"],
+      ["Firm", "Test firm"],
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    const note = screen.getByLabelText("Anything else? (optional)") as HTMLTextAreaElement;
+    const message = "a".repeat(note.maxLength);
+    fireEvent.change(note, { target: { value: message } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    const send = screen.getByRole("button", { name: "Send request" });
+    fireEvent.click(send);
+    await screen.findByRole("alert");
+    expect(note.value).toBe(message);
+    fireEvent.click(send);
+    expect((await screen.findByRole("status")).textContent).toContain("already a pending request");
+    const savedNote = submitRequestAccessRequest.mock.calls[1][0].data.message;
+    expect(savedNote).toBe("試行查詢\n" + message);
+    expect(savedNote.length).toBeLessThanOrEqual(2000);
+  });
+
   it("submits the normalized request and confirms", async () => {
     submitRequestAccessRequest.mockResolvedValue({ ok: true, duplicate: false });
     render(<RequestAccessForm locale="zh-HK" />);
@@ -37,6 +83,7 @@ describe("RequestAccessForm", () => {
     expect(submitRequestAccessRequest).toHaveBeenCalledWith({
       data: expect.objectContaining({
         name: "Amy Chan",
+        message: "",
         email: "amy@example.test",
         firm: "Example Secretarial Ltd",
         consent: true,
@@ -78,6 +125,7 @@ describe("RequestAccessForm", () => {
     render(<RequestAccessForm locale="en" />);
 
     expect(screen.getByLabelText("Name")).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.getByLabelText("Work email")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send request" })).toBeTruthy();
   });

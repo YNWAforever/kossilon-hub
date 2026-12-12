@@ -1,4 +1,5 @@
 import { ArrowRight, Check, Files, Layers3, ShieldCheck } from "lucide-react";
+import { pilotRequestPath } from "@/features/onboarding/pilot";
 import { currentDataMode } from "@/features/runtime/data-mode";
 import { DEMO_ORIGIN, PRODUCTION_ORIGIN } from "@/features/runtime/public-origins";
 import { marketingCopy, type MarketingLocale } from "./content";
@@ -10,17 +11,18 @@ export function MarketingPage({ locale }: { locale: MarketingLocale }) {
   const demo = currentDataMode() === "demo";
   const home = locale === "en" ? "/en" : "/";
   const loginHref = locale === "en" ? "/en/login" : "/login";
-  const requestAccessPath = locale === "en" ? "/en/request-access" : "/request-access";
+  const requestAccessPath = pilotRequestPath(locale);
   const requestAccessHref = demo ? `${PRODUCTION_ORIGIN}${requestAccessPath}` : requestAccessPath;
+  const demoHref = demo ? loginHref : `${DEMO_ORIGIN}${loginHref}`;
   const demoLabel = locale === "en" ? "Try the demo" : "試用示範";
   const nav = sections.map((section, i) => (
     <a key={section} href={`#${section}`}>
       {copy.nav[i]}
     </a>
   ));
-  const cta = (
-    <a className="comsec-button" href={loginHref}>
-      {demo ? demoLabel : copy.login} <ArrowRight size={18} aria-hidden="true" />
+  const requestButton = (
+    <a className="comsec-button" href={requestAccessHref}>
+      {copy.requestAccess} <ArrowRight size={18} aria-hidden="true" />
     </a>
   );
 
@@ -50,7 +52,7 @@ export function MarketingPage({ locale }: { locale: MarketingLocale }) {
               {locale === "en" ? "繁體中文" : "EN"}
             </a>
             <a className="comsec-nav-login" href={loginHref}>
-              {locale === "en" ? "Log in" : "登入"}
+              {demo ? (locale === "en" ? "Demo" : "示範") : locale === "en" ? "Log in" : "登入"}
               <ArrowRight size={15} aria-hidden="true" />
             </a>
             <details className="comsec-mobile-menu">
@@ -76,19 +78,12 @@ export function MarketingPage({ locale }: { locale: MarketingLocale }) {
             <h1>{copy.headline}</h1>
             <p className="comsec-intro">{copy.intro}</p>
             <div className="comsec-hero-actions">
-              {cta}
+              <a className="comsec-button" href={demoHref}>
+                {demoLabel}
+                <ArrowRight size={18} aria-hidden="true" />
+              </a>
               <a className="comsec-text-link" href={requestAccessHref}>
                 {copy.requestAccess}
-                <ArrowRight size={17} aria-hidden="true" />
-              </a>
-              {!demo && (
-                <a className="comsec-text-link" href={`${DEMO_ORIGIN}${loginHref}`}>
-                  {demoLabel}
-                  <ArrowRight size={17} aria-hidden="true" />
-                </a>
-              )}
-              <a className="comsec-text-link" href="#workflow">
-                {copy.secondary}
                 <ArrowRight size={17} aria-hidden="true" />
               </a>
             </div>
@@ -209,8 +204,8 @@ export function MarketingPage({ locale }: { locale: MarketingLocale }) {
             <h2>{copy.pricingTitle}</h2>
             <p>{copy.pricingText}</p>
           </div>
-          <div className="comsec-price">
-            <strong>TBC</strong>
+          <div className="comsec-pilot-actions">
+            {requestButton}
             <span>{copy.pricingStatus}</span>
           </div>
         </section>
@@ -241,7 +236,7 @@ export function MarketingPage({ locale }: { locale: MarketingLocale }) {
               <h2>{copy.closingTitle}</h2>
               <p>{copy.closingText}</p>
             </div>
-            {cta}
+            {requestButton}
           </div>
         </section>
       </main>
@@ -257,7 +252,7 @@ export function MarketingPage({ locale }: { locale: MarketingLocale }) {
             </div>
             <nav aria-label={locale === "en" ? "Footer" : "頁尾導覽"}>
               {nav}
-              <a href={loginHref}>{copy.login}</a>
+              <a href={loginHref}>{demo ? demoLabel : copy.login}</a>
               <a href={requestAccessHref}>{copy.requestAccess}</a>
             </nav>
           </div>
