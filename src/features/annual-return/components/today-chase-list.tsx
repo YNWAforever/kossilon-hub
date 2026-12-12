@@ -126,7 +126,7 @@ export function TodayChaseList({
           )}
         </div>
       )}
-      <ul className="divide-y">
+      <ul aria-label="周年申報追件" className="divide-y">
         {rows.map((row) => {
           const decision = decisions.get(row.caseId);
           const { icon: Icon, text, tone } = reminderLabel(decision);
