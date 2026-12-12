@@ -140,12 +140,12 @@ Roll back the **deployment**, not the data: this schema is forward-only and addi
 Adding an unapplied migration to `EXPECTED_MIGRATIONS` stopped the maintenance tick with 503 for ~65 minutes: the
 schema guard refuses to run when the expected ledger is ahead of the database. Forward migrations must stay in
 `db/pending-migrations/` until the apply operation moves them into `db/migrations/` together with `schema.sql` and the
-expected ledger.
+expected ledger. Release #250 makes `0086` optional in the schema gate. Before applying `0086` to the historical database, verify the deployed revision also contains #252, which supports its dated legacy reminder events. Follow the [historical migration procedure](migration-0086-historical-transaction.md).
 
-## What this runbook cannot tell you yet
+## Outstanding hosted acceptance evidence
 
-- Object-storage restore and DB/R2 pairing — never exercised (the Postgres restore-branch drill passed 2026-11-10).
-- Provider deliveries (Resend email, WOZTELL WhatsApp, scanner, AI) — no approved provider accounts.
+- Recover a document and its matching database version from a hosted backup into isolated targets. The Postgres restore-branch drill passed on 10 November 2026.
+- Confirm receipt of the scheduled email with the nominated pilot recipient. Obtain a verdict from the approved scanner on the uploaded version. The last audited production tick resolved the email configuration and claimed zero messages.
 - Authenticated UAT outcomes and role/session isolation — needs invited accounts.
 - Representative performance past 200 cases / 10k work items on production data.
 

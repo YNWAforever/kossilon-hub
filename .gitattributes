@@ -1,0 +1,4 @@
+# Release checks hash these files as reviewed, including line endings.
+scripts/audit-app-role-inventory.sql text eol=lf
+db/migrations/0086_subscription_reminder_periods.sql text eol=lf
+docs/releases/2026-12-02-forward-0086-historical.sql text eol=lf

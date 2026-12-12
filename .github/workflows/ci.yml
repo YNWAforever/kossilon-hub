@@ -102,6 +102,14 @@ jobs:
       - name: Seed reference data
         run: bun scripts/db-seed-annual-return.ts
 
+      - name: Rehearse renewal history and the historical 0086 transition
+        env:
+          REHEARSAL_DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: |
+          node --experimental-strip-types scripts/prepare-forward-migration-0086.ts --check
+          node scripts/rehearse-migration-0086.mjs
+          node --experimental-strip-types scripts/rehearse-migration-0086-forward.ts
+
       - name: Lint
         run: npm run lint
 
@@ -151,15 +159,56 @@ jobs:
           grep -q 'hooks.hook("cloudflare:scheduled"' .output/server/index.mjs \
             || { echo "cloudflare:scheduled hook missing from the built Worker"; exit 1; }
 
-  # Preserve the existing required-check name. Any failed, cancelled or skipped
-  # runtime leg must keep this check red; neither leg is optional coverage.
+  historical-reminder-layout:
+    name: PostgreSQL 18 historical reminder layout
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local_history_fixture
+          POSTGRES_DB: historical_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:local_history_fixture@localhost:5432/historical_test
+      TEST_DATABASE_URL: postgres://postgres:local_history_fixture@localhost:5432/historical_test
+      REHEARSAL_DATABASE_URL: postgres://postgres:local_history_fixture@localhost:5432/historical_test
+      DATABASE_SSL: disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - name: Verify historical schema and compatibility reminders
+        run: |
+          bun scripts/db-migrate.ts
+          bun scripts/db-seed-annual-return.ts
+          node scripts/rehearse-migration-0086-forward.ts
+          node scripts/fixtures/historical-reminder-layout.ts
+          npm run test -- src/features/service-subscriptions/repository.test.ts
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f docs/releases/2026-12-02-forward-0086-historical.sql
+          npm run test -- src/features/service-subscriptions/repository.test.ts
+
+  # Preserve the existing required release check.
   verify:
-    needs: verify-runtime
+    needs: [verify-runtime, historical-reminder-layout]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require both Node runtime legs
+      - name: Require both runtimes and the historical reminder layout
         env:
           RUNTIME_RESULT: ${{ needs.verify-runtime.result }}
-        run: test "$RUNTIME_RESULT" = success
+          HISTORICAL_RESULT: ${{ needs.historical-reminder-layout.result }}
+        run: |
+          test "$RUNTIME_RESULT" = success
+          test "$HISTORICAL_RESULT" = success
