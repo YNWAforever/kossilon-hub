@@ -6,6 +6,7 @@ import { caseScopeSql } from "@/features/annual-return/case-scope";
 import type { CaseFilters } from "@/features/annual-return/repository";
 import { REMINDER_MILESTONES, type ReminderMilestone } from "@/lib/reminder-cadence";
 import type { ChecklistStatus } from "@/features/annual-return/types";
+import type { TodayCandidateRead } from "./today-reminders";
 
 import type {
   AnnualReminderPreviewCandidate,
@@ -45,6 +46,7 @@ const CHECKLIST_STATUSES: readonly ChecklistStatus[] = [
 
 type AnnualCaseRow = {
   case_id: string;
+  historical: boolean;
   company_id: string;
   company_name: string;
   filing_due_date: string;
@@ -75,6 +77,7 @@ export type ReminderPreviewScope = {
 };
 
 export type ReminderPreviewRepository = {
+  loadAnnualPage: TodayCandidateRead;
   loadCandidates(input: { businessDate: string; scope: ReminderPreviewScope }): Promise<{
     annual: AnnualReminderPreviewCandidate[];
     subscriptions: SubscriptionReminderPreviewCandidate[];
@@ -90,12 +93,18 @@ export function createReminderPreviewRepository(
 ): ReminderPreviewRepository {
   const sql = options.sql ?? getSqlClient();
 
-  return {
-    async loadCandidates({ businessDate, scope }) {
-      const [annualRows, subscriptionRows] = await Promise.all([
-        sql<AnnualCaseRow[]>`
+  // Today needs a positive exclusion for reviewed imports. Operations only
+  // considers live candidates. Both use the same permissions and calendar.
+  function readAnnualRows(
+    businessDate: string,
+    filters: CaseFilters,
+    limit: number,
+    includeHistorical: boolean,
+  ) {
+    return sql<AnnualCaseRow[]>`
           select
             arc.id::text as case_id,
+            coalesce(arc.import_origin, 'client') = 'historical' as historical,
             arc.company_id::text as company_id,
             c.company_name,
             arc.filing_due_date::text as filing_due_date,
@@ -121,21 +130,32 @@ export function createReminderPreviewRepository(
             where company_id = arc.company_id and is_primary = true
             limit 1
           ) contact on true
-          -- Mirrors evaluateReminders' candidate query exactly: the same
-          -- origin and import-origin gates (a reviewed migration import is not
-          -- a live client), the same unlocked/uncompleted window, the same live
-          -- statuses and the same 30-day horizon. A preview that scans a wider
-          -- set would invent work the sweep will not do.
           where c.data_origin = 'client'
-            and coalesce(arc.import_origin, 'client') = 'client'
+            and (${includeHistorical} or coalesce(arc.import_origin, 'client') = 'client')
             and arc.locked_at is null
             and arc.completed_at is null
             and arc.current_status not in ('Filed', 'Completed')
             and arc.filing_due_date <= (${businessDate}::date + 30)
-            and (${caseScopeSql(sql, scope.annualFilters, businessDate)})
+            and (${caseScopeSql(sql, filters, businessDate)})
           order by arc.filing_due_date, c.company_name, arc.id
-          limit ${REMINDER_PREVIEW_SCAN_LIMIT + 1}
-        `,
+          limit ${limit}
+        `;
+  }
+
+  return {
+    async loadAnnualPage({ businessDate, filters }) {
+      if (!filters.caseIds.length || filters.caseIds.length > 50)
+        throw new Error("Invalid reminder page size");
+      const rows = await readAnnualRows(businessDate, filters, filters.caseIds.length, true);
+      return rows.map((row) =>
+        row.historical
+          ? { kind: "historical" as const, referenceId: row.case_id }
+          : toAnnualCandidate(row),
+      );
+    },
+    async loadCandidates({ businessDate, scope }) {
+      const [annualRows, subscriptionRows] = await Promise.all([
+        readAnnualRows(businessDate, scope.annualFilters, REMINDER_PREVIEW_SCAN_LIMIT + 1, false),
         sql<SubscriptionRow[]>`
           select
             ss.id::text as subscription_id,
