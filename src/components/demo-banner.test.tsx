@@ -14,5 +14,8 @@ describe("DemoBanner", () => {
     expect(screen.getByText("示範模式")).toBeTruthy();
     expect(screen.getByText(/所有資料為模擬，操作不會儲存/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "產品介紹" }).getAttribute("href")).toBe("/");
+    expect(screen.getByRole("link", { name: "申請試行開通" }).getAttribute("href")).toBe(
+      "https://kossilon-hub.vercel.app/request-access?intent=pilot",
+    );
   });
 });

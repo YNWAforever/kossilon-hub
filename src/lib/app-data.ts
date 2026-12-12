@@ -1,3 +1,5 @@
+import { demoDate } from "./demo-calendar";
+
 export type EnquiryIntent =
   | "Annual Return"
   | "Incorporation"
@@ -107,8 +109,8 @@ export const clients: ClientCase[] = [
     phone: "+852 9123 4567",
     status: "Waiting documents",
     annualReturnCaseId: "ar-aurora",
-    dueDate: "2026-08-12",
-    basisDate: "2026-07-15",
+    dueDate: demoDate(24),
+    basisDate: demoDate(-4),
     missingDocs: ["Signed NAR1", "Updated significant controller register"],
     paymentStatus: "Pending",
     checklistTemplateId: "tpl-annual-return",
@@ -120,8 +122,8 @@ export const clients: ClientCase[] = [
     phone: "+852 9011 2200",
     status: "Ready to file",
     annualReturnCaseId: "ar-harbour",
-    dueDate: "2026-07-29",
-    basisDate: "2026-07-01",
+    dueDate: demoDate(10),
+    basisDate: demoDate(-18),
     missingDocs: [],
     paymentStatus: "Paid",
     checklistTemplateId: "tpl-annual-return",
@@ -133,8 +135,8 @@ export const clients: ClientCase[] = [
     phone: "+852 6888 3344",
     status: "Filed",
     annualReturnCaseId: "ar-summit",
-    dueDate: "2026-06-20",
-    basisDate: "2026-05-23",
+    dueDate: demoDate(-20),
+    basisDate: demoDate(-48),
     missingDocs: [],
     paymentStatus: "Paid",
     checklistTemplateId: "tpl-annual-return",

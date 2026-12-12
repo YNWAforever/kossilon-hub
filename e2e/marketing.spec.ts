@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("anonymous marketing has server-rendered content, locales, working navigation and login CTA", async ({
+test("anonymous marketing has server-rendered content, locales, working navigation and pilot links", async ({
   page,
   request,
 }, info) => {
@@ -17,8 +17,8 @@ test("anonymous marketing has server-rendered content, locales, working navigati
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-HK");
   await expect(page).toHaveTitle(/ComSec OS/);
   await expect(
-    page.locator(".comsec-hero-actions").getByRole("link", { name: "申請開通" }),
-  ).toHaveAttribute("href", "https://kossilon-hub.vercel.app/request-access");
+    page.locator(".comsec-hero-actions").getByRole("link", { name: "申請試行開通" }),
+  ).toHaveAttribute("href", "https://kossilon-hub.vercel.app/request-access?intent=pilot");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "讓每一宗公司秘書工作，都有清晰下一步。",
   );
@@ -29,11 +29,14 @@ test("anonymous marketing has server-rendered content, locales, working navigati
   }
   await nav.getByRole("link", { name: "使用流程" }).click();
   await expect(page.locator("#workflow")).toBeInViewport();
-  await expect(page.locator("#pricing")).toContainText("TBC");
+  await expect(
+    page.locator("#pricing").getByRole("link", { name: "申請試行開通" }),
+  ).toHaveAttribute("href", "https://kossilon-hub.vercel.app/request-access?intent=pilot");
   await expect(page.locator("figcaption")).toContainText("合成示意");
   await page.locator("#faq summary").first().click();
   await expect(page.locator("#faq details").first()).toHaveAttribute("open", "");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: info.outputPath("marketing-zh-HK.png"), fullPage: true });
 
   await page.getByRole("link", { name: "EN", exact: true }).click();
@@ -43,9 +46,11 @@ test("anonymous marketing has server-rendered content, locales, working navigati
     "A clear next step for every company secretarial case.",
   );
   await expect(
-    page.locator(".comsec-hero-actions").getByRole("link", { name: "Request access" }),
-  ).toHaveAttribute("href", "https://kossilon-hub.vercel.app/en/request-access");
-  await expect(page.locator("#pricing")).toContainText("TBC");
+    page.locator(".comsec-hero-actions").getByRole("link", { name: "Request pilot access" }),
+  ).toHaveAttribute("href", "https://kossilon-hub.vercel.app/en/request-access?intent=pilot");
+  await expect(
+    page.locator("#pricing").getByRole("link", { name: "Request pilot access" }),
+  ).toHaveAttribute("href", "https://kossilon-hub.vercel.app/en/request-access?intent=pilot");
   await expect(page.locator("figcaption")).toContainText("Synthetic illustration");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const viewport = page.viewportSize()!;
@@ -59,6 +64,7 @@ test("anonymous marketing has server-rendered content, locales, working navigati
     .click();
   await expect(page.locator("#features")).toBeInViewport();
   await page.setViewportSize(viewport);
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: info.outputPath("marketing-en.png"), fullPage: true });
   await page.reload({ waitUntil: "networkidle" });
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
@@ -91,7 +97,7 @@ test("marketing works without JavaScript, including language, FAQ and login link
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await page.locator(".comsec-hero").getByRole("link", { name: "Try the demo" }).click();
     await expect(page).toHaveURL(/\/en\/login$/);
-    await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Choose a demo role" })).toBeVisible();
   } finally {
     await context.close();
   }

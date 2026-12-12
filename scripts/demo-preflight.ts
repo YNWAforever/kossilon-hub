@@ -2,6 +2,7 @@
  * Read-only HTTP checks before a customer demo. Rehearse the browser journey separately.
  * Usage: npm run demo:preflight. DEMO_URL and PROD_URL override the hosts to check.
  */
+import { pilotRequestPath } from "../src/features/onboarding/pilot.ts";
 import { DEMO_ORIGIN, PRODUCTION_ORIGIN } from "../src/features/runtime/public-origins.ts";
 
 const DEMO_URL = process.env.DEMO_URL ?? DEMO_ORIGIN;
@@ -12,21 +13,19 @@ const locales = [
     locale: "zh-HK",
     prefix: "",
     demoLabel: "試用示範",
-    intakeLabel: "申請開通",
-    picker: "示範身份",
-    pickerIntakeLabel: "申請試行開通",
+    intakeLabel: "申請試行開通",
+    picker: "選擇示範身份",
     submit: "送出申請",
   },
   {
     locale: "en",
     prefix: "/en",
     demoLabel: "Try the demo",
-    intakeLabel: "Request access",
-    picker: "Demo identities",
-    pickerIntakeLabel: "Request pilot access",
+    intakeLabel: "Request pilot access",
+    picker: "Choose a demo role",
     submit: "Send request",
   },
-];
+] as const;
 
 let passed = 0;
 let failed = 0;
@@ -58,12 +57,11 @@ async function checkPublicJourney({
   demoLabel,
   intakeLabel,
   picker,
-  pickerIntakeLabel,
   submit,
 }: (typeof locales)[number]) {
   const home = prefix || "/";
   const login = `${prefix}/login`;
-  const intake = `${prefix}/request-access`;
+  const intake = pilotRequestPath(locale);
   const [production, demo, loginPage, intakePage] = await Promise.all([
     get(PROD_URL, home),
     get(DEMO_URL, home),
@@ -74,27 +72,34 @@ async function checkPublicJourney({
     [production, demo, loginPage, intakePage].map((response) => response.text()),
   );
   const productionDemoLink = hasLink(productionHtml, `${DEMO_ORIGIN}${login}`, demoLabel);
+  const productionIntakeLink = hasLink(productionHtml, intake, intakeLabel);
   const demoPickerLink = hasLink(demoHtml, login, demoLabel);
   const demoIntakeLink = hasLink(demoHtml, `${PRODUCTION_ORIGIN}${intake}`, intakeLabel);
-  const pickerIntakeLink = hasLink(loginHtml, `${PRODUCTION_ORIGIN}${intake}`, pickerIntakeLabel);
+  const pickerIntakeLink = hasLink(loginHtml, `${PRODUCTION_ORIGIN}${intake}`, intakeLabel);
   record(
     `${locale} cross-site links`,
     production.ok &&
       demo.ok &&
       productionDemoLink &&
+      productionIntakeLink &&
       demoPickerLink &&
       demoIntakeLink &&
       pickerIntakeLink,
-    `production home → demo picker=${productionDemoLink}, demo home → picker=${demoPickerLink}, demo home and picker → production form=${demoIntakeLink && pickerIntakeLink}`,
+    `production home → demo picker=${productionDemoLink}, production home → pilot=${productionIntakeLink}, demo home → picker=${demoPickerLink}, demo home and picker → production form=${demoIntakeLink && pickerIntakeLink}`,
   );
   const hasPicker =
-    loginHtml.includes(picker) && personas.every((name) => loginHtml.includes(name));
+    loginHtml.includes(picker) &&
+    personas.every((name) => loginHtml.includes(name)) &&
+    !loginHtml.includes('id="login-email"');
   record(
     `${locale} picker`,
     loginPage.ok && hasPicker,
     `status=${loginPage.status} personas=${hasPicker}`,
   );
-  const hasForm = intakeHtml.includes("<form") && intakeHtml.includes(submit);
+  const hasForm =
+    intakeHtml.includes("<form") &&
+    intakeHtml.includes('id="pilot-goal"') &&
+    intakeHtml.includes(submit);
   record(
     `${locale} pilot form`,
     intakePage.ok && hasForm,

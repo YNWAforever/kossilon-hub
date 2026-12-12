@@ -30,7 +30,7 @@ Explain that Amy is using the staff preview. The demo offers three staff persona
 
 Summarise the case the prospect just saw, then ask which filing workflow they would try first with their own team. Capture the integration they would need and who would own the pilot.
 
-Share the [Chinese pilot request form](https://kossilon-hub.vercel.app/request-access) or the [English pilot request form](https://kossilon-hub.vercel.app/en/request-access). Explain who will follow up. For feedback, send the five questions from the [outreach notes](feedback-and-outreach.md) in your same-day email and ask for a reply, which reaches the monitored support inbox.
+Use **申請試行開通** in the demo banner or share the [Chinese pilot request form](https://kossilon-hub.vercel.app/request-access?intent=pilot) or [English pilot request form](https://kossilon-hub.vercel.app/en/request-access?intent=pilot). Ask the prospect to choose a workflow and leave client details out. An administrator can read the goal in the request note and discuss scope before any invitation. See the [feedback questions](feedback-and-outreach.md).
 
 ## Common questions
 

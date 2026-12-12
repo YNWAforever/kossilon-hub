@@ -57,7 +57,7 @@ vi.mock("@/features/auth/auth-context-neon", async (importOriginal) => {
 });
 
 import { routeTree } from "../routeTree.gen";
-import { resetAnnualReturnCasesForTest } from "../lib/annual-return-store";
+import { getAnnualReturnCaseById, resetAnnualReturnCasesForTest } from "../lib/annual-return-store";
 import { resetClientPortalStoreForTest } from "../lib/client-portal-store";
 
 async function renderBoard(pathname: string) {
@@ -78,9 +78,16 @@ describe("demo overdueOnly control", () => {
     resetClientPortalStoreForTest();
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
   it("sets overdueOnly from the checkbox and clears it without selecting 緊急", async () => {
+    // Move past the ready-to-file example's deadline without changing the seed.
+    const due = getAnnualReturnCaseById("ar-harbour")!.dueDate;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${due}T16:00:00Z`));
     const router = await renderBoard("/annual-returns");
 
     expect(screen.getByText("Harbour Pixel Studio Limited")).toBeTruthy();
@@ -90,6 +97,7 @@ describe("demo overdueOnly control", () => {
     // Harbour is ready to file and past its statutory date, so production
     // overdueOnly and the dashboard count include it. Summit is already filed.
     await waitFor(() => expect(screen.queryByText("Summit Bamboo Holdings Limited")).toBeNull());
+    expect(screen.queryByText("Aurora Trading Limited")).toBeNull();
     expect(screen.getByText("Harbour Pixel Studio Limited")).toBeTruthy();
     expect(screen.getByText("Crestview Logistics Limited")).toBeTruthy();
     expect(screen.getByRole("button", { name: "緊急" }).getAttribute("aria-pressed")).toBe("false");
@@ -97,7 +105,8 @@ describe("demo overdueOnly control", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "只顯示已逾期" }));
 
     expect(router.state.location.search).not.toHaveProperty("overdueOnly");
-    await waitFor(() => expect(screen.getByText("Harbour Pixel Studio Limited")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Aurora Trading Limited")).toBeTruthy());
+    expect(screen.getByText("Harbour Pixel Studio Limited")).toBeTruthy();
     expect(screen.getByRole("button", { name: "緊急" }).getAttribute("aria-pressed")).toBe("false");
   });
 });

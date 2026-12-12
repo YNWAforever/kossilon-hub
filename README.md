@@ -8,6 +8,7 @@ document review, payments and SLAs.
 - **Demo:** <https://kossilon-hub-demo.vercel.app> — the read-only **fixture demo**, guarded to the
   demo Vercel project. “Try the demo” → identity picker → simulated data (nothing is saved).
 - **Canonical environment map:** [`docs/runbooks/environments.md`](docs/runbooks/environments.md).
+- **SaaS readiness:** [December 2026 audit and pilot plan](docs/saas-readiness.md).
 
 ## Local development
 
