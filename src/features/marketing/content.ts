@@ -11,7 +11,6 @@ type MarketingCopy = {
   intro: string;
   login: string;
   requestAccess: string;
-  secondary: string;
   footnote: string;
   valuesTitle: string;
   valuesIntro: string;
@@ -48,18 +47,16 @@ type MarketingCopy = {
 
 export const marketingCopy: Record<MarketingLocale, MarketingCopy> = {
   "zh-HK": {
-    nav: ["使用流程", "功能", "方案", "常見問題"],
+    nav: ["使用流程", "功能", "試行計劃", "常見問題"],
     navLabel: "產品導覽",
     menu: "選單",
     skip: "跳至內容",
     eyebrow: "專為香港公司秘書團隊而設",
     headline: "讓每一宗公司秘書工作，都有清晰下一步。",
-    intro:
-      "由周年申報、文件追收到團隊交接，將分散嘅進度放返同一個工作空間。ComSec OS 幫你睇清到期日、負責人同待辦事項，讓團隊有序跟進。",
+    intro: "打開周年申報清單，睇清邊間公司就快到期、仲欠邊份文件，同埋邊位同事負責跟進。",
     login: "登入工作空間",
-    requestAccess: "申請開通",
-    secondary: "睇下點樣運作",
-    footnote: "為已獲授權嘅同事及客戶提供登入入口。方案及收費待公布。",
+    requestAccess: "申請試行開通",
+    footnote: "毋須註冊。示範使用模擬資料，操作不會儲存。",
     valuesTitle: "少啲來回查問，多啲清晰進度。",
     valuesIntro: "每宗案件都有唔同嘅文件、期限同協作需要。先將工作脈絡整理好，再推進下一步。",
     values: [
@@ -107,15 +104,16 @@ export const marketingCopy: Record<MarketingLocale, MarketingCopy> = {
         text: "整理客戶公司、公司註冊及公司變更工作，方便團隊查閱相關紀錄。",
       },
       { title: "文件收集與覆核", text: "集中處理上載、欠件及覆核狀態；文件存取按使用者權限限制。" },
-      { title: "客戶入口", text: "獲授權客戶可於獨立入口查看相關案件及提交文件，減少重複查問。" },
+      { title: "客戶入口", text: "獲授權客戶可以查看自己公司嘅申報進度同待辦事項。" },
       {
         title: "通訊與團隊協作",
         text: "配合負責人分工及跟進紀錄協作。WhatsApp 等整合須完成服務設定，功能以實際啟用狀態為準。",
       },
     ],
-    pricingTitle: "適合你團隊嘅方案，準備中。",
-    pricingText: "方案內容、使用限額及收費仍待確認。此頁未提供即時購買或付款服務。",
-    pricingStatus: "方案及收費待公布",
+    pricingTitle: "由一宗周年申報開始試行",
+    pricingText:
+      "用公司電郵申請，話畀我哋知團隊最想改善邊個步驟。管理員會逐一審核，獲批後你會收到電郵邀請。",
+    pricingStatus: "收費待定，申請毋須付款。",
     faqTitle: "開始之前，你可能想知。",
     faq: [
       {
@@ -124,7 +122,7 @@ export const marketingCopy: Record<MarketingLocale, MarketingCopy> = {
       },
       {
         title: "可以直接註冊或購買嗎？",
-        text: "目前主要入口係登入已獲授權嘅工作空間。方案及收費仍待公布，此頁未提供公開自助購買。",
+        text: "你可以直接試用唯讀示範。正式工作空間只限受邀用戶，管理員會先審核申請。收費待定，暫未開放網上購買。",
       },
       {
         title: "客戶同同事會見到同一批資料嗎？",
@@ -139,12 +137,12 @@ export const marketingCopy: Record<MarketingLocale, MarketingCopy> = {
         text: "唔係。此頁產品畫面以合成資料示意，並非真實客戶、即時數據或服務承諾。實際介面及可用功能以工作空間為準。",
       },
     ],
-    closingTitle: "下一宗案件，由清晰開始。",
-    closingText: "登入 ComSec OS，將團隊嘅日常工作接返埋一齊。",
+    closingTitle: "想同團隊一齊試行？",
+    closingText: "申請時只需提供聯絡資料，請勿提交客戶資料或文件。",
     footer: "為香港公司秘書團隊整理案件、文件與日常協作。",
     legalNote: "本頁為產品介紹，並非法律或專業合規意見。申報及文件內容須經適當覆核。",
     metaDescription:
-      "ComSec OS 為香港公司秘書團隊集中整理周年申報、文件追收、工作分配與客戶協作。方案及收費待公布。",
+      "ComSec OS 為香港公司秘書團隊集中整理周年申報、文件追收、工作分配與客戶協作。毋須註冊即可試用唯讀示範。",
     sample: {
       label: "產品流程示意",
       heading: "今日工作",
@@ -164,19 +162,17 @@ export const marketingCopy: Record<MarketingLocale, MarketingCopy> = {
     },
   },
   en: {
-    nav: ["How it works", "Features", "Pricing", "FAQ"],
+    nav: ["How it works", "Features", "Pilot access", "FAQ"],
     navLabel: "Product navigation",
     menu: "Menu",
     skip: "Skip to content",
     eyebrow: "BUILT FOR HONG KONG COMPANY SECRETARIAL TEAMS",
     headline: "A clear next step for every company secretarial case.",
     intro:
-      "Bring annual returns, document follow-ups and team handovers into one workspace. ComSec OS helps your team see deadlines, ownership and outstanding work, so every case keeps moving.",
+      "See which annual returns are due, which documents are missing and who needs to follow up. Open any filing to check what’s holding it up.",
     login: "Log in to workspace",
-    requestAccess: "Request access",
-    secondary: "See how it works",
-    footnote:
-      "Workspace access for authorized staff and clients. Plans and pricing to be confirmed.",
+    requestAccess: "Request pilot access",
+    footnote: "No account needed. The read-only demo uses sample data in Traditional Chinese.",
     valuesTitle: "Less chasing for updates. More clarity on the work.",
     valuesIntro:
       "Every case has its own documents, deadlines and people. Give your team a shared view before taking the next step.",
@@ -231,17 +227,17 @@ export const marketingCopy: Record<MarketingLocale, MarketingCopy> = {
       },
       {
         title: "Client portal",
-        text: "Authorized clients use a separate portal to view relevant cases and submit documents, reducing repeat queries.",
+        text: "Invited clients can check filing progress and outstanding items for their own companies.",
       },
       {
         title: "Communication and teamwork",
         text: "Coordinate through ownership and follow-up records. Integrations such as WhatsApp require service configuration; availability depends on what is enabled.",
       },
     ],
-    pricingTitle: "Plans for your team. Details coming soon.",
+    pricingTitle: "Pilot one annual return with your team",
     pricingText:
-      "Plan features, usage limits and pricing are still being confirmed. This page does not offer checkout or payments.",
-    pricingStatus: "Plans and pricing to be confirmed",
+      "Apply with your work email and tell us which step you’d like to improve. An administrator reviews each request and emails an invitation if approved.",
+    pricingStatus: "Pricing is pending. No payment is required to apply.",
     faqTitle: "A few things you may want to know.",
     faq: [
       {
@@ -250,7 +246,7 @@ export const marketingCopy: Record<MarketingLocale, MarketingCopy> = {
       },
       {
         title: "Can I sign up or buy a plan here?",
-        text: "The current entry point is login to an authorized workspace. Plans and pricing are to be confirmed; public self-service purchasing is not available on this page.",
+        text: "You can explore the read-only demo immediately. Workspace access is by invitation after an administrator reviews your request. Pricing is pending and online checkout is unavailable.",
       },
       {
         title: "Do clients and staff see the same information?",
@@ -265,13 +261,13 @@ export const marketingCopy: Record<MarketingLocale, MarketingCopy> = {
         text: "No. The illustration uses synthetic data. It does not show real clients or live results, and is not a service commitment. Actual screens and available features depend on your workspace.",
       },
     ],
-    closingTitle: "Start the next case with clarity.",
-    closingText: "Log in to ComSec OS and bring your team's daily work together.",
+    closingTitle: "Ready to try it with your team?",
+    closingText: "Apply with your work details. Please leave out client information and documents.",
     footer: "Cases, documents and everyday collaboration for Hong Kong company secretarial teams.",
     legalNote:
       "Product information only, not legal or professional compliance advice. Filing details and documents require appropriate review.",
     metaDescription:
-      "ComSec OS brings annual returns, document follow-ups, task ownership and client collaboration together for Hong Kong company secretarial teams. Pricing TBC.",
+      "Track annual returns, missing documents and case ownership for your Hong Kong company secretarial team. Explore ComSec OS with a read-only demo.",
     sample: {
       label: "ILLUSTRATIVE WORKFLOW",
       heading: "Today's work",

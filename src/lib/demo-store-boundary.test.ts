@@ -167,12 +167,11 @@ describe("demo user fixtures stay out of production paths", () => {
   });
 
   it("reaches every other consumer through the gated auth context", () => {
-    // login.tsx is the reference: it takes demoUsers from useAuth(), and the Neon
-    // provider hands back an empty list outside demo mode.
-    const login = read("features/auth/login-page.tsx");
-
-    expect(importsBinding(login, "demoUsers", "session")).toBe(false);
-    expect(login).toContain("useAuth()");
+    for (const file of ["login-page.tsx", "demo-identity-picker.tsx"]) {
+      const source = read(`features/auth/${file}`);
+      expect(importsBinding(source, "demoUsers", "session")).toBe(false);
+      expect(source).toContain("useAuth()");
+    }
   });
 });
 

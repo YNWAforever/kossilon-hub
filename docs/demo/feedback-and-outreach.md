@@ -21,8 +21,8 @@ Optional rating: “How clear was the demo?” 1–5.
 
 ## Request a pilot conversation
 
-Use the [Chinese intake](https://kossilon-hub.vercel.app/request-access) or the
-[English intake](https://kossilon-hub.vercel.app/en/request-access). The form records a request for the administrator to
+Use the [Chinese intake](https://kossilon-hub.vercel.app/request-access?intent=pilot) or the
+[English intake](https://kossilon-hub.vercel.app/en/request-access?intent=pilot). The form records a request for the administrator to
 review and follow up. Share the response time the owner has agreed to.
 
 ## Invitation email / message (Chinese)
@@ -35,9 +35,9 @@ review and follow up. Share the response time the owner has agreed to.
 > https://kossilon-hub-demo.vercel.app/
 >
 > 入到去揀「示範身份」任何一個角色就得。想我哋帶你行一次 15 分鐘嘅流程，可以喺呢度留低聯絡方法：
-> https://kossilon-hub.vercel.app/request-access
+> https://kossilon-hub.vercel.app/request-access?intent=pilot
 >
-> 注意：示範係唯讀環境，唔好輸入真實客戶資料；正式 pilot 會係獨立、可寫入嘅工作空間。
+> 示範只供瀏覽，請勿輸入真實客戶資料。試行範圍同權限會另行確認。
 >
 > [Your name]
 
@@ -51,10 +51,9 @@ review and follow up. Share the response time the owner has agreed to.
 > Try the read-only demo (about 10 minutes, no credentials needed, fictional data):
 > https://kossilon-hub-demo.vercel.app/en/login
 >
-> Choose any persona under “Demo identities”. If you would like a 15-minute guided walkthrough, leave your details here:
-> https://kossilon-hub.vercel.app/en/request-access
+> Choose a demo role to explore a sample filing. You can also [request a guided walkthrough](https://kossilon-hub.vercel.app/en/request-access?intent=pilot).
 >
-> Please don’t enter real client data in the demo; a pilot workspace is separate and writable.
+> Please leave client data out of the demo. We’ll agree on the scope and access for a pilot separately.
 >
 > [Your name]
 
