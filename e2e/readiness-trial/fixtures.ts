@@ -7,6 +7,13 @@ import {
   type PortfolioPage,
   type PortfolioIssue,
 } from "@/features/operations/portfolio";
+import {
+  actionsFor,
+  transition,
+  type FollowUpSource,
+  type FollowUpInput,
+  type FollowUpDetail,
+} from "@/features/operations/follow-up";
 
 const today = "2026-12-13";
 const named = [
@@ -89,6 +96,45 @@ for (let i = 0; i < 100; i++) {
   items.push(row);
 }
 items.sort((a, b) => a.daysRemaining! - b.daysRemaining! || a.companyId.localeCompare(b.companyId));
+const people = owners.map((name, i) => ({
+  name,
+  id: "20000000-0000-4000-8000-" + String(i + 1).padStart(12, "0"),
+}));
+const viewer = { id: people[0].id, manager: true };
+const followUps = new Map<string, FollowUpDetail>();
+export async function getFollowUp({ data }: { data: FollowUpSource }): Promise<FollowUpDetail> {
+  return (
+    followUps.get(data.id) ?? {
+      teamId: identifier(987),
+      current: null,
+      actions: ["start"],
+      people,
+      history: [],
+    }
+  );
+}
+export async function saveFollowUp({ data }: { data: FollowUpInput }) {
+  const before = await getFollowUp({ data: data.source });
+  const current = transition(before.current, data, viewer);
+  const assignee = people.find((p) => p.id === current.assigneeId)!.name;
+  const event = {
+    revision: current.revision,
+    action: data.action,
+    actor: owners[0],
+    assignee,
+    due: current.due,
+    note: "note" in data ? data.note : null,
+    at: today + " 10:00",
+  };
+  followUps.set(data.source.id, {
+    current,
+    actions: actionsFor(current, viewer),
+    teamId: before.teamId,
+    people,
+    history: [event, ...before.history],
+  });
+  return { revision: current.revision };
+}
 let fail = false;
 export function simulateFailure() {
   fail = true;
@@ -98,12 +144,36 @@ export async function getPortfolioPage({ data }: { data: PortfolioQuery }): Prom
     fail = false;
     throw new Error("Offline trial failure");
   }
-  const scope = items.filter(
-    (row) =>
-      (!data.companyId || row.companyId === data.companyId) &&
-      (row.companyName.includes(data.q) || row.companyId.slice(-7).includes(data.q)),
-  );
+  const scope = items
+    .map((row): PortfolioRow => {
+      const current = followUps.get(row.id)?.current;
+      if (!current) return row;
+      return {
+        ...row,
+        followUp: {
+          ...current,
+          mine: current.assigneeId === viewer.id,
+          assignee: people.find((p) => p.id === current.assigneeId)!.name,
+        },
+      };
+    })
+    .filter(
+      (row) =>
+        (!data.companyId || row.companyId === data.companyId) &&
+        (row.companyName.includes(data.q) || row.companyId.slice(-7).includes(data.q)),
+    );
   function matching(key: PortfolioFilter) {
+    if (key === "completed")
+      return scope
+        .filter((r) => r.id === identifier(101))
+        .map((r) => ({
+          ...r,
+          id: identifier(401),
+          completedOn: today,
+          issues: [],
+          firstDocument: null,
+          followUp: null,
+        }));
     const seen = new Set<string>();
     return scope.filter((row) => {
       switch (key) {
@@ -119,6 +189,18 @@ export async function getPortfolioPage({ data }: { data: PortfolioQuery }): Prom
           return row.daysRemaining! >= 0 && row.daysRemaining! <= 7;
         case "paused":
           return row.paused;
+        case "followUp":
+          return !!row.followUp && row.followUp.status !== "done";
+        case "followUpDue":
+          return !!row.followUp && row.followUp.status !== "done" && row.followUp.due <= today;
+        case "mine":
+          return row.followUp?.mine && row.followUp.status !== "done";
+        case "blocked":
+          return row.followUp?.status === "blocked";
+        case "handover":
+          return row.followUp?.pending;
+        case "supervisor":
+          return row.followUp?.status === "review";
         default:
           return row.issues.includes(key);
       }
@@ -128,10 +210,25 @@ export async function getPortfolioPage({ data }: { data: PortfolioQuery }): Prom
     filters.map((key) => [key, matching(key).length]),
   ) as PortfolioPage["counts"];
   const offset = (data.page - 1) * PAGE_SIZE;
+  const rows = matching(data.filter).filter(
+    (row) => !data.ownerId || people.find((p) => p.id === data.ownerId)?.name === row.ownerName,
+  );
   return {
     businessDate: today,
-    total: counts[data.filter],
+    followUpsEnabled: true,
+    workload: people
+      .map((p) => {
+        const assigned = scope.filter((r) => r.ownerName === p.name);
+        return {
+          ownerId: p.id,
+          name: p.name,
+          total: assigned.length,
+          overdue: assigned.filter((r) => r.daysRemaining! < 0).length,
+        };
+      })
+      .filter((w) => w.total),
+    total: rows.length,
     counts,
-    rows: matching(data.filter).slice(offset, offset + PAGE_SIZE),
+    rows: rows.slice(offset, offset + PAGE_SIZE),
   };
 }

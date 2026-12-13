@@ -108,6 +108,7 @@ jobs:
         run: |
           node --experimental-strip-types scripts/prepare-forward-migration-0086.ts --check
           node --experimental-strip-types scripts/prepare-forward-migration-0087.ts --check
+          node --experimental-strip-types scripts/prepare-forward-migration-0088.ts --check
           node scripts/rehearse-migration-0086.mjs
           node --experimental-strip-types scripts/rehearse-migration-0086-forward.ts
 
@@ -208,11 +209,14 @@ jobs:
           (cd "$baseline" && bun "$GITHUB_WORKSPACE/scripts/db-migrate.ts")
           bun scripts/db-seed-annual-return.ts
           node scripts/rehearse-migration-0086-forward.ts
+          node --experimental-strip-types scripts/rehearse-migration-0088-forward.ts
           node scripts/fixtures/historical-reminder-layout.ts
           psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f docs/releases/2026-12-02-forward-0086-historical.sql
           # CI is a seeded local database. The target-bound package is only for Neon.
           psql "$TEST_DATABASE_URL" -X -1 -v ON_ERROR_STOP=1 -f db/migrations/0087_company_reminder_activation.sql \
             -c "INSERT INTO schema_migrations(id) VALUES ('0087_company_reminder_activation.sql')"
+          psql "$TEST_DATABASE_URL" -X -1 -v ON_ERROR_STOP=1 -f db/migrations/0088_portfolio_follow_ups.sql \
+            -c "INSERT INTO schema_migrations(id) VALUES ('0088_portfolio_follow_ups.sql')"
           npm run test -- \
             src/features/service-subscriptions/repository.test.ts \
             src/features/annual-return/repository.test.ts \

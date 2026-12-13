@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type postgres from "postgres";
 import { createSqlClient } from "@/server/db/client";
 import { readPortfolio } from "./portfolio-repository";
+import { readFollowUp, recordFollowUp } from "./follow-up-repository";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { PortfolioQuery } from "./portfolio";
 
@@ -212,6 +213,244 @@ describe.skipIf(!url)("portfolio read", () => {
       expect((await query(tx, { filter: "quarantine" })).total).toBe(0);
     });
   });
+  it("scopes manager workload and month completions to the Hong Kong calendar", async () => {
+    await fixture(async (tx) => {
+      const id = await company(tx),
+        other = crypto.randomUUID();
+      await tx`insert into teams(id,name) values(${other},${other})`;
+      const outside = await company(tx, "Outside", other);
+      const recent = await filing(tx, id, 2025),
+        old = await filing(tx, id, 2024),
+        hidden = await filing(tx, outside);
+      await tx`update annual_return_cases set current_status='Completed',completed_at='2026-11-30T16:00Z' where id in (${recent},${hidden})`;
+      await tx`update annual_return_cases set current_status='Completed',completed_at='2026-11-30T15:59Z' where id=${old}`;
+      const open = await filing(tx, id);
+      const manager = { ...admin, role: "Manager" as const };
+      const p = await query(tx, { filter: "completed" }, manager);
+      expect(p.counts).toMatchObject({ completed: 1, overview: 1, all: 1, overdue: 1 });
+      expect(p.rows).toMatchObject([{ id: recent, completedOn: "2026-12-01", issues: [] }]);
+      expect(p.workload).toMatchObject([{ ownerId: owner, total: 1, overdue: 1 }]);
+      expect(
+        (await query(tx, { filter: "all", ownerId: owner }, manager)).rows.map((r) => r.id),
+      ).toEqual([open]);
+      await filing(tx, id, 2027, "2027-01-12");
+      const workloadPastDue = await query(tx, { filter: "overdue", ownerId: owner }, manager);
+      expect(workloadPastDue.total).toBe(1);
+      expect(workloadPastDue.rows.map((r) => r.id)).toEqual([open]);
+      expect(workloadPastDue.workload).toMatchObject([{ ownerId: owner, total: 2, overdue: 1 }]);
+      expect((await query(tx, { filter: "completed" })).total).toBe(2);
+      const staff = { ...admin, role: "Staff" as const };
+      expect((await query(tx, {}, staff)).workload).toBeUndefined();
+      await expect(query(tx, { filter: "completed" }, staff)).rejects.toThrow(/Forbidden/);
+      await expect(query(tx, { ownerId: owner, filter: "all" }, staff)).rejects.toThrow(
+        /Forbidden/,
+      );
+    });
+  });
+  it("tracks internal work without mutating filings, notifications, contacts or assignments", async () => {
+    await fixture(async (tx) => {
+      const id = await company(tx),
+        filingId = await filing(tx, id);
+      const source = { kind: "filing" as const, id: filingId, companyId: id };
+      const makeActor = async (role: "Staff" | "Manager", teamId = team) => {
+        const uid = crypto.randomUUID();
+        await tx`insert into users(id,name,email,role,team_id) values(${uid},${role},${uid + "@example.test"},${role},${teamId})`;
+        await tx`insert into staff_profiles(user_id,auth_user_id,role,team_id) values(${uid},${uid},${role},${teamId})`;
+        return { userId: uid, authUserId: uid, role, teamId, active: true };
+      };
+      const worker = await makeActor("Staff"),
+        lead = await makeActor("Manager"),
+        stranger = await makeActor("Staff");
+      const outside = crypto.randomUUID();
+      await tx`insert into teams(id,name) values(${outside},${outside})`;
+      const otherManager = await makeActor("Manager", outside);
+      await tx`update annual_return_cases set reviewer_id=${worker.userId} where id=${filingId}`;
+      const before = await snapshot(tx);
+      const initial = await readFollowUp(tx, lead, source);
+      expect(initial.current).toBeNull();
+      expect(initial.people.some((p) => p.id === worker.userId)).toBe(true);
+      expect(initial.people.some((p) => p.id === stranger.userId)).toBe(false);
+      const start = {
+        source,
+        expectedTeamId: team,
+        revision: 0,
+        action: "start" as const,
+        assigneeId: worker.userId,
+        note: "Internal only",
+        due: "2026-12-10",
+      };
+      for (const bad of [
+        otherManager,
+        stranger,
+        { ...lead, authUserId: "stale" },
+        { ...lead, role: "Admin" as const },
+      ]) {
+        await expect(readFollowUp(tx, bad, source)).rejects.toThrow();
+        await expect(recordFollowUp(tx, bad, start)).rejects.toThrow();
+      }
+      await expect(
+        recordFollowUp(tx, lead, { ...start, assigneeId: stranger.userId }),
+      ).rejects.toThrow();
+      await recordFollowUp(tx, lead, start);
+      await expect(recordFollowUp(tx, lead, start)).rejects.toThrow();
+      await expect(
+        recordFollowUp(tx, lead, {
+          source,
+          expectedTeamId: team,
+          action: "acknowledge",
+          revision: 1,
+        }),
+      ).rejects.toThrow();
+      const pending = await query(tx, { filter: "handover" }, worker);
+      expect(pending.rows[0].followUp).toMatchObject({
+        status: "open",
+        pending: true,
+        due: start.due,
+      });
+      expect(pending.counts).toMatchObject({ followUp: 1, followUpDue: 1, mine: 1, handover: 1 });
+      expect(JSON.stringify(pending)).not.toContain("Internal only");
+      expect((await query(tx, { filter: "handover" }, stranger)).total).toBe(0);
+      await recordFollowUp(tx, worker, {
+        source,
+        expectedTeamId: team,
+        action: "acknowledge",
+        revision: 1,
+      });
+      await recordFollowUp(tx, worker, {
+        source,
+        expectedTeamId: team,
+        action: "block",
+        revision: 2,
+        note: "Waiting",
+      });
+      expect((await query(tx, { filter: "blocked" }, lead)).total).toBe(1);
+      await recordFollowUp(tx, worker, {
+        source,
+        expectedTeamId: team,
+        action: "resume",
+        revision: 3,
+        note: "Received",
+      });
+      await recordFollowUp(tx, worker, {
+        source,
+        expectedTeamId: team,
+        action: "requestReview",
+        revision: 4,
+        note: "Check",
+      });
+      expect((await query(tx, { filter: "supervisor" }, lead)).total).toBe(1);
+      await expect(
+        recordFollowUp(tx, worker, {
+          source,
+          expectedTeamId: team,
+          action: "complete",
+          revision: 5,
+          note: "self",
+        }),
+      ).rejects.toThrow();
+      // Losing the reviewer assignment must revoke their access and flag the
+      // orphaned follow-up, without trapping a supervisor in the review state.
+      await tx`update annual_return_cases set reviewer_id=null where id=${filingId}`;
+      await expect(readFollowUp(tx, worker, source)).rejects.toThrow();
+      const orphan = await query(tx, { filter: "supervisor" }, lead);
+      expect(orphan.rows[0].followUp?.assignee).toBeNull();
+      await recordFollowUp(tx, lead, {
+        source,
+        expectedTeamId: team,
+        action: "complete",
+        revision: 5,
+        note: "Reviewed",
+      });
+      await tx`update annual_return_cases set reviewer_id=${worker.userId} where id=${filingId}`;
+      const detail = await readFollowUp(tx, worker, source);
+      expect(detail.current?.status).toBe("done");
+      expect(detail.history.map((e) => e.action)).toEqual([
+        "complete",
+        "requestReview",
+        "resume",
+        "block",
+        "acknowledge",
+        "start",
+      ]);
+      expect((await query(tx, { filter: "followUp" }, lead)).total).toBe(0);
+      expect(await snapshot(tx)).toEqual(before);
+      expect(
+        (await tx`select current_status,owner_id from annual_return_cases where id=${filingId}`)[0],
+      ).toMatchObject({ current_status: "Documents pending", owner_id: owner });
+      await tx`update staff_profiles set active=false where user_id=${worker.userId}`;
+      await expect(readFollowUp(tx, worker, source)).rejects.toThrow();
+      await tx`update annual_return_cases set locked_at=now() where id=${filingId}`;
+      await expect(recordFollowUp(tx, lead, { ...start, revision: 6 })).rejects.toThrow();
+    });
+  });
+  it("separates renewal periods and falls back safely before the follow-up rollout", async () => {
+    await fixture(async (tx) => {
+      const id = await company(tx),
+        renewal = crypto.randomUUID();
+      await tx`insert into service_subscriptions(id,company_id,service_type,fee,renewal_date) values(${renewal},${id},'secretary',100,'2026-12-10')`;
+      const [identity] = await tx`select auth_user_id from staff_profiles where user_id=${owner}`;
+      const person = { ...admin, authUserId: identity.auth_user_id };
+      const source = { kind: "renewal" as const, id: renewal, companyId: id, period: "2026-12-10" };
+      const input = {
+        source,
+        expectedTeamId: team,
+        action: "start" as const,
+        assigneeId: owner,
+        revision: 0,
+        due: "2026-12-10",
+        note: "Review later",
+      };
+      await recordFollowUp(tx, person, input);
+      await tx`update service_subscriptions set renewal_date='2027-12-10' where id=${renewal}`;
+      expect((await query(tx, { filter: "followUp" })).total).toBe(0);
+      await expect(readFollowUp(tx, person, source)).rejects.toThrow();
+      expect(
+        (await readFollowUp(tx, person, { ...source, period: "2027-12-10" })).history,
+      ).toHaveLength(0);
+      await tx`delete from schema_migrations where id='0088_portfolio_follow_ups.sql'`;
+      expect((await query(tx)).followUpsEnabled).toBe(false);
+      await expect(query(tx, { filter: "followUp" })).rejects.toThrow();
+      await expect(
+        recordFollowUp(tx, person, { ...input, source: { ...source, period: "2027-12-10" } }),
+      ).rejects.toThrow();
+    });
+  });
+  it("uses the team seen by an admin as a concurrency guard even before the first event", async () => {
+    await fixture(async (tx) => {
+      const id = await company(tx),
+        teamB = crypto.randomUUID();
+      const source = { kind: "company" as const, id, companyId: id };
+      const [identity] = await tx`select auth_user_id from staff_profiles where user_id=${owner}`;
+      const person = { ...admin, authUserId: identity.auth_user_id };
+      await tx`insert into teams(id,name) values(${teamB},${teamB})`;
+      const original = await readFollowUp(tx, person, source);
+      expect(original.teamId).toBe(team);
+      const first = {
+        source,
+        expectedTeamId: team,
+        revision: 0,
+        action: "start" as const,
+        assigneeId: owner,
+        due: "2027-02-14",
+        note: "company follow-up",
+      };
+      await tx`update companies set assigned_team_id=${teamB} where id=${id}`;
+      await expect(recordFollowUp(tx, person, first)).rejects.toThrow();
+      await recordFollowUp(tx, person, { ...first, expectedTeamId: teamB });
+      await expect(
+        recordFollowUp(tx, person, {
+          source,
+          expectedTeamId: team,
+          revision: 1,
+          action: "complete",
+          note: "stale",
+        }),
+      ).rejects.toThrow();
+      expect((await readFollowUp(tx, person, source)).history).toHaveLength(1);
+      await tx`alter table schema_migrations rename to ledger_temporarily_absent`;
+      expect((await query(tx)).followUpsEnabled).toBe(false);
+    });
+  });
   it("can run inside a read-only transaction using the production connection path", async () => {
     await sql!.begin("read only", async (tx) => {
       const empty = await query(tx, { q: "no-visible-company-" + crypto.randomUUID() });
@@ -231,6 +470,7 @@ describe.skipIf(!url)("portfolio read", () => {
         b = await query(tx, { page: 2 });
       expect(a.counts).toMatchObject({ overview: 100, paused: 100, contact: 0, exceptions: 0 });
       expect(a.rows).toHaveLength(50);
+      expect(a.workload?.[0].total).toBe(100);
       expect(new Set([...a.rows, ...b.rows].map((r) => r.id)).size).toBe(100);
       expect(JSON.stringify(a)).not.toContain("@");
       expect(await query(tx, { page: 3 })).toMatchObject({ total: 100, rows: [] });

@@ -8,7 +8,13 @@ import { caseReturnPath } from "@/features/annual-return/daily-view-state";
 import { clientDetailSearch } from "@/features/clients/register-view-state";
 
 const read = vi.hoisted(() => vi.fn());
-vi.mock("./portfolio-server", () => ({ getPortfolioPage: read }));
+const getDetail = vi.hoisted(() => vi.fn());
+const write = vi.hoisted(() => vi.fn());
+vi.mock("./portfolio-server", () => ({
+  getPortfolioPage: read,
+  getFollowUp: getDetail,
+  saveFollowUp: write,
+}));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   Link: ({
@@ -74,18 +80,24 @@ const page: PortfolioPage = {
     },
   ],
 };
+const exampleTeam = crypto.randomUUID();
 const change = vi.fn();
 function mount(input = query) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = (request: PortfolioQuery, identity = actor) => (
+  const view = (
+    request: PortfolioQuery,
+    identity: import("@/features/auth/types").AuthenticatedActor = actor,
+  ) => (
     <QueryClientProvider client={client}>
       <PortfolioPanel actor={identity} query={request} onChange={change} />
     </QueryClientProvider>
   );
   const mounted = render(view(input));
   return {
-    update: (request: PortfolioQuery, identity = actor) =>
-      mounted.rerender(view(request, identity)),
+    update: (
+      request: PortfolioQuery,
+      identity: import("@/features/auth/types").AuthenticatedActor = actor,
+    ) => mounted.rerender(view(request, identity)),
     client,
   };
 }
@@ -95,6 +107,158 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("Operations portfolio", () => {
+  it("preserves the draft during refresh and refuses to post it against a newer revision", async () => {
+    const userId = crypto.randomUUID(),
+      id = crypto.randomUUID(),
+      teamId = crypto.randomUUID();
+    read.mockResolvedValue({ ...page, followUpsEnabled: true, rows: [{ ...page.rows[0], id }] });
+    const detail = {
+      teamId,
+      current: null,
+      actions: ["start"],
+      history: [],
+      people: [{ id: userId, name: "黃小姐" }],
+    };
+    getDetail.mockResolvedValue(detail);
+    const { update, client } = mount();
+    update(query, { ...actor, userId });
+    fireEvent.click(await screen.findByRole("button", { name: /內部跟進 青灣/ }));
+    const box = await screen.findByLabelText("內部備註");
+    fireEvent.change(box, { target: { value: "保存草稿" } });
+    let release!: (value: typeof detail) => void;
+    getDetail.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const refetch = () => client.refetchQueries({ queryKey: ["internal-follow-up"] });
+    const pending = refetch();
+    await waitFor(() => expect(getDetail).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.getByLabelText("內部備註").closest("fieldset")?.disabled).toBe(true),
+    );
+    await act(async () => {
+      release(detail);
+      await pending;
+    });
+    expect(await screen.findByDisplayValue("保存草稿")).toBeTruthy();
+    getDetail.mockResolvedValue({
+      ...detail,
+      current: { assigneeId: userId, revision: 1, status: "open", due: "2027-01-01" },
+      actions: ["note"],
+    });
+    await act(async () => {
+      await refetch();
+    });
+    await screen.findByText(/紀錄已有更新/);
+    expect(screen.queryByRole("button", { name: "建立跟進" })).toBeNull();
+    expect(write).not.toHaveBeenCalled();
+  });
+  it("keeps note text out of URLs and requires a deliberate submit with the observed revision", async () => {
+    const userId = "20000000-0000-0000-0000-000000000001";
+    const id = crypto.randomUUID();
+    read.mockResolvedValue({ ...page, followUpsEnabled: true, rows: [{ ...page.rows[0], id }] });
+    getDetail.mockResolvedValue({
+      teamId: exampleTeam,
+      current: null,
+      actions: ["start"],
+      history: [],
+      people: [{ id: userId, name: "黃小姐" }],
+    });
+    write.mockRejectedValueOnce(new Error("private database failure"));
+    const { update } = mount();
+    update(query, { ...actor, userId });
+    fireEvent.click(await screen.findByRole("button", { name: /內部跟進 青灣/ }));
+    const box = await screen.findByLabelText("內部備註");
+    fireEvent.change(box, { target: { value: "  查閱紀錄  " } });
+    fireEvent.change(screen.getByLabelText("跟進日期"), { target: { value: "2027-01-03" } });
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "建立跟進" }));
+    await screen.findByText(/無法確認儲存結果/);
+    expect(screen.queryByText(/private database/)).toBeNull();
+    expect(write.mock.calls[0][0].data).toEqual({
+      expectedTeamId: exampleTeam,
+      action: "start",
+      revision: 0,
+      note: "查閱紀錄",
+      due: "2027-01-03",
+      assigneeId: userId,
+      source: { id, kind: "filing", companyId: page.rows[0].companyId },
+    });
+    expect(getDetail.mock.calls[0][0].data).toEqual({
+      id,
+      kind: "filing",
+      companyId: page.rows[0].companyId,
+    });
+    expect(change).not.toHaveBeenCalled();
+    update(query, { ...actor, userId, active: false });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("lets the recipient acknowledge a renewal for only the displayed period", async () => {
+    const id = crypto.randomUUID();
+    const userId = crypto.randomUUID();
+    const current = {
+      revision: 3,
+      assigneeId: userId,
+      pending: true,
+      status: "open",
+      due: "2026-12-11",
+      requestedBy: null,
+    };
+    read.mockResolvedValue({
+      ...page,
+      followUpsEnabled: true,
+      rows: [
+        {
+          ...page.rows[0],
+          id,
+          kind: "renewal",
+          serviceType: "secretary",
+          followUp: { ...current, assignee: "黃小姐", mine: true },
+        },
+      ],
+    });
+    getDetail.mockResolvedValue({
+      teamId: exampleTeam,
+      current,
+      actions: ["acknowledge", "note"],
+      history: [],
+      people: [{ id: userId, name: "黃小姐" }],
+    });
+    write.mockResolvedValue({ revision: 4 });
+    const { update } = mount();
+    update(query, { ...actor, userId });
+    fireEvent.click(await screen.findByRole("button", { name: /內部跟進 青灣/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "確認接手" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0][0].data).toEqual({
+      expectedTeamId: exampleTeam,
+      action: "acknowledge",
+      revision: 3,
+      source: { id, kind: "renewal", period: "2026-12-11", companyId: page.rows[0].companyId },
+    });
+  });
+  it("opens manager counts and workload on page one without exposing them to staff", async () => {
+    const ownerId = "20000000-0000-0000-0000-000000000001";
+    read.mockResolvedValue({
+      ...page,
+      workload: [{ ownerId, name: "林經理", total: 15, overdue: 2 }],
+    });
+    const request = { ...query, page: 2, q: "ABC" };
+    const { update } = mount(request);
+    await screen.findByText("青灣試用有限公司");
+    expect(screen.queryByText("管理總覽")).toBeNull();
+    update(request, { ...actor, role: "Manager" });
+    await screen.findByText("管理總覽");
+    fireEvent.click(await screen.findByRole("button", { name: /本月完成申報/ }));
+    expect(change).toHaveBeenLastCalledWith({ ...request, page: 1, filter: "completed" });
+    fireEvent.click(screen.getByRole("button", { name: /林經理.*15/ }));
+    expect(change).toHaveBeenLastCalledWith({ ...request, page: 1, filter: "all", ownerId });
+    fireEvent.click(screen.getByRole("button", { name: /林經理.*逾期 2/ }));
+    expect(change).toHaveBeenLastCalledWith({ ...request, page: 1, filter: "overdue", ownerId });
+  });
   it("shows actionable evidence and links back to the validated queue, with no mutation controls", async () => {
     read.mockResolvedValue(page);
     mount();

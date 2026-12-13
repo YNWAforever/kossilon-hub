@@ -2,5 +2,7 @@
 scripts/audit-app-role-inventory.sql text eol=lf
 db/migrations/0086_subscription_reminder_periods.sql text eol=lf
 db/migrations/0087_company_reminder_activation.sql text eol=lf
+db/migrations/0088_portfolio_follow_ups.sql text eol=lf
 docs/releases/2026-12-02-forward-0086-historical.sql text eol=lf
 docs/releases/2026-12-13-forward-0087-historical.sql text eol=lf
+docs/releases/2026-12-14-forward-0088-historical.sql text eol=lf

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { caseFiltersForActor } from "@/features/annual-return/permissions";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { ServiceType } from "@/features/service-subscriptions/types";
+import { followUpFilters, type FollowUpSummary } from "./follow-up";
 
 export const PAGE_SIZE = 50;
 export const STALLED_DAYS = 7;
@@ -26,6 +27,8 @@ export const filters = [
   "upcoming",
   ...issueKeys,
   "paused",
+  "completed",
+  ...followUpFilters,
 ] as const;
 export type PortfolioFilter = (typeof filters)[number];
 export const portfolioInput = z
@@ -34,6 +37,7 @@ export const portfolioInput = z
     filter: z.enum(filters).default("overview"),
     page: z.number().int().positive().max(100000).default(1),
     companyId: z.string().guid().optional(),
+    ownerId: z.string().guid().optional(),
   })
   .strict();
 export type PortfolioQuery = z.infer<typeof portfolioInput>;
@@ -50,8 +54,8 @@ export function portfolioSearch(
   raw: Record<string, unknown>,
 ): ({ view: "portfolio" } & PortfolioQuery) | { view?: never } {
   if (raw.view !== "portfolio") return {};
-  const { q, filter, page, companyId } = raw;
-  const query = portfolioInput.parse({ q, filter, page, companyId });
+  const { q, filter, page, companyId, ownerId } = raw;
+  const query = portfolioInput.parse({ q, filter, page, companyId, ownerId });
   return { view: "portfolio" as const, ...query };
 }
 export function portfolioReturnPath(query: PortfolioQuery) {
@@ -70,6 +74,8 @@ export type PortfolioRow = {
   dueDate: string | null;
   daysRemaining: number | null;
   lastActivity: string | null;
+  completedOn?: string | null;
+  followUp?: FollowUpSummary | null;
   firstDocument: string | null;
   documentCount: number;
   reviewCount: number;
@@ -81,6 +87,8 @@ export type PortfolioRow = {
   companyExceptions: number;
 };
 export type PortfolioPage = {
+  followUpsEnabled?: boolean;
+  workload?: { ownerId: string; name: string; total: number; overdue: number }[];
   businessDate: string;
   counts: Record<PortfolioFilter, number>;
   total: number;

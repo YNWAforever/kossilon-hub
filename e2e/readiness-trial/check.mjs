@@ -49,6 +49,19 @@ try {
     await expect(list.getByText("自動提醒已暫停")).toHaveCount(50);
     await page.evaluate(axe);
     await capture("portfolio");
+    await expect(page.getByRole("region", { name: "管理總覽" })).toBeVisible();
+    await page.getByRole("button", { name: /本月完成申報/ }).click();
+    await expect(filter).toHaveValue("completed");
+    await expect(rows.first()).toContainText("已完成");
+    await page.getByRole("button", { name: /陳欣.*逾期 1/ }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(filter).toHaveValue("overdue");
+    await page.getByRole("button", { name: /陳欣.*26 項/ }).click();
+    await expect(filter).toHaveValue("all");
+    await expect(rows.first()).toContainText("陳欣");
+    await button("清除負責人篩選").click();
+    await filter.selectOption("overview");
+    await expect(rows).toHaveCount(50);
     await expect(rows.first()).toContainText("另有 1 項需跟進");
     await page.getByRole("button", { name: /查看全部 2 項/ }).click();
     await expect(rows).toHaveCount(2);
@@ -101,6 +114,37 @@ try {
     await expect(rows.first()).toContainText("示例公司 052");
     await button("清除搜尋").click();
     await expect(rows).toHaveCount(50);
+    const openFollow = () =>
+      rows
+        .first()
+        .getByRole("button", { name: /內部跟進/ })
+        .click();
+    await openFollow();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel("內部備註").fill("核對文件後交接");
+    await dialog.getByLabel("跟進日期").fill("2026-12-13");
+    await dialog.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((a) => a.finished));
+    });
+    await expect(dialog).toBeInViewport({ ratio: 0.95 });
+    await capture("internal");
+    await button("建立跟進").click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole("button", { name: /我的跟進 1/ }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("自動提醒已暫停");
+    await expect(rows.first()).toContainText("跟進日 2026-12-13");
+    await openFollow();
+    await expect(dialog).toContainText("核對文件後交接");
+    await dialog.getByLabel("操作").selectOption("assign");
+    await dialog.getByLabel("跟進負責人").selectOption({ label: "葉明" });
+    await dialog.getByLabel("內部備註").fill("請接手核對");
+    await button("交接工作").click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole("button", { name: /待確認交接 1/ }).click();
+    await expect(rows.first()).toContainText("葉明");
+    await expect(rows.first()).toContainText("自動提醒已暫停");
     await page.goto(new URL("scorecard.html", root).href);
     const outcome = page.getByRole("status");
     await expect(outcome).toContainText("0 of 10");

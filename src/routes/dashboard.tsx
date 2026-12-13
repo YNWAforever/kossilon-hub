@@ -56,6 +56,7 @@ export const Route = createFileRoute("/dashboard")({
 
 function DashboardPage() {
   const { session } = useAuth();
+  const { actor, dataMode } = Route.useRouteContext();
   const {
     metrics: realMetrics,
     upcomingAnnualReturns,
@@ -81,6 +82,18 @@ function DashboardPage() {
       <PageHeader
         eyebrow="今日工作"
         title="總覽"
+        actions={
+          dataMode === "production" &&
+          actor?.active &&
+          actor.userId &&
+          (actor.role === "Admin" || actor.role === "Manager") ? (
+            <Button asChild variant="primary">
+              <Link to="/operations" search={{ view: "portfolio" }}>
+                管理總覽 <ArrowRight aria-hidden="true" />
+              </Link>
+            </Button>
+          ) : null
+        }
         subtitle={
           annualReturnDataAvailable
             ? `${greeting}。你有 ${m.myCases} 宗進行中的案件。`

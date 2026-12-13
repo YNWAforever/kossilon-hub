@@ -12,6 +12,8 @@ import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 import { daysBetween } from "@/lib/date-math";
 import type { SqlClient } from "@/server/db/client";
 import { operationalRead } from "@/server/db/operational-read";
+import { followUpsAvailable } from "./follow-up-repository";
+import { followUpFilters } from "./follow-up";
 import {
   filters,
   PAGE_SIZE,
@@ -24,7 +26,12 @@ import {
 } from "./portfolio";
 
 type DbRow = Omit<PortfolioRow, "daysRemaining">;
-type Result = { counts: Partial<PortfolioPage["counts"]> | null; rows: DbRow[] };
+type Result = {
+  counts: Partial<PortfolioPage["counts"]> | null;
+  rows: DbRow[];
+  workload: PortfolioPage["workload"];
+  total: number;
+};
 
 // One snapshot for the counters and items. Scope first, then combine sources,
 // then rank: the earliest filing must never hide a later matching exception.
@@ -35,9 +42,27 @@ export async function readPortfolio(
   now = new Date(),
 ): Promise<PortfolioPage> {
   const scope = portfolioScope(actor);
-  const { q, filter, page, companyId } = portfolioInput.parse(request);
+  const { q, filter, page, companyId, ownerId } = portfolioInput.parse(request);
+  const manager = actor.role === "Admin" || actor.role === "Manager";
+  if (!manager && (ownerId || filter === "completed"))
+    throw new Error("Forbidden: manager access required.");
+  if (ownerId && filter !== "all" && filter !== "overdue")
+    throw new Error("Invalid workload filter");
   const today = hongKongBusinessDate(now);
   return operationalRead(sql, async (tx) => {
+    const followUpsEnabled = await followUpsAvailable(tx);
+    if (!followUpsEnabled && followUpFilters.some((f) => f === filter))
+      throw Error("Follow-up unavailable");
+    // The old schema remains readable during the separate follow-up rollout.
+    const events = followUpsEnabled
+      ? tx`
+      select distinct on (f.company_id,f.subject_kind,f.subject_id,f.renewal_date)
+        f.company_id,f.subject_kind,f.subject_id,f.renewal_date,f.due_date,f.status,f.assignee_id,f.pending,f.created_at
+      from portfolio_follow_up_events f join clients c on c.id=f.company_id and c.assigned_team_id=f.team_id
+      order by f.company_id,f.subject_kind,f.subject_id,f.renewal_date,f.revision desc
+    `
+      : tx`select null::uuid company_id,null::text subject_kind,null::uuid subject_id,null::date renewal_date,
+      null::date due_date,null::text status,null::uuid assignee_id,null::boolean pending,null::timestamptz created_at where false`;
     const [result] = await tx<Result[]>`
     with clients as materialized (
       select c.id,c.company_name,c.cr_number,c.assigned_owner_id,c.assigned_team_id,c.data_origin,
@@ -49,8 +74,8 @@ export async function readPortfolio(
         and (${companyId ?? null}::uuid is null or c.id=${companyId ?? null}::uuid)
         and (${scope.teamId ?? null}::uuid is null or c.assigned_team_id=${scope.teamId ?? null}::uuid)
         and (${q}='' or strpos(lower(c.company_name),lower(${q}))>0 or strpos(lower(c.cr_number),lower(${q}))>0)
-    ), filings as materialized (
-      select arc.id,arc.company_id,arc.owner_id,arc.return_year,arc.filing_due_date,
+    ), latest as materialized (${events}), filings as materialized (
+      select arc.id,arc.company_id,arc.owner_id,arc.reviewer_id,arc.return_year,arc.filing_due_date,
         greatest(arc.created_at,arc.updated_at) changed
       from annual_return_cases arc join clients c on c.id=arc.company_id
       where ${caseScopeSql(tx, { ...scope, activeOnly: true }, today)}
@@ -153,17 +178,28 @@ export async function readPortfolio(
       from service_subscriptions s join clients c on c.id=s.company_id
       where c.owns_company and s.status='Active'
     ), items as (
-      select * from work
+      select *,null::date completed_on from work
       union all
-      select c.id,c.id,'company',c.assigned_owner_id,null,null,null,null,null,null,null,null,null,null
+      select c.id,c.id,'company',c.assigned_owner_id,null,null,null,null,null,null,null,null,null,null,null
       from clients c where c.owns_company and (
         not exists(select from work w where w.company_id=c.id)
+        or exists(select from latest l where l.company_id=c.id and l.subject_kind='company' and l.status<>'done')
         or exists(select from held h where h.company_id=c.id and h.case_id is null))
+      union all
+      select arc.company_id,arc.id,'filing',arc.owner_id,arc.filing_due_date,arc.return_year,
+        null,null,null,null,null,null,null,null,(arc.completed_at at time zone 'Asia/Hong_Kong')::date
+      from annual_return_cases arc join clients c on c.id=arc.company_id
+      where ${manager} and arc.current_status='Completed' and coalesce(arc.import_origin,'client')='client'
+        and arc.completed_at >= (date_trunc('month',${today}::date::timestamp) at time zone 'Asia/Hong_Kong')
+        and arc.completed_at <= ${now.toISOString()}::timestamptz
     ), classified as (
       select w.*, c.company_name,c.paused,owner.name as owner_name,coalesce(h.n,0) as quarantined,
-        array_remove(array[
+        l.status as follow_status,l.pending,l.due_date as follow_due,l.assignee_id=${actor.userId}::uuid as mine,
+        assignee.name as follow_owner,
+        greatest(w.activity,(l.created_at at time zone 'Asia/Hong_Kong')::date) as last_update,
+        case when w.completed_on is not null then '{}'::text[] else array_remove(array[
           case when w.due<${today}::date then 'overdue' end,
-          case when w.kind='filing' and w.due<${today}::date and w.activity<=${today}::date-${STALLED_DAYS}::int then 'stalled' end,
+          case when w.kind='filing' and w.due<${today}::date and greatest(w.activity,(l.created_at at time zone 'Asia/Hong_Kong')::date)<=${today}::date-${STALLED_DAYS}::int then 'stalled' end,
           case when w.missing>0 then 'missing' end,
           case when w.rejected>0 then 'rejected' end,
           case when w.waiting>0 then 'review' end,
@@ -172,42 +208,69 @@ export async function readPortfolio(
           case when cancelled.item is not null then 'cancelled' end,
           case when h.n>0 or w.scan_pending then 'quarantine' end,
           case when h.blocked or w.scan_blocked then 'scanBlocked' end
-        ],null) as issues
+        ],null) end as issues
       from items w join clients c on c.id=w.company_id left join users owner on owner.id=w.owner_id and owner.active
         and exists(select from staff_profiles sp where sp.user_id=owner.id and sp.active
           and sp.role=owner.role and sp.team_id is not distinct from owner.team_id)
+      left join latest l on l.company_id=w.company_id and l.subject_kind=w.kind and l.subject_id=w.id
+        and l.renewal_date is not distinct from (case when w.kind='renewal' then w.due end)
+      left join users assignee on assignee.id=l.assignee_id and assignee.active
+        and (assignee.role='Admin' or (assignee.team_id=c.assigned_team_id and (
+          assignee.role='Manager' or (assignee.role='Staff' and (assignee.id=w.owner_id or
+            (w.kind='filing' and exists(select from filings permitted where permitted.id=w.id and permitted.reviewer_id=assignee.id)))))))
+        and exists(select from staff_profiles sp where sp.user_id=assignee.id and sp.active
+          and sp.role=assignee.role and sp.team_id is not distinct from assignee.team_id)
       left join held h on h.company_id=w.company_id and
         ((w.kind='filing' and h.case_id=w.id) or (w.kind='company' and h.case_id is null))
       left join cancelled on cancelled.company_id=w.company_id and cancelled.kind=w.kind and cancelled.item=w.id::text
         and (w.kind='filing' or cancelled.period=w.due::text)
     ), ranked as (
-      select *,row_number() over(partition by company_id order by due nulls last,kind,id) as rn,
-        count(*) over(partition by company_id) company_items,
-        count(*) filter(where cardinality(issues)>0) over(partition by company_id) company_exceptions
-      from classified
+      select *,row_number() over(per_company order by due nulls last,kind,id) as rn,
+        count(*) over per_company as company_items,
+        count(*) filter(where cardinality(issues)>0) over per_company as company_exceptions
+      from classified window per_company as (partition by company_id,(completed_on is null))
     ), tagged as materialized (
-      select *,issues||array_remove(array[
+      select *,case when completed_on is not null then array['completed'] else issues||array_remove(array[
         'all',case when rn=1 then 'overview' end,
         case when cardinality(issues)>0 then 'exceptions' end,
         case when due between ${today}::date and ${today}::date+7 then 'upcoming' end,
+        case when follow_status<>'done' then 'followUp' end,
+        case when follow_status<>'done' and mine then 'mine' end,
+        case when follow_status<>'done' and follow_due<=${today}::date then 'followUpDue' end,
+        case when pending then 'handover' end,
+        case when follow_status='blocked' then 'blocked' end,
+        case when follow_status='review' then 'supervisor' end,
         case when paused then 'paused' end
-      ],null) as tags from ranked
+      ],null) end as tags from ranked
+    ), workload as (
+      select owner_id,owner_name,count(*) as total,count(*) filter(where due<${today}::date) as overdue
+      from tagged where ${manager} and completed_on is null and kind<>'company' and owner_name is not null
+      group by owner_id,owner_name
     ), totals as (
       select tag,count(*) as n from tagged cross join lateral unnest(tags) as tag group by tag
-    ), page as materialized (
+    ), matching as materialized (
       select * from tagged where ${filter}=any(tags)
-      order by due nulls last,company_id,kind,id limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}
+        and (${ownerId ?? null}::uuid is null or (owner_id=${ownerId ?? null}::uuid and owner_name is not null and kind<>'company'))
+    ), page as materialized (
+      select * from matching
+      order by case when ${followUpFilters.some((f) => f === filter)} then follow_due end,due nulls last,company_id,kind,id limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}
     )
     select (select jsonb_object_agg(tag,n) from totals) as counts,
+      (select count(*)::int from matching) as total,
+      (select jsonb_agg(jsonb_build_object('ownerId',owner_id,'name',owner_name,'total',total,'overdue',overdue)
+        order by overdue desc,total desc,owner_name,owner_id) from workload) as workload,
       coalesce((select jsonb_agg(jsonb_build_object(
         'id',p.id,'kind',p.kind,'companyId',p.company_id,'companyName',p.company_name,
         'year',p.return_year,'serviceType',p.service_type,'dueDate',p.due,'ownerName',p.owner_name,
-        'lastActivity',p.activity,'firstDocument',p.first_label,
+        'lastActivity',p.last_update,'firstDocument',p.first_label,
+        'followUp',case when p.completed_on is null and p.follow_status is not null then jsonb_build_object(
+          'status',p.follow_status,'assignee',p.follow_owner,'due',p.follow_due,'pending',p.pending,'mine',p.mine) end,
         'documentCount',coalesce(p.missing,0)+coalesce(p.rejected,0),'reviewCount',coalesce(p.waiting,0),
         'quarantined',p.quarantined,'issues',p.issues,'paused',p.paused,
         'companyItems',p.company_items,'companyExceptions',p.company_exceptions,
-        'ready',case when p.kind='filing' then ${readyForApprovalSql(tx)} else false end
-      ) order by p.due nulls last,p.company_id,p.kind,p.id)
+        'completedOn',p.completed_on,
+        'ready',case when p.kind='filing' and p.completed_on is null then ${readyForApprovalSql(tx)} else false end
+      ) order by case when ${followUpFilters.some((f) => f === filter)} then p.follow_due end,p.due nulls last,p.company_id,p.kind,p.id)
       from page p left join annual_return_cases arc on p.kind='filing' and arc.id=p.id),'[]'::jsonb) as rows
   `;
     if (!result) throw new Error("Portfolio unavailable");
@@ -216,7 +279,9 @@ export async function readPortfolio(
     ) as PortfolioPage["counts"];
     return {
       businessDate: today,
-      total: counts[filter],
+      followUpsEnabled,
+      total: result.total,
+      ...(manager ? { workload: result.workload ?? [] } : {}),
       counts,
       rows: result.rows.map((row) => ({
         ...row,

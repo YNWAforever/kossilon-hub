@@ -21,7 +21,7 @@ const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }
 const actor = {
   active: true,
   role: "Admin" as const,
-  userId: "trial",
+  userId: "20000000-0000-4000-8000-000000000001",
   authUserId: "trial",
   teamId: null,
 };
