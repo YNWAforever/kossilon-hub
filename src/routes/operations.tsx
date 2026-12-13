@@ -132,7 +132,10 @@ function OperationsRoute() {
   }
 
   if (search.view === "portfolio") {
-    const { view, ...query } = search;
+    // The router can retain unrelated URL parameters. Only forward the
+    // independently validated portfolio inputs to the strict server read.
+    const { view, q, filter, page, companyId } = search;
+    const query = { q, filter, page, ...(companyId ? { companyId } : {}) };
     return (
       <PortfolioPanel
         key={JSON.stringify(actor)}

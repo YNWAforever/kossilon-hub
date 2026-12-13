@@ -2,7 +2,11 @@ import type postgres from "postgres";
 import { z } from "zod";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import { caseScopeSql } from "@/features/annual-return/case-scope";
-import { readyForApprovalSql } from "@/features/annual-return/readiness-sql";
+import {
+  currentScanSql,
+  currentApprovalSql,
+  readyForApprovalSql,
+} from "@/features/annual-return/readiness-sql";
 import { checklistItemChineseName } from "@/lib/checklist-item-label";
 import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 import { daysBetween } from "@/lib/date-math";
@@ -51,18 +55,72 @@ export async function readPortfolio(
       from annual_return_cases arc join clients c on c.id=arc.company_id
       where ${caseScopeSql(tx, { ...scope, activeOnly: true }, today)}
         and arc.completed_at is null and arc.locked_at is null and coalesce(arc.import_origin,'client')='client'
+    ), linked_requirements as (
+      select r.case_id,r.checklist_item_id item,r.id requirement,l.document_id linked,
+        (r.applicability<>'required' and r.authorized_by is not null and r.updated_at is not null
+          and nullif(btrim(r.applicability_reason),'') is not null) waived,
+        greatest(r.updated_at,l.created_at) changed
+      from filings f join case_requirement_instances r on r.case_id=f.id
+      left join requirement_evidence_links l on l.requirement_instance_id=r.id
+    ), sources as (
+      select * from linked_requirements
+      union all
+      -- Verification creates the requirement links. Until then, review the
+      -- checklist receipt once, without claiming it belongs to a specific party.
+      -- A legacy checklist item without instances always uses its own file.
+      select ci.case_id,ci.id,null,ci.document_id,false,ci.updated_at
+      from filings f join annual_return_checklist_items ci on ci.case_id=f.id
+      left join linked_requirements r on r.case_id=ci.case_id and r.item=ci.id
+      group by ci.id
+      having count(r.requirement)=0 or (ci.status in ('Received','Rejected')
+        and bool_or(not r.waived) and not coalesce(bool_or(r.linked=ci.document_id),false))
+    ), evidence as (
+      select ci.case_id,ci.id item,ci.item_label,ci.required,ci.status,s.requirement,s.waived,
+        greatest(ci.updated_at,s.changed) changed,s.linked,
+        (${currentScanSql(tx)}) is true as safe,(${currentApprovalSql(tx)}) is true as approved,
+        d.verification_status='rejected' as refused,i.status='quarantined' as held
+      from sources s join filings f on f.id=s.case_id
+      join annual_return_checklist_items ci on ci.case_id=s.case_id and ci.id=s.item
+      left join documents d on d.id=s.linked
+        and d.company_id=f.company_id and (d.case_id=f.id or d.case_id is null)
+      left join document_versions v on v.document_id=d.id and v.superseded_by_version_id is null
+      left join document_upload_intents i on i.id=v.intent_id
+    ), requirements as (
+      select case_id,item,item_label,requirement,status,max(changed) changed,
+        case
+          when waived then null
+          when requirement is null and status='Missing' then case when required then 'missing' end
+          when requirement is null and status='Rejected' then case when required then 'rejected' end
+          when bool_or(safe and approved) then null
+          when bool_or(safe and not refused) then 'review'
+          when bool_or(held) then 'quarantine'
+          when bool_or(linked is not null and not safe) then 'blocked'
+          when bool_or(refused) then 'rejected'
+          when requirement is not null then 'missing'
+          when status in ('Received','Verified') then 'blocked'
+        end decision
+      from evidence group by case_id,item,item_label,requirement,waived,status,required
+    ), per_item as (
+      -- An unlinked receipt replaces at most one missing slot. If two people
+      -- owe the same item, one received file still leaves one outstanding.
+      select case_id,item,item_label,max(changed) changed,
+        greatest(0,count(*) filter(where decision='missing') -
+          count(*) filter(where requirement is null and status in ('Received','Rejected'))) missing,
+        count(*) filter(where decision='rejected') rejected,
+        count(*) filter(where decision='review') waiting,
+        bool_or(decision='blocked') scan_blocked, bool_or(decision='quarantine') scan_pending
+      from requirements group by case_id,item,item_label
     ), checklist as (
-      select i.case_id, max(i.updated_at) changed,
-        count(*) filter(where i.required and i.status='Missing') as missing,
-        count(*) filter(where i.required and i.status='Rejected') as rejected,
-        count(*) filter(where i.status='Received') as waiting,
-        (array_agg(i.item_label order by (i.status='Rejected') desc,i.id)
-          filter(where i.required and i.status in ('Missing','Rejected')))[1] first_label
-      from annual_return_checklist_items i join filings f on f.id=i.case_id group by i.case_id
+      select case_id,max(changed) changed,sum(missing) missing,sum(rejected) rejected,
+        sum(waiting) waiting,bool_or(scan_blocked) scan_blocked,bool_or(scan_pending) scan_pending,
+        (array_agg(item_label order by (rejected>0) desc,item)
+          filter(where missing+rejected>0))[1] first_label
+      from per_item group by case_id
     ), held as (
-      select u.company_id,u.case_id,count(*) as n
+      select u.company_id,u.case_id,count(*) filter(where u.status='quarantined') as n,
+        bool_or(u.status in ('failed','rejected')) as blocked
       from document_upload_intents u join clients c on c.id=u.company_id
-      where u.status='quarantined'
+      where (u.status='quarantined' or (u.status in ('failed','rejected') and u.document_id is not null))
         and not exists(select from document_versions v where v.intent_id=u.id and v.superseded_by_version_id is not null)
         and ((u.case_id is null and c.owns_company) or exists(select from filings f where f.id=u.case_id and f.company_id=u.company_id))
       group by u.company_id,u.case_id
@@ -81,7 +139,7 @@ export async function readPortfolio(
       where o.status='cancelled' and o.notification_type ~ '^(annual_return|service_subscription)_reminder_(1_month|2_week|1_week)$'
     ), work as (
       select f.company_id, f.id, 'filing' as kind, f.owner_id, f.filing_due_date due, f.return_year, null::text service_type,
-        i.first_label, i.missing, i.rejected, i.waiting,
+        i.first_label, i.missing, i.rejected, i.waiting,i.scan_blocked,i.scan_pending,
         (greatest(f.changed,i.changed,
           (select max(n.updated_at) from case_notes n where n.case_id=f.id),
           (select max(e.created_at) from timeline_events e where e.company_id=f.company_id and e.case_id=f.id and e.actor_type='user'),
@@ -91,13 +149,13 @@ export async function readPortfolio(
       from filings f left join checklist i on i.case_id=f.id
       union all
       select s.company_id,s.id,'renewal',c.assigned_owner_id,s.renewal_date,null,s.service_type,
-        null,null,null,null,null
+        null,null,null,null,null,null,null
       from service_subscriptions s join clients c on c.id=s.company_id
       where c.owns_company and s.status='Active'
     ), items as (
       select * from work
       union all
-      select c.id,c.id,'company',c.assigned_owner_id,null,null,null,null,null,null,null,null
+      select c.id,c.id,'company',c.assigned_owner_id,null,null,null,null,null,null,null,null,null,null
       from clients c where c.owns_company and (
         not exists(select from work w where w.company_id=c.id)
         or exists(select from held h where h.company_id=c.id and h.case_id is null))
@@ -112,9 +170,12 @@ export async function readPortfolio(
           case when owner.id is null then 'unassigned' end,
           case when c.contact_gap then 'contact' end,
           case when cancelled.item is not null then 'cancelled' end,
-          case when h.n>0 then 'quarantine' end
+          case when h.n>0 or w.scan_pending then 'quarantine' end,
+          case when h.blocked or w.scan_blocked then 'scanBlocked' end
         ],null) as issues
       from items w join clients c on c.id=w.company_id left join users owner on owner.id=w.owner_id and owner.active
+        and exists(select from staff_profiles sp where sp.user_id=owner.id and sp.active
+          and sp.role=owner.role and sp.team_id is not distinct from owner.team_id)
       left join held h on h.company_id=w.company_id and
         ((w.kind='filing' and h.case_id=w.id) or (w.kind='company' and h.case_id is null))
       left join cancelled on cancelled.company_id=w.company_id and cancelled.kind=w.kind and cancelled.item=w.id::text
@@ -145,7 +206,7 @@ export async function readPortfolio(
         'documentCount',coalesce(p.missing,0)+coalesce(p.rejected,0),'reviewCount',coalesce(p.waiting,0),
         'quarantined',p.quarantined,'issues',p.issues,'paused',p.paused,
         'companyItems',p.company_items,'companyExceptions',p.company_exceptions,
-        'ready',case when p.kind='filing' and p.quarantined=0 then ${readyForApprovalSql(tx)} else false end
+        'ready',case when p.kind='filing' then ${readyForApprovalSql(tx)} else false end
       ) order by p.due nulls last,p.company_id,p.kind,p.id)
       from page p left join annual_return_cases arc on p.kind='filing' and arc.id=p.id),'[]'::jsonb) as rows
   `;

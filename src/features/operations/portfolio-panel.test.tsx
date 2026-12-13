@@ -115,6 +115,27 @@ describe("Operations portfolio", () => {
     expect(caseReturnPath("/operations-evil?view=portfolio")).toBe("/annual-returns");
     expect(read.mock.calls[0][0].data).toEqual(query);
   });
+  it("shows approval readiness independently of blocked scans and other follow-up", async () => {
+    read.mockResolvedValueOnce({
+      ...page,
+      rows: [
+        {
+          ...page.rows[0],
+          ready: true,
+          quarantined: 0,
+          issues: ["scanBlocked", "cancelled"],
+          reviewCount: 0,
+          documentCount: 0,
+          firstDocument: null,
+        },
+      ],
+    });
+    mount();
+    await screen.findByText("青灣試用有限公司");
+    expect(screen.getByText("申報套件可送審")).toBeTruthy();
+    expect(screen.getByText(/請勿開啟/)).toBeTruthy();
+    expect(screen.queryByText(/覆核 \d+ 份已收文件/)).toBeNull();
+  });
   it("changes the read key at Hong Kong midnight and keeps a replacement actor out of the prior response", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-12T15:59:59Z"));

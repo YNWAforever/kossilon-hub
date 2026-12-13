@@ -16,6 +16,7 @@ export const issueKeys = [
   "contact",
   "cancelled",
   "quarantine",
+  "scanBlocked",
 ] as const;
 export type PortfolioIssue = (typeof issueKeys)[number];
 export const filters = [

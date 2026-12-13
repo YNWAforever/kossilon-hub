@@ -4,6 +4,7 @@ import { createSqlClient } from "@/server/db/client";
 import { createDocumentRepository } from "@/features/documents/repository";
 import { createAnnualReturnRepository } from "./repository";
 import { createHandoffRepository } from "./handoff-repository";
+import { readPortfolio } from "@/features/operations/portfolio-repository";
 import type { AuthenticatedActor } from "@/features/auth/types";
 
 const url = process.env.TEST_DATABASE_URL,
@@ -99,6 +100,101 @@ describe.skipIf(!url)("actual Postgres approved manual handoff facts", () => {
       }),
     ).rejects.toBe(rollback);
   }
+  it("keeps package readiness independent from supplementary quarantine or unavailable ownership", async () => {
+    await fixture(async (tx, f) => {
+      const row = async () =>
+        (
+          await readPortfolio(tx, f.actor, {
+            companyId: f.companyId,
+            filter: "overview",
+            page: 1,
+            q: "",
+          })
+        ).rows[0];
+      expect((await row()).ready).toBe(true);
+      await tx`insert into document_upload_intents(company_id,case_id,requested_by_auth_user_id,category,file_name,content_type,expected_size_bytes,checksum_sha256,object_key,status,expires_at)
+        values(${f.companyId},${f.caseId},'local-only','registry','supplement.pdf','application/pdf',4,repeat('b',64),'supplement','quarantined',now()+interval '1 day')`;
+      expect(await row()).toMatchObject({ ready: true, quarantined: 1 });
+      await tx`update staff_profiles set active=false where user_id=${f.actor.userId}`;
+      const blocked = await row();
+      expect(blocked.ownerName).toBeNull();
+      expect(blocked.issues).toContain("unassigned");
+    });
+  });
+  it("uses per-party requirements, authorised waivers and current scan evidence", async () => {
+    await fixture(async (tx, f) => {
+      const row = async () =>
+        (
+          await readPortfolio(tx, f.actor, {
+            companyId: f.companyId,
+            filter: "overview",
+            page: 1,
+            q: "",
+          })
+        ).rows[0];
+      const [person] =
+        await tx`insert into case_parties(case_id,party_type,display_name,confirmed_by,confirmed_at)
+        values(${f.caseId},'director','Private director',${f.actor.userId},now()) returning id`;
+      const [extra] =
+        await tx`insert into case_requirement_instances(case_id,checklist_item_id,party_id,requirement_key,template_version)
+        select case_id,checklist_item_id,${person.id},requirement_key,template_version from case_requirement_instances where case_id=${f.caseId} returning id`;
+      const gap = await row();
+      expect(gap.issues).toContain("missing");
+      expect(gap.documentCount).toBe(1);
+      expect(JSON.stringify(gap)).not.toContain("Private director");
+      await tx`update case_requirement_instances set applicability='waived',applicability_reason='sample',authorized_by=${f.actor.userId} where id=${extra.id}`;
+      expect((await row()).issues).not.toContain("missing");
+      await tx`update annual_return_checklist_items set status='Received',verified_at=null where case_id=${f.caseId}`;
+      await tx`update documents set verification_status='pending',verified_by=null,verified_at=null,reviewed_document_version_id=null where id=${f.received[0]}`;
+      expect((await row()).reviewCount).toBe(1);
+      for (const state of ["rejected", "failed", "quarantined"]) {
+        await tx`update document_upload_intents set status=${state} where document_id=${f.received[0]}`;
+        const result = await row();
+        expect(result.reviewCount).toBe(0);
+        expect(result.issues).not.toContain("review");
+        expect(result.issues).toContain(state === "quarantined" ? "quarantine" : "scanBlocked");
+      }
+    });
+  });
+  it("counts checklist receipts before verification creates links, without covering every party", async () => {
+    await fixture(async (tx, f) => {
+      const row = async () =>
+        (
+          await readPortfolio(tx, f.actor, {
+            companyId: f.companyId,
+            filter: "overview",
+            page: 1,
+            q: "",
+          })
+        ).rows[0];
+      // Model a new receipt. No requirement link exists before verification.
+      await tx`delete from requirement_evidence_links where document_id=${f.received[0]}`;
+      await tx`update annual_return_checklist_items set status='Received',verified_at=null where case_id=${f.caseId}`;
+      await tx`update documents set verification_status='pending',verified_by=null,verified_at=null,reviewed_document_version_id=null where id=${f.received[0]}`;
+      const pending = await row();
+      expect(pending.reviewCount).toBe(1);
+      expect(pending.issues).not.toContain("missing");
+      await tx`update document_upload_intents set status='rejected' where document_id=${f.received[0]}`;
+      const unsafe = await row();
+      expect(unsafe.issues).toContain("scanBlocked");
+      expect(unsafe.issues).not.toContain("review");
+      expect(unsafe.issues).not.toContain("missing");
+      await tx`update document_upload_intents set status='available' where document_id=${f.received[0]}`;
+      await tx`update annual_return_checklist_items set status='Rejected' where case_id=${f.caseId}`;
+      await tx`update documents set verification_status='rejected' where id=${f.received[0]}`;
+      const rejected = await row();
+      expect(rejected.issues).toContain("rejected");
+      expect(rejected.issues).not.toContain("missing");
+      const [person] =
+        await tx`insert into case_parties(case_id,party_type,display_name,confirmed_by,confirmed_at)
+        values(${f.caseId},'director','Another director',${f.actor.userId},now()) returning id`;
+      await tx`insert into case_requirement_instances(case_id,checklist_item_id,party_id,requirement_key,template_version)
+        select case_id,checklist_item_id,${person.id},requirement_key,template_version from case_requirement_instances where case_id=${f.caseId}`;
+      const second = await row();
+      expect(second.issues).toEqual(expect.arrayContaining(["missing", "rejected"]));
+      expect(second.documentCount).toBe(2);
+    });
+  });
   async function submitted(
     tx: import("postgres").TransactionSql,
     f: Awaited<ReturnType<typeof seedFixture>>,

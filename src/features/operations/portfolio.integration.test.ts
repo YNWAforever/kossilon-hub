@@ -78,7 +78,9 @@ describe.skipIf(!url)("portfolio read", () => {
         stalled: 1,
         missing: 1,
         rejected: 1,
-        review: 1,
+        // "Received" without any file or scan lineage is not safe for review.
+        review: 0,
+        scanBlocked: 1,
         contact: 2,
         paused: 2,
       });
@@ -96,7 +98,7 @@ describe.skipIf(!url)("portfolio read", () => {
       expect(page.rows[0].issues).not.toContain("rejected");
       const rejected = await query(tx, { filter: "rejected" });
       expect(rejected.rows.map((x) => x.id)).toEqual([later]);
-      expect(rejected.rows[0].issues).toEqual(expect.arrayContaining(["review", "rejected"]));
+      expect(rejected.rows[0].issues).toEqual(expect.arrayContaining(["scanBlocked", "rejected"]));
       expect((await query(tx, { companyId: id, filter: "all" })).rows.map((x) => x.id)).toEqual([
         first,
         later,

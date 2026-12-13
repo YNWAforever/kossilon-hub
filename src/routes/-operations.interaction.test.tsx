@@ -165,7 +165,7 @@ async function startClock() {
 
 describe("Operations trustworthy observation", () => {
   it("isolates portfolio reads from maintenance controls and never requests the portfolio in demo", async () => {
-    state.search = { view: "portfolio", q: "", page: 1, filter: "overview" };
+    state.search = { view: "portfolio", q: "", page: 1, filter: "overview", utm_source: "staff" };
     state.dataMode = "demo";
     await mount();
     expect(state.portfolio).not.toHaveBeenCalled();
@@ -174,6 +174,7 @@ describe("Operations trustworthy observation", () => {
     state.portfolio.mockRejectedValueOnce(new Error("denied"));
     await mount("客戶組合與例外");
     expect(state.portfolio).toHaveBeenCalledTimes(1);
+    expect(state.portfolio.mock.calls[0][0].data).toEqual({ q: "", page: 1, filter: "overview" });
     expect(state.query).not.toHaveBeenCalled();
     expect(screen.queryByText("資料庫結構")).toBeNull();
     expect(screen.queryByRole("button", { name: /發送/ })).toBeNull();

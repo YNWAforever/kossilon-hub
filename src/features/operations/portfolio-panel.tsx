@@ -45,6 +45,7 @@ const names: Record<PortfolioFilter, string> = {
   contact: "欠主要聯絡人或有效電郵",
   cancelled: "已取消提醒",
   quarantine: "文件隔離中",
+  scanBlocked: "掃描未通過或未核實",
   paused: "提醒暫停中",
 };
 const shortcuts = [
@@ -83,15 +84,18 @@ function Deadline({ row }: { row: PortfolioRow }) {
 
 function nextStep(row: PortfolioRow) {
   const has = (key: PortfolioRow["issues"][number]) => row.issues.includes(key);
-  if (has("quarantine")) return `${row.quarantined} 份文件等候掃描，請保持隔離`;
+  if (has("scanBlocked")) return "請勿開啟相關文件，先核對掃描紀錄";
+  if (has("quarantine"))
+    return `${row.quarantined ? row.quarantined + " 份" : ""}文件等候掃描，請保持隔離`;
   if (has("unassigned")) return "請主管核對負責人";
   if (has("cancelled")) return "先核對發送紀錄，避免重複跟進";
   if (row.firstDocument)
     return `${has("rejected") ? "核對退回原因" : "欠缺"} ${row.firstDocument}${row.documentCount > 1 ? ` 等 ${row.documentCount} 項` : ""}`;
   if (has("review")) return `覆核 ${row.reviewCount} 份已收文件`;
+  if (has("contact")) return "請負責人核對聯絡資料";
   if (row.kind === "renewal") return "核對續期安排";
   if (row.kind === "company") return "核對公司資料及工作安排";
-  if (row.ready) return "文件及付款已核對，待套件批准";
+  if (row.ready) return "交由覆核人核對套件";
   return "開啟案件核對申報條件";
 }
 
@@ -117,6 +121,16 @@ function WorkRow({
       <div className="min-w-0">
         <h3 className="font-semibold">{row.companyName}</h3>
         <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+        {row.kind === "filing" && (
+          <p
+            className={cn(
+              "mt-1 text-xs",
+              row.ready ? "font-medium text-status-green-text" : "text-muted-foreground",
+            )}
+          >
+            {row.ready ? "申報套件可送審" : "申報套件未就緒"}
+          </p>
+        )}
         {query.filter === "overview" && row.companyItems > 1 && (
           <Button
             variant="link"
@@ -136,7 +150,8 @@ function WorkRow({
           {nextStep(row)}
         </p>
         {row.firstDocument &&
-          (row.quarantined > 0 ||
+          (row.issues.includes("quarantine") ||
+            row.issues.includes("scanBlocked") ||
             row.issues.includes("unassigned") ||
             row.issues.includes("cancelled")) && (
             <p className="text-xs">
@@ -150,7 +165,7 @@ function WorkRow({
                 key={issue}
                 className={cn(
                   "rounded px-1.5 py-1 text-xs font-medium",
-                  issue === "rejected" || issue === "stalled"
+                  issue === "rejected" || issue === "stalled" || issue === "scanBlocked"
                     ? "bg-status-red-soft text-status-red-text"
                     : issue === "review"
                       ? "bg-status-blue-soft text-status-blue-text"

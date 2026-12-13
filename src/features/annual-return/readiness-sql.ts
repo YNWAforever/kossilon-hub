@@ -4,20 +4,27 @@ import { ANNUAL_RETURN_REQUIREMENTS, REQUIREMENT_MARKERS } from "./requirement-t
 import { creditedPaymentEvidenceSql } from "./payment-evidence-state";
 type Query = SqlClient | postgres.TransactionSql;
 
+// Both readers join document d, current version v and its upload intent i.
+// A file can await business review only after this exact version passes.
+export function currentScanSql(sql: Query) {
+  return sql`v.verified_checksum_sha256 is not null and v.verified_checksum_sha256<>''
+      and v.declared_checksum_sha256=v.verified_checksum_sha256 and v.verified_byte_size>0
+      and v.storage_url=d.storage_url and i.object_key=v.storage_url
+      and i.document_id=d.id and i.company_id=d.company_id and i.case_id is not distinct from d.case_id
+      and i.checksum_sha256=v.declared_checksum_sha256 and i.scan_document_version_id=v.id
+      and i.status='available' and i.scan_verdict_source='provider'`;
+}
+export function currentApprovalSql(sql: Query) {
+  return sql`d.verification_status='verified' and d.reviewed_document_version_id=v.id
+      and d.verified_by is not null and d.verified_at is not null and d.verified_at>=v.created_at`;
+}
 /** SQL read eligibility mirrors computeReadiness. Commands still recheck canonical domain evidence under locks. */
 function usableDocument(sql: Query, id: postgres.Fragment) {
   return sql`select d.id,v.id version_id from documents d
     join document_versions v on v.document_id=d.id and v.superseded_by_version_id is null
     join document_upload_intents i on i.id=v.intent_id
     where d.id=${id} and d.company_id=arc.company_id and (d.case_id=arc.id or d.case_id is null)
-      and d.verification_status='verified' and d.reviewed_document_version_id=v.id
-      and d.verified_by is not null and d.verified_at is not null and d.verified_at>=v.created_at
-      and v.verified_checksum_sha256 is not null and v.verified_checksum_sha256<>''
-      and v.declared_checksum_sha256=v.verified_checksum_sha256 and v.verified_byte_size>0
-      and v.storage_url=d.storage_url and i.object_key=v.storage_url
-      and i.document_id=d.id and i.company_id=d.company_id and i.case_id is not distinct from d.case_id
-      and i.checksum_sha256=v.declared_checksum_sha256 and i.scan_document_version_id=v.id
-      and i.status='available' and i.scan_verdict_source='provider'`;
+      and ${currentApprovalSql(sql)} and ${currentScanSql(sql)}`;
 }
 function chosenVersion(sql: Query) {
   return sql`select usable.version_id from requirement_evidence_links l
