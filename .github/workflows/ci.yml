@@ -107,6 +107,7 @@ jobs:
           REHEARSAL_DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
         run: |
           node --experimental-strip-types scripts/prepare-forward-migration-0086.ts --check
+          node --experimental-strip-types scripts/prepare-forward-migration-0087.ts --check
           node scripts/rehearse-migration-0086.mjs
           node --experimental-strip-types scripts/rehearse-migration-0086-forward.ts
 
@@ -190,12 +191,24 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Verify the pilot journey on migrated historical PostgreSQL
         run: |
-          bun scripts/db-migrate.ts
+          # The fixture rewinds 0086. Build its baseline without pre-installing
+          # 0087, so the historical upgrade actually exercises the new DDL.
+          baseline=$(mktemp -d)
+          mkdir -p "$baseline/db/migrations"
+          for path in db/migrations/*.sql; do
+            if [[ "$path" < db/migrations/0087_ ]]; then
+              cp "$path" "$baseline/db/migrations/"
+            fi
+          done
+          (cd "$baseline" && bun "$GITHUB_WORKSPACE/scripts/db-migrate.ts")
           bun scripts/db-seed-annual-return.ts
           node scripts/rehearse-migration-0086-forward.ts
           node scripts/fixtures/historical-reminder-layout.ts
           psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f docs/releases/2026-12-02-forward-0086-historical.sql
-          npm run test -- src/features/service-subscriptions/repository.test.ts src/features/annual-return/repository.test.ts src/features/annual-return/reminder-evidence.integration.test.ts src/features/operations/reminder-preview.integration.test.ts
+          # CI is a seeded local database. The target-bound package is only for Neon.
+          psql "$TEST_DATABASE_URL" -X -1 -v ON_ERROR_STOP=1 -f db/migrations/0087_company_reminder_activation.sql \
+            -c "INSERT INTO schema_migrations(id) VALUES ('0087_company_reminder_activation.sql')"
+          npm run test -- src/features/service-subscriptions/repository.test.ts src/features/annual-return/repository.test.ts src/features/annual-return/reminder-evidence.integration.test.ts src/features/operations/reminder-preview.integration.test.ts src/features/portfolio/portfolio.integration.test.ts
 
   # Preserve the existing required release check.
   verify:
