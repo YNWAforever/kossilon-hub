@@ -44,6 +44,7 @@ const CHECKLIST_STATUSES: readonly ChecklistStatus[] = [
 ];
 
 type AnnualCaseRow = {
+  paused: boolean;
   case_id: string;
   historical: boolean;
   company_id: string;
@@ -56,6 +57,7 @@ type AnnualCaseRow = {
 };
 
 type SubscriptionRow = {
+  paused: boolean;
   subscription_id: string;
   company_id: string;
   company_name: string;
@@ -103,6 +105,7 @@ export function createReminderPreviewRepository(
     return sql<AnnualCaseRow[]>`
           select
             arc.id::text as case_id,
+            (to_jsonb(c)->>'reminder_activation_id' is null or c.status<>'active') as paused,
             (c.data_origin = 'historical' or arc.import_origin = 'historical') is true as historical,
             arc.company_id::text as company_id,
             c.company_name,
@@ -158,6 +161,7 @@ export function createReminderPreviewRepository(
         sql<SubscriptionRow[]>`
           select
             ss.id::text as subscription_id,
+            (to_jsonb(c)->>'reminder_activation_id' is null or c.status<>'active') as paused,
             ss.company_id::text as company_id,
             c.company_name,
             ss.renewal_date::text as renewal_date,
@@ -189,6 +193,7 @@ export function createReminderPreviewRepository(
             and c.data_origin = 'client'
             and ss.renewal_date <= (${businessDate}::date + ${SUBSCRIPTION_HORIZON_DAYS} * interval '1 day')
             and (${scope.companyTeamId}::uuid is null or c.assigned_team_id = ${scope.companyTeamId}::uuid)
+            and (${scope.annualFilters.companyIds ?? null}::uuid[] is null or ss.company_id=any(${scope.annualFilters.companyIds ?? null}::uuid[]))
           order by ss.renewal_date, c.company_name, ss.id
           limit ${REMINDER_PREVIEW_SCAN_LIMIT + 1}
         `,
@@ -252,6 +257,7 @@ function checklistOf(
 function toAnnualCandidate(row: AnnualCaseRow): AnnualReminderPreviewCandidate {
   return {
     kind: "annual_return",
+    paused: row.paused,
     referenceId: row.case_id,
     companyId: row.company_id,
     companyName: row.company_name,
@@ -272,6 +278,7 @@ function toSubscriptionCandidate(row: SubscriptionRow): SubscriptionReminderPrev
   });
   return {
     kind: "service_subscription",
+    paused: row.paused,
     referenceId: row.subscription_id,
     companyId: row.company_id,
     companyName: row.company_name,

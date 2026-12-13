@@ -109,6 +109,7 @@ describe.skipIf(!databaseUrl)("reminder preview repository", () => {
           await tx`
         insert into company_contacts(company_id,name,role,email,is_primary)
         select id,'Sample contact','Director','read-only@example.test',true from companies where company_name like ${prefix + "%"} and right(company_name,3)<>'052'`;
+          await tx`update companies set reminder_activation_id=gen_random_uuid() where company_name like ${prefix + "%"} and data_origin='client' and right(company_name,3)<>'052'`;
           const snapshot = () => tx`select (select count(*) from notification_outbox) as outbox,
         (select count(*) from annual_return_reminder_events) as events,
         (select count(*) from timeline_events) as timeline,
@@ -259,6 +260,7 @@ describe.skipIf(!databaseUrl)("reminder preview repository", () => {
                 (${CONTACT_A}, ${COMPANY_ANNUAL_A}, 'Preview Contact A', 'Director', ${CONTACT_EMAIL}, true),
                 (${CONTACT_SUB}, ${COMPANY_SUB_ELIGIBLE}, 'Preview Contact Sub', 'Director', ${CONTACT_SUB_EMAIL}, true)
             `;
+            await tx`update companies set reminder_activation_id=gen_random_uuid() where id in (${COMPANY_ANNUAL_A},${COMPANY_SUB_ELIGIBLE})`;
             await tx`
               insert into service_subscriptions (
                 id, company_id, service_type, fee, renewal_date

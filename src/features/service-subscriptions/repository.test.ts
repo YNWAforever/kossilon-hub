@@ -342,6 +342,7 @@ describe.skipIf(!databaseUrl)("service subscriptions integration", () => {
             await tx`select id from timeline_events where metadata->>'subscriptionId'=${subscription.id} and metadata->>'reason'='no_primary_contact'`,
           ).toHaveLength(1);
           await tx`insert into company_contacts(company_id,name,role,email,phone,is_primary) values(${company.id},'Reminder contact','Director','contact@example.test','+85255550123',true)`;
+          await tx`update companies set reminder_activation_id=gen_random_uuid() where id=${company.id}`;
           await run("2026-08-13");
           await run("2026-08-13");
           expect(await messages()).toEqual([

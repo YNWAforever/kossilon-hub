@@ -6,6 +6,7 @@
  * with reality — db-integration-files.convention.test.ts enforces it.
  */
 export const DB_INTEGRATION_TEST_FILES = [
+  "src/features/portfolio/portfolio.integration.test.ts",
   "src/features/admin/handover-execution.integration.test.ts",
   "src/features/admin/handover-scope.integration.test.ts",
   "src/features/admin/last-admin.integration.test.ts",

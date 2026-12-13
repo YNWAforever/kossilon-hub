@@ -99,6 +99,8 @@ export type ClientListFilters = {
 };
 
 type DetailRow = SummaryRow & {
+  reminders_enabled: boolean | null;
+  reminder_revision: string | null;
   incorporation_date: string | Date;
   annual_return_basis_date: string | Date;
   registered_office: string;
@@ -408,6 +410,8 @@ export function createClientRepository(
         c.status,
         c.incorporation_date,
         c.annual_return_basis_date,
+        case when to_jsonb(c) ? 'reminder_activation_id' then to_jsonb(c)->>'reminder_activation_id' is not null end as reminders_enabled,
+        to_jsonb(c)->>'reminder_revision' as reminder_revision,
         c.registered_office,
         c.company_secretary,
         u.id as owner_id,
@@ -535,6 +539,8 @@ export function createClientRepository(
 
     return {
       ...mapSummary(detailRow),
+      remindersEnabled: detailRow.reminders_enabled,
+      reminderRevision: detailRow.reminder_revision,
       incorporationDate: dateOnly(detailRow.incorporation_date),
       annualReturnBasisDate: dateOnly(detailRow.annual_return_basis_date),
       registeredOffice: detailRow.registered_office,

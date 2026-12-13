@@ -20,6 +20,9 @@ import { InspectionRequestFormDialog } from "@/components/clients/inspection-req
 import { ResolveInspectionRequestDialog } from "@/components/clients/resolve-inspection-request-dialog";
 import { DeadlinePill } from "@/components/deadline-pill";
 import { ServiceSubscriptionsSection } from "./service-subscriptions-section";
+import { CompanyReminderPanel } from "@/features/portfolio/company-reminder-panel";
+import { refreshReminderViews } from "@/features/portfolio/invalidate";
+import type { AuthenticatedActor } from "@/features/auth/types";
 import { ClientDocuments, ClientWorkOverview } from "./client-work-overview";
 import { clientDetailSearch } from "../register-view-state";
 import { clientCaseReturnPath } from "../client-return-context";
@@ -85,7 +88,7 @@ export function ProductionClientDetail({
   returnTo,
 }: {
   clientId: string;
-  actorScope?: unknown;
+  actorScope?: AuthenticatedActor | null;
   returnTo?: string;
 }) {
   // A malformed link can never name a client; asking the server only fails
@@ -105,7 +108,7 @@ function ClientDetail({
   returnTo,
 }: {
   clientId: string;
-  actorScope?: unknown;
+  actorScope?: AuthenticatedActor | null;
   returnTo: string;
 }) {
   const queryClient = useQueryClient();
@@ -141,8 +144,7 @@ function ClientDetail({
   });
 
   function invalidate() {
-    void queryClient.invalidateQueries({ queryKey: ["clients", clientId] });
-    void queryClient.invalidateQueries({ queryKey: ["clients"] });
+    void refreshReminderViews(queryClient);
   }
 
   async function handleRemoveContact(contactId: string) {
@@ -491,6 +493,12 @@ function ClientDetail({
             新增聯絡人
           </Button>
         </div>
+        <CompanyReminderPanel
+          key={JSON.stringify([actorScope, clientId, client.reminderRevision])}
+          companyId={clientId}
+          active={client.remindersEnabled}
+          canManage={actorScope?.role === "Admin" && actorScope.active && !!actorScope.userId}
+        />
         <div className="divide-y">
           {client.contacts.map((contact) => (
             <div key={contact.id} className="flex items-center justify-between gap-3 py-3">

@@ -10,6 +10,8 @@ import tailwind from "@tailwindcss/vite";
 const local = (path) => fileURLToPath(new URL(path, import.meta.url));
 const reads = local("./reads.ts");
 const baseline = process.argv.includes("--baseline");
+const portfolio = process.argv.includes("--portfolio");
+if (portfolio && baseline) throw new Error("No baseline for the portfolio trial");
 const reference = "afa4e9c0072dcedb2973aece51fa94c035eaf45f";
 const todayFile = local("../../src/routes/today.tsx").replaceAll("\\", "/");
 const result = await build({
@@ -33,6 +35,7 @@ const result = await build({
   ],
   resolve: {
     alias: {
+      ...(portfolio ? { "./server-fns": local("../portfolio-trial/fixtures.ts") } : {}),
       "@/features/annual-return/server-fns": reads,
       "@/features/annual-return/work-views-other-server": reads,
       "@/features/operations/today-reminders-server": reads,
@@ -46,7 +49,11 @@ const result = await build({
   build: {
     write: false,
     cssCodeSplit: false,
-    lib: { entry: local("./entry.tsx"), name: "TodayTrial", formats: ["iife"] },
+    lib: {
+      entry: local(portfolio ? "../portfolio-trial/entry.tsx" : "./entry.tsx"),
+      name: "TodayTrial",
+      formats: ["iife"],
+    },
   },
 });
 const output = (Array.isArray(result) ? result[0] : result).output;
@@ -68,7 +75,7 @@ if (
 const html = `<!doctype html><html lang="zh-HK"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
-<title>今日工作 · ComSec OS 離線演練</title><style>${css.source}
+<title>${portfolio ? "匯入主要聯絡人" : "今日工作"} · ComSec OS 離線演練</title><style>${css.source}
 body{margin:0} #trial{max-width:1160px;margin:auto}
 .trial-banner{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;padding:14px 24px;border-bottom:1px solid var(--border);font-size:14px}
 .trial-banner div{flex:1;min-width:9rem}.trial-banner small{display:block;color:var(--muted-foreground);margin-top:3px}
@@ -76,7 +83,8 @@ body{margin:0} #trial{max-width:1160px;margin:auto}
 .trial-case a{justify-self:start}
 </style></head><body><div id="trial"></div>
 <script>${js.code.replace(/<\/script/gi, "<\\/script")}</script></body></html>`;
-await mkdir(local("../../logs/today-trial/"), { recursive: true });
+const directory = portfolio ? "portfolio-trial" : "today-trial";
+await mkdir(local("../../logs/" + directory + "/"), { recursive: true });
 const target = baseline ? "before.html" : "index.html";
-await writeFile(local("../../logs/today-trial/" + target), html);
-console.log("Built logs/today-trial/" + target);
+await writeFile(local("../../logs/" + directory + "/" + target), html);
+console.log("Built logs/" + directory + "/" + target);

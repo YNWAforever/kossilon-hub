@@ -115,6 +115,8 @@ export type ClientDocument = {
 };
 
 export type ClientDetail = ClientSummary & {
+  remindersEnabled?: boolean | null;
+  reminderRevision?: string | null;
   incorporationDate: string;
   annualReturnBasisDate: string;
   registeredOffice: string;

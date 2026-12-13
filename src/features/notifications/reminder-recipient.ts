@@ -18,7 +18,9 @@ export function currentReminderChannels(): ReminderChannels {
   const { capabilities } = runtimeCapabilities(process.env);
   return {
     email: capabilities.some((entry) => entry.id === "email" && entry.configured),
-    whatsapp: capabilities.some((entry) => entry.id === "whatsapp" && entry.configured),
+    // Company approval covers email only. Connecting a provider later must
+    // never silently change an approved recipient or delivery channel.
+    whatsapp: false,
   };
 }
 

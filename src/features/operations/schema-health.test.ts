@@ -198,6 +198,7 @@ describe("reviewed historical lineage", () => {
     // fixture so the historical-lineage tests are about history, not about the
     // release currently rolling out; the rollout itself is covered separately.
     "0086_subscription_reminder_periods.sql",
+    "0087_company_reminder_activation.sql",
   ]);
   const receipt = {
     id: HISTORICAL_RELEASE_RECEIPT.id,
