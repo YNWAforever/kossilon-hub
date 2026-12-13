@@ -5,6 +5,7 @@ export async function refreshReminderViews(client: QueryClient) {
     [
       ["clients"],
       ["operations", "reminder-preview"],
+      ["operations", "portfolio"],
       ["annual-return", "work-views"],
       ["annual-return", "today-reminders"],
     ].map((queryKey) => client.invalidateQueries({ queryKey })),

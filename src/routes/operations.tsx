@@ -1,12 +1,14 @@
 import { pageTitle } from "@/lib/page-title";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link, type SearchSchemaInput } from "@tanstack/react-router";
 
 import { DemoUnavailable } from "@/components/demo-unavailable";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { NotificationDispatchCard } from "@/features/operations/notification-dispatch-card";
 import { ReminderPreviewPanel } from "@/features/operations/reminder-preview-card";
+import { PortfolioPanel } from "@/features/operations/portfolio-panel";
+import { portfolioSearch } from "@/features/operations/portfolio";
 import { getOperationsHealth } from "@/features/operations/server-fns";
 import {
   dispatchCountLabel,
@@ -29,6 +31,15 @@ import { formatHongKongTimestamp } from "@/features/whatsapp/conversations";
 
 export const Route = createFileRoute("/operations")({
   head: () => ({ meta: [{ title: pageTitle("系統運作") }] }),
+  validateSearch: (
+    input: SearchSchemaInput & {
+      view?: unknown;
+      q?: unknown;
+      filter?: unknown;
+      companyId?: unknown;
+      page?: unknown;
+    },
+  ) => portfolioSearch(input),
   component: OperationsRoute,
 });
 
@@ -99,11 +110,13 @@ function QueueRow({ label, depth }: { label: string; depth: JobQueueDepth }) {
 
 function OperationsRoute() {
   const { dataMode, actor } = Route.useRouteContext();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
 
   const healthQuery = useQuery({
     queryKey: ["operations", "health"],
     queryFn: () => getOperationsHealth(),
-    enabled: dataMode === "production",
+    enabled: dataMode === "production" && search.view !== "portfolio",
     retry: false,
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
@@ -115,6 +128,18 @@ function OperationsRoute() {
         <PageHeader eyebrow="管理" title="系統運作" />
         <DemoUnavailable message="系統運作讀取正式資料。示範模式沒有排程，也沒有可讀取的執行紀錄。" />
       </main>
+    );
+  }
+
+  if (search.view === "portfolio") {
+    const { view, ...query } = search;
+    return (
+      <PortfolioPanel
+        key={JSON.stringify(actor)}
+        actor={actor}
+        query={query}
+        onChange={(next) => void navigate({ search: { view, ...next } })}
+      />
     );
   }
 
@@ -138,13 +163,22 @@ function OperationsRoute() {
         title="系統運作"
         subtitle="所有時間均為香港時間（UTC+8）；此頁開啟時每分鐘更新。"
         actions={
-          <Button
-            type="button"
-            onClick={() => void healthQuery.refetch()}
-            disabled={healthQuery.isFetching}
-          >
-            {healthQuery.isFetching ? "正在更新" : "重新載入"}
-          </Button>
+          <>
+            {actor?.active && actor.userId && actor.role !== "Client" && (
+              <Button asChild variant="primary">
+                <Link to="/operations" search={{ view: "portfolio" }}>
+                  客戶組合與例外
+                </Link>
+              </Button>
+            )}
+            <Button
+              type="button"
+              onClick={() => void healthQuery.refetch()}
+              disabled={healthQuery.isFetching}
+            >
+              {healthQuery.isFetching ? "正在更新" : "重新載入"}
+            </Button>
+          </>
         }
       />
 

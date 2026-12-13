@@ -45,7 +45,9 @@ export function portfolioScope(actor: AuthenticatedActor) {
     active: actor.active,
   });
 }
-export function portfolioSearch(raw: Record<string, unknown>) {
+export function portfolioSearch(
+  raw: Record<string, unknown>,
+): ({ view: "portfolio" } & PortfolioQuery) | { view?: never } {
   if (raw.view !== "portfolio") return {};
   const { q, filter, page, companyId } = raw;
   const query = portfolioInput.parse({ q, filter, page, companyId });

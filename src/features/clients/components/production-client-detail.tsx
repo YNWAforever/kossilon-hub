@@ -245,7 +245,9 @@ function ClientDetail({
         actions={
           <>
             <Button asChild>
-              <a href={returnTo}>返回客戶清單</a>
+              <a href={returnTo}>
+                {returnTo.startsWith("/operations?") ? "返回客戶組合" : "返回客戶清單"}
+              </a>
             </Button>
             {optionsQuery.data ? (
               <Button onClick={() => setIsEditOpen(true)}>編輯客戶</Button>

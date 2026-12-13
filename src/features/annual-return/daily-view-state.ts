@@ -32,6 +32,7 @@ export function caseReturnPath(input: unknown): string {
   if (parseEntityId(clientId) !== null) return input;
   return [
     "/today",
+    "/operations",
     "/annual-returns",
     "/work-queue",
     "/clients",

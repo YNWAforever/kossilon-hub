@@ -26,11 +26,11 @@ Test cross-team access, later filings obscured by an earlier deadline, zero vers
 
 ### 2. Operations workflow
 
-- [ ] Add failing `portfolio-panel.test.tsx` and route checks covering drill-down, return, access loss, refresh, failed reads and demo isolation.
-- [ ] Implement `portfolio-panel.tsx`, route state in `src/routes/operations.tsx`, safe return links in `daily-view-state.ts` and invalidation alongside existing reminder reads.
-- [ ] Run component and route tests. Commit the staff view.
+- [x] Add failing `portfolio-panel.test.tsx` and route checks covering drill-down, return, access loss, refresh, failed reads and demo isolation.
+- [x] Implement `portfolio-panel.tsx`, route state in `src/routes/operations.tsx`, safe return links in `daily-view-state.ts` and invalidation alongside existing reminder reads.
+- [x] Run component and route tests. Commit the staff view.
 
 ### 3. Verification
 
-- [ ] Build a local fictional walkthrough from the actual components. Check keyboard interaction, layout at 390 and 1280 pixels and accessibility with no network requests.
+- [x] Build a local fictional walkthrough from the actual components. Check keyboard interaction, layout at 390 and 1280 pixels and accessibility with no network requests.
 - [ ] Verify lint, types, production build, regression tests, branch review and a clean diff. Record limitations and the operator exercise in `docs/demo`.

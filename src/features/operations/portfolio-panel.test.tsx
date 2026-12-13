@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { filters, type PortfolioPage, type PortfolioQuery, portfolioReturnPath } from "./portfolio";
+import { caseReturnPath } from "@/features/annual-return/daily-view-state";
+import { clientDetailSearch } from "@/features/clients/register-view-state";
+
+const read = vi.hoisted(() => vi.fn());
+vi.mock("./portfolio-server", () => ({ getPortfolioPage: read }));
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  Link: ({
+    children,
+    to,
+    params,
+    search,
+    hash,
+    ...props
+  }: {
+    children: ReactNode;
+    to: string;
+    params?: { id: string };
+    search?: { returnTo: string };
+    hash?: string;
+  }) => (
+    <a
+      {...props}
+      href={to.replace("$id", params?.id ?? "") + (hash ? "#" + hash : "")}
+      data-return={search?.returnTo}
+    >
+      {children}
+    </a>
+  ),
+}));
+import { PortfolioPanel } from "./portfolio-panel";
+
+const actor = {
+  active: true,
+  userId: "staff",
+  teamId: "alpha",
+  role: "Staff" as const,
+  authUserId: "user",
+};
+const query: PortfolioQuery = { filter: "overview", page: 1, q: "" };
+const page: PortfolioPage = {
+  businessDate: "2026-12-13",
+  total: 51,
+  counts: Object.fromEntries(
+    filters.map((key) => [key, key === "overview" ? 51 : 2]),
+  ) as PortfolioPage["counts"],
+  rows: [
+    {
+      id: "case-id",
+      companyId: "10000000-0000-0000-0000-000000000001",
+      kind: "filing",
+      companyName: "青灣試用有限公司",
+      year: 2026,
+      serviceType: null,
+      ownerName: "黃小姐",
+      dueDate: "2026-12-11",
+      daysRemaining: -2,
+      firstDocument: "NAR1",
+      documentCount: 2,
+      reviewCount: 1,
+      quarantined: 1,
+      issues: ["overdue", "stalled", "missing", "quarantine", "cancelled", "review"],
+      paused: true,
+      ready: false,
+      lastActivity: "2026-12-03",
+      companyItems: 2,
+      companyExceptions: 2,
+    },
+  ],
+};
+const change = vi.fn();
+function mount(input = query) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = (request: PortfolioQuery, identity = actor) => (
+    <QueryClientProvider client={client}>
+      <PortfolioPanel actor={identity} query={request} onChange={change} />
+    </QueryClientProvider>
+  );
+  const mounted = render(view(input));
+  return {
+    update: (request: PortfolioQuery, identity = actor) =>
+      mounted.rerender(view(request, identity)),
+    client,
+  };
+}
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+  vi.useRealTimers();
+});
+describe("Operations portfolio", () => {
+  it("shows actionable evidence and links back to the validated queue, with no mutation controls", async () => {
+    read.mockResolvedValue(page);
+    mount();
+    await screen.findByText("青灣試用有限公司");
+    expect(screen.getByText("黃小姐")).toBeTruthy();
+    expect(screen.getByText(/逾期 2 日/)).toBeTruthy();
+    expect(screen.getByText(/NAR1/)).toBeTruthy();
+    expect(screen.getByText(/自動提醒已暫停/)).toBeTruthy();
+    expect(screen.getByText(/等候掃描/)).toBeTruthy();
+    expect(screen.getByText("已取消提醒", { selector: "li" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /發送|啟用|新增|重發|批准|匯入|編輯/ })).toBeNull();
+    const link = screen.getByRole("link", { name: /開啟案件/ });
+    expect(link.getAttribute("href")).toBe("/annual-returns/case-id");
+    expect(caseReturnPath(link.getAttribute("data-return"))).toBe(portfolioReturnPath(query));
+    expect(clientDetailSearch({ returnTo: portfolioReturnPath(query) }).returnTo).toBe(
+      portfolioReturnPath(query),
+    );
+    expect(caseReturnPath("/operations-evil?view=portfolio")).toBe("/annual-returns");
+    expect(read.mock.calls[0][0].data).toEqual(query);
+  });
+  it("changes the read key at Hong Kong midnight and keeps a replacement actor out of the prior response", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-12T15:59:59Z"));
+    read
+      .mockResolvedValueOnce({ ...page, businessDate: "2026-12-12" })
+      .mockResolvedValueOnce(page)
+      .mockReturnValue(new Promise(() => {}));
+    const { update } = mount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5);
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    // The query starts after React commits the day change. Allow the query
+    // observer's scheduled notification to commit the new snapshot.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5);
+    });
+    expect(screen.getByText(/香港工作日 2026-12-13/)).toBeTruthy();
+    update(query, { ...actor, userId: "other", authUserId: "other" });
+    expect(screen.queryByText("青灣試用有限公司")).toBeNull();
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+  it("resets paging for a filter, company and search and keeps the selected view on the next page", async () => {
+    read.mockResolvedValue(page);
+    mount();
+    await screen.findByText("青灣試用有限公司");
+    fireEvent.click(screen.getByRole("button", { name: "下一頁" }));
+    expect(change).toHaveBeenLastCalledWith({ ...query, page: 2 });
+    fireEvent.change(screen.getByRole("combobox", { name: "篩選工作" }), {
+      target: { value: "stalled" },
+    });
+    expect(change).toHaveBeenLastCalledWith({ ...query, filter: "stalled" });
+    fireEvent.click(screen.getByRole("button", { name: /查看全部 2 項/ }));
+    expect(change).toHaveBeenLastCalledWith({
+      ...query,
+      filter: "all",
+      companyId: page.rows[0].companyId,
+    });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: " 0012345 " } });
+    fireEvent.click(screen.getByRole("button", { name: "搜尋" }));
+    expect(change).toHaveBeenLastCalledWith({ ...query, q: "0012345" });
+  });
+  it("removes stale rows on refresh failures, permits a read retry and hides results on role changes", async () => {
+    read
+      .mockResolvedValueOnce(page)
+      .mockRejectedValueOnce(new Error("DB detail"))
+      .mockResolvedValue(page);
+    const { update } = mount();
+    await screen.findByText("青灣試用有限公司");
+    fireEvent.click(screen.getByRole("button", { name: "更新資料" }));
+    await screen.findByRole("alert");
+    expect(screen.queryByText("青灣試用有限公司")).toBeNull();
+    expect(screen.queryByText(/DB detail/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "更新資料" }));
+    await screen.findByText("青灣試用有限公司");
+    update(query, { ...actor, active: false });
+    expect(screen.queryByText("青灣試用有限公司")).toBeNull();
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+  it("ignores responses for an earlier filter and offers recovery for an empty page", async () => {
+    let complete!: (p: PortfolioPage) => void;
+    read
+      .mockImplementationOnce(
+        () =>
+          new Promise<PortfolioPage>((done) => {
+            complete = done;
+          }),
+      )
+      .mockResolvedValue({ ...page, total: 0, rows: [] });
+    const { update } = mount();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    update({ ...query, filter: "cancelled" });
+    await screen.findByText(/沒有符合/);
+    await act(async () => complete(page));
+    expect(screen.queryByText("青灣試用有限公司")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "清除篩選" }));
+    expect(change).toHaveBeenLastCalledWith(query);
+  });
+});

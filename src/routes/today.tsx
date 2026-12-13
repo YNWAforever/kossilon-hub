@@ -1,7 +1,7 @@
 import { LoadingRows } from "@/components/ui/skeleton";
 import { pageTitle } from "@/lib/page-title";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import {
   Link,
   createFileRoute,
@@ -22,7 +22,7 @@ import { WORK_VIEWS, type WorkViewKey } from "@/features/annual-return/work-view
 import { TodayChaseList } from "@/features/annual-return/components/today-chase-list";
 import { dailyViewSearch, dailyReturnPath } from "@/features/annual-return/daily-view-state";
 import { useRetainedPage } from "@/lib/use-retained-page";
-import { hongKongBusinessDate } from "@/lib/hong-kong-time";
+import { useWorkDay } from "@/lib/use-work-day";
 import { getOtherBusinessWorkPage } from "@/features/annual-return/work-views-other-server";
 
 function statusTimeLabel(value: string | null): string {
@@ -65,31 +65,6 @@ export const Route = createFileRoute("/today")({
   ) => dailyViewSearch(input),
   component: TodayRoute,
 });
-
-// The server decides eligibility. Change the cache key at Hong Kong midnight
-// so an open tab never pairs yesterday's deadlines with a new reminder read.
-function useWorkDay() {
-  const [day, setDay] = useState(() => hongKongBusinessDate());
-  useEffect(() => {
-    let timer: number;
-    function sync() {
-      window.clearTimeout(timer);
-      const current = hongKongBusinessDate();
-      setDay(current);
-      const midnight = Date.parse(`${current}T16:00:00Z`);
-      timer = window.setTimeout(sync, Math.max(1, midnight - Date.now()));
-    }
-    sync();
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("pageshow", sync);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("pageshow", sync);
-    };
-  }, []);
-  return day;
-}
 
 function TodayRoute() {
   const { dataMode, actor } = Route.useRouteContext();
