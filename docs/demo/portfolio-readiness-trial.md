@@ -15,15 +15,20 @@ In the staff app, choose **系統運作 → 客戶組合與例外**. The portfol
 | 已逾期 / 7 日內到期 | Before today, or from today through seven days ahead, using Hong Kong dates. |
 | 逾期且 7 日未更新 | An overdue filing with no recorded case, checklist, human timeline, note, document or payment activity for at least seven calendar days. Automatic reminder skips do not reset it. |
 | 欠缺文件 / 文件已退回 | Required items missing or rejected. Check which document the client still owes. |
-| 待內部覆核 / 文件隔離中 | Received items need staff review. Keep quarantined uploads closed pending an approved scan. |
-| 未有有效負責人 | The assigned user is missing or inactive. Ask the team lead to verify responsibility. |
+| 待內部覆核 / 文件隔離中 | Staff review requires evidence of an approved scan of the current file. Keep quarantined uploads closed pending an approved scan. |
+| 掃描未通過或未核實 | The scan failed or the current file lacks trustworthy scan evidence. Inspect the scan record without opening the file. |
+| 未有有效負責人 | The user or staff profile is missing, inactive or inconsistent. Ask the team lead to verify responsibility. |
 | 欠主要聯絡人或有效電郵 | A primary contact or valid email is missing. No address is displayed. |
 | 已取消提醒 | Inspect the original filing or current renewal period. Cancellation history is a review prompt. Never infer that another message should be sent. |
 | 提醒暫停中 | A separate policy filter. Pausing alone creates no exception. |
 
-A clear exception list does not establish readiness to file. The filing approval check also considers parties, current evidence, findings, payment and review. Admins see the firm, managers their team and staff their owned or reviewed filings plus assigned company work in their team. Historical imports, fixtures, inactive companies and closed or locked filings are outside this view.
+A clear exception list does not establish readiness to file. The filing approval check also considers parties, current evidence, findings, payment and review. Check the separate package status even when the company has other warnings. A newly received file can appear before verification creates its permanent evidence link. One pending file counts only once, even if two directors owe the same item.
+
+Admins see the firm, managers their team and staff their owned or reviewed filings plus assigned company work in their team. Historical imports, fixtures, inactive companies and closed or locked filings are outside this view.
 
 ## Two-person exercise
+
+Open the [local scorecard](../../logs/readiness-trial/scorecard.html) beside the exercise. Stop the timer for each task and choose the result. The observer can enter a time manually. Print the results or save a PDF before closing the page.
 
 Use one person to operate and another to observe, then switch. Keep the answer column away from the operator. Start from the overview for each task. Ask the operator to name the company, owner, outstanding item and safe next action. Record elapsed seconds and any mistaken delivery claim.
 

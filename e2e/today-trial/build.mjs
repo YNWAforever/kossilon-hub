@@ -1,6 +1,6 @@
 // Standalone offline exercises. Bind real screens to fictional reads at build
 // time. Nothing here is imported by the deployed app.
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
@@ -94,6 +94,11 @@ body{margin:0} #trial{max-width:1160px;margin:auto}
 <script>${js.code.replace(/<\/script/gi, "<\\/script")}</script></body></html>`;
 const directory = readiness ? "readiness-trial" : portfolio ? "portfolio-trial" : "today-trial";
 await mkdir(local("../../logs/" + directory + "/"), { recursive: true });
+if (readiness)
+  await copyFile(
+    local("../readiness-trial/scorecard.html"),
+    local("../../logs/readiness-trial/scorecard.html"),
+  );
 const target = baseline ? "before.html" : "index.html";
 await writeFile(local("../../logs/" + directory + "/" + target), html);
 console.log("Built logs/" + directory + "/" + target);

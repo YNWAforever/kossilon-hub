@@ -33,4 +33,10 @@ Test cross-team access, later filings obscured by an earlier deadline, zero vers
 ### 3. Verification
 
 - [x] Build a local fictional walkthrough from the actual components. Check keyboard interaction, layout at 390 and 1280 pixels and accessibility with no network requests.
-- [ ] Verify lint, types, production build, regression tests, branch review and a clean diff. Record limitations and the operator exercise in `docs/demo`.
+- [x] Verify lint, types, production build, regression tests, branch review and a clean diff. Record limitations and the operator exercise in `docs/demo`.
+
+### Review decisions
+
+The first review identified gaps around party-specific evidence, scan safety, independent approval status, staff-profile eligibility and unexpected URL parameters. Follow-up review identified the time between receipt and evidence linking. The final regression covers that sequence with two parties, one receipt and a subsequent rejection. The application displays the receipt once, and never writes a link or decides which person supplied it.
+
+The [walkthrough and scorecard](../../demo/portfolio-readiness-trial.md) are for an isolated staff exercise. Human results are pending.

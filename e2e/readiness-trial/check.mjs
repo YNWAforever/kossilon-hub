@@ -70,7 +70,14 @@ try {
     await filter.selectOption("quarantine");
     await expect(rows).toHaveCount(10);
     await expect(rows.first()).toContainText("等候掃描");
+    await expect(rows.first()).not.toContainText("待內部覆核");
     await capture("quarantine");
+    await filter.selectOption("scanBlocked");
+    await expect(rows).toHaveCount(10);
+    await expect(rows.first()).toContainText("請勿開啟");
+    await filter.selectOption("review");
+    await expect(rows).toHaveCount(10);
+    await expect(rows.first()).toContainText("覆核 1 份已收文件");
     await filter.selectOption("cancelled");
     await expect(rows).toHaveCount(11);
     await filter.selectOption("paused");
@@ -89,6 +96,33 @@ try {
     await expect(rows.first()).toContainText("示例公司 052");
     await button("清除搜尋").click();
     await expect(rows).toHaveCount(50);
+    await page.goto(new URL("scorecard.html", root).href);
+    const outcome = page.getByRole("status");
+    await expect(outcome).toContainText("0 of 10");
+    const seconds = page.getByRole("spinbutton");
+    const reviews = page.getByRole("combobox");
+    await expect(seconds).toHaveCount(10);
+    await expect(reviews).toHaveCount(10);
+    const timer = page.getByRole("button", { name: "Timer for Operator 1, task 1" });
+    await timer.click();
+    await expect(timer).toHaveText("Stop");
+    await timer.click();
+    await expect(timer).toHaveText("Restart");
+    expect(Number(await seconds.first().inputValue())).toBeGreaterThan(0);
+    for (let i = 0; i < 10; i++) {
+      await seconds.nth(i).fill(i < 8 ? "30" : "31");
+      await reviews.nth(i).selectOption("correct");
+    }
+    await expect(outcome).toContainText("Target met");
+    await reviews.first().selectOption("delivery");
+    await expect(outcome).toContainText("Target missed");
+    await seconds.first().fill("");
+    await expect(outcome).toContainText("9 of 10");
+    await page.reload();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(outcome).toContainText("0 of 10");
+    await page.evaluate(axe);
+    await capture("scorecard");
     expect(errors).toEqual([]);
     console.log(
       width,

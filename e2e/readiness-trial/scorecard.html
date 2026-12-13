@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src 'none';form-action 'none';base-uri 'none'"
+    />
+    <title>Portfolio trial scorecard | ComSec OS</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        max-width: 980px;
+        margin: auto;
+        padding: 18px;
+        background: #faf8f4;
+        color: #302920;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      header,
+      .task,
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+      header {
+        justify-content: space-between;
+      }
+      h1 {
+        font-size: clamp(24px, 4vw, 36px);
+        letter-spacing: -0.03em;
+        margin-bottom: 0;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 24px 0 8px;
+      }
+      button,
+      a,
+      input,
+      select {
+        border-radius: 7px;
+        border: 1px solid #c9bfaf;
+        background: white;
+        color: inherit;
+        min-height: 42px;
+        padding: 8px;
+        font: inherit;
+      }
+      button,
+      a {
+        cursor: pointer;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      a,
+      button[aria-pressed="true"] {
+        background: #514538;
+        color: white;
+        text-decoration: none;
+      }
+      button:hover {
+        background: #efe7db;
+        color: #302920;
+      }
+      input {
+        width: 82px;
+      }
+      :focus-visible {
+        outline: 3px solid #005991;
+        outline-offset: 2px;
+      }
+      .task {
+        border-top: 1px solid #e1d9cc;
+        background: white;
+        padding: 12px;
+      }
+      .task > span {
+        flex: 1 1 280px;
+        font-weight: 500;
+      }
+      .task button {
+        min-width: 84px;
+      }
+      select {
+        max-width: 100%;
+      }
+      [role="status"] {
+        font-weight: 600;
+        background: #eae4da;
+        padding: 14px;
+        border-radius: 8px;
+      }
+      footer {
+        color: #534b40;
+        font-size: 14px;
+        margin-top: 20px;
+      }
+      @media (max-width: 650px) {
+        .task > span {
+          flex-basis: 100%;
+        }
+        select {
+          flex: 1 1 100%;
+        }
+      }
+      @media print {
+        body {
+          padding: 0;
+          background: white;
+          font-size: 12px;
+        }
+        button,
+        nav {
+          display: none;
+        }
+        .task {
+          padding: 4px;
+        }
+        input,
+        select {
+          border: none;
+          appearance: none;
+          min-height: 26px;
+          padding: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>ComSec OS</strong>
+      <nav>
+        <a href="index.html" target="_blank" rel="noopener">Open exercise</a
+        ><button onclick="window.print()">Print or save PDF</button>
+      </nav>
+    </header>
+    <main>
+      <h1>Portfolio trial scorecard</h1>
+      <p>
+        Start each task on the overview. Stop when the operator identifies the company, owner,
+        outstanding item and safe next action. Use fictional records only.
+      </p>
+      <p role="status" id="summary"></p>
+      <div id="tasks"></div>
+    </main>
+    <footer>
+      Goal — at least eight correct answers within 30 seconds and no mistaken claims of delivery.
+      Results stay on this page and clear on reload.
+    </footer>
+    <script>
+      const tasks = [
+        "Find the oldest overdue filing without recent activity.",
+        "Identify that company's later issue.",
+        "Find the first quarantined upload awaiting review.",
+        "Find the first rejected document.",
+        "Find today's renewal without an active owner.",
+      ];
+      const results = [];
+      const area = document.getElementById("tasks");
+      let active;
+      function update() {
+        const marked = results.filter(
+          (r) => r.time.value !== "" && r.time.validity.valid && r.choice.value && r !== active,
+        );
+        const success = marked.filter(
+          (r) => r.choice.value === "correct" && r.time.valueAsNumber <= 30,
+        ).length;
+        const wrong = marked.filter((r) => r.choice.value === "delivery").length;
+        const decision =
+          marked.length < 10
+            ? "In progress"
+            : success >= 8 && !wrong
+              ? "Target met"
+              : "Target missed";
+        document.getElementById("summary").textContent =
+          `${marked.length} of 10 recorded · ${success} correct within 30s · ${wrong} mistaken delivery claims · ${decision}`;
+      }
+      for (const person of [1, 2]) {
+        const heading = document.createElement("h2");
+        heading.textContent = "Operator " + person;
+        area.append(heading);
+        tasks.forEach((task, i) => {
+          const label = "Operator " + person + ", task " + (i + 1);
+          const row = document.createElement("div");
+          row.className = "task";
+          row.innerHTML = `<span>${i + 1}. ${task}</span>
+     <button aria-label="Timer for ${label}" aria-pressed="false">Start</button>
+     <label><input type="number" min="0.1" step="0.1" autocomplete="off" aria-label="Seconds for ${label}"> sec</label>
+     <select autocomplete="off" aria-label="Result for ${label}"><option value="">Choose result</option><option value="correct">Correct</option><option value="incorrect">Incorrect</option><option value="delivery">Mistook for delivery</option></select>`;
+          area.append(row);
+          const time = row.querySelector("input"),
+            choice = row.querySelector("select"),
+            button = row.querySelector("button");
+          const item = { time, choice, button };
+          results.push(item);
+          time.oninput = choice.onchange = update;
+          button.onclick = () => {
+            if (active) {
+              clearInterval(active.timer);
+              active.time.value = (
+                Math.max(1, Math.ceil((performance.now() - active.start) / 100)) / 10
+              ).toFixed(1);
+              active.time.readOnly = false;
+              active.button.textContent = "Restart";
+              active.button.setAttribute("aria-pressed", "false");
+              const stopping = active === item;
+              active = undefined;
+              update();
+              if (stopping) return;
+            }
+            active = item;
+            choice.value = "";
+            time.readOnly = true;
+            time.value = "0.0";
+            button.textContent = "Stop";
+            button.setAttribute("aria-pressed", "true");
+            item.start = performance.now();
+            item.timer = setInterval(() => {
+              time.value = ((performance.now() - item.start) / 1000).toFixed(1);
+            }, 100);
+            update();
+          };
+        });
+      }
+      update();
+    </script>
+  </body>
+</html>

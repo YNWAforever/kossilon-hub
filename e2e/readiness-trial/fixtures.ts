@@ -25,13 +25,13 @@ const date = (offset: number) =>
 const identifier = (n: number) => "10000000-0000-4000-8000-" + String(n).padStart(12, "0");
 const examples: PortfolioIssue[][] = [
   ["stalled", "missing"],
-  ["quarantine", "review"],
+  ["quarantine"],
   ["cancelled", "rejected"],
   ["unassigned"],
   ["contact"],
   ["review"],
   ["missing"],
-  [],
+  ["scanBlocked"],
   [],
   [],
 ];
