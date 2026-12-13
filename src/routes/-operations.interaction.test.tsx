@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Suspense } from "react";
 import type { OperationsHealthView } from "@/features/operations/server-fns";
 
-const state = vi.hoisted(() => ({ query: vi.fn(), dataMode: "production" }));
+const state = vi.hoisted(() => ({
+  query: vi.fn(),
+  portfolio: vi.fn(),
+  search: {} as Record<string, unknown>,
+  dataMode: "production",
+}));
+vi.mock("@/features/operations/portfolio-server", () => ({ getPortfolioPage: state.portfolio }));
 vi.mock("@/features/operations/server-fns", () => ({
   getOperationsHealth: state.query,
   // The reminder preview fetches its own read; an empty successful preview keeps
@@ -28,7 +34,12 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   createFileRoute: () => (options: unknown) => ({
     options,
-    useRouteContext: () => ({ dataMode: state.dataMode }),
+    useRouteContext: () => ({
+      dataMode: state.dataMode,
+      actor: { active: true, role: "Staff", userId: "user", authUserId: "staff", teamId: "team" },
+    }),
+    useSearch: () => state.search,
+    useNavigate: () => vi.fn(),
   }),
   Link: ({ children }: { children: React.ReactNode }) => <a href="/annual-returns">{children}</a>,
 }));
@@ -108,6 +119,8 @@ function view(): OperationsHealthView {
 let client: QueryClient;
 beforeEach(() => {
   state.dataMode = "production";
+  state.search = {};
+  state.portfolio.mockReset();
   state.query.mockReset().mockResolvedValue(view());
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 });
@@ -122,7 +135,7 @@ async function flush(ms = 1) {
     await vi.advanceTimersByTimeAsync(ms);
   });
 }
-async function mount() {
+async function mount(title = "系統運作") {
   // Resolve the split route before timing the health UI. A cold transform
   // can otherwise consume the entire wait while Suspense shows its fallback.
   await Page.preload?.();
@@ -138,7 +151,7 @@ async function mount() {
   // The route commit can be scheduled behind sibling test files in the shared
   // threads pool; give the first paint room instead of calling a loaded runner a
   // product failure.
-  await screen.findByRole("heading", { name: "系統運作" }, { timeout: 5_000 });
+  await screen.findByRole("heading", { name: title }, { timeout: 5_000 });
 }
 async function startClock() {
   await screen.findByText("正常", { exact: true });
@@ -151,6 +164,21 @@ async function startClock() {
 }
 
 describe("Operations trustworthy observation", () => {
+  it("isolates portfolio reads from maintenance controls and never requests the portfolio in demo", async () => {
+    state.search = { view: "portfolio", q: "", page: 1, filter: "overview", utm_source: "staff" };
+    state.dataMode = "demo";
+    await mount();
+    expect(state.portfolio).not.toHaveBeenCalled();
+    cleanup();
+    state.dataMode = "production";
+    state.portfolio.mockRejectedValueOnce(new Error("denied"));
+    await mount("客戶組合與例外");
+    expect(state.portfolio).toHaveBeenCalledTimes(1);
+    expect(state.portfolio.mock.calls[0][0].data).toEqual({ q: "", page: 1, filter: "overview" });
+    expect(state.query).not.toHaveBeenCalled();
+    expect(screen.queryByText("資料庫結構")).toBeNull();
+    expect(screen.queryByRole("button", { name: /發送/ })).toBeNull();
+  });
   it("labels and converts UTC run, queue and verification timestamps across HK midnight", async () => {
     await mount();
     await screen.findByText("正常", { exact: true });

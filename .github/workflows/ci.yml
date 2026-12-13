@@ -143,6 +143,11 @@ jobs:
       - name: Local demo browser and real parser regressions (not runtime UAT)
         run: npm run test:e2e:local
 
+      - name: Check C1 and C2 with 100 fictional companies offline
+        run: |
+          node e2e/today-trial/build.mjs --readiness
+          node e2e/readiness-trial/check.mjs
+
       # The scheduled handler only reaches the Worker through a nitro plugin, and
       # nothing but a real build proves the hook actually lands in the output.
       - name: Build
@@ -208,7 +213,14 @@ jobs:
           # CI is a seeded local database. The target-bound package is only for Neon.
           psql "$TEST_DATABASE_URL" -X -1 -v ON_ERROR_STOP=1 -f db/migrations/0087_company_reminder_activation.sql \
             -c "INSERT INTO schema_migrations(id) VALUES ('0087_company_reminder_activation.sql')"
-          npm run test -- src/features/service-subscriptions/repository.test.ts src/features/annual-return/repository.test.ts src/features/annual-return/reminder-evidence.integration.test.ts src/features/operations/reminder-preview.integration.test.ts src/features/portfolio/portfolio.integration.test.ts
+          npm run test -- \
+            src/features/service-subscriptions/repository.test.ts \
+            src/features/annual-return/repository.test.ts \
+            src/features/annual-return/reminder-evidence.integration.test.ts \
+            src/features/operations/reminder-preview.integration.test.ts \
+            src/features/portfolio/portfolio.integration.test.ts \
+            src/features/operations/portfolio.integration.test.ts \
+            src/features/annual-return/handoff.integration.test.ts
 
   # Preserve the existing required release check.
   verify:
