@@ -1,0 +1,101 @@
+import { chromium, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const root = new URL("../../logs/readiness-trial/", import.meta.url);
+const axe = await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL });
+try {
+  for (const width of [390, 1280]) {
+    const page = await browser.newPage({ viewport: { width, height: 940 }, offline: true });
+    const errors = [];
+    page.on("pageerror", (err) => {
+      errors.push(err.message);
+      console.error(err.message);
+    });
+    page.on("request", (req) => {
+      if (/^https?:/.test(req.url())) errors.push("Network request");
+    });
+    await page.goto(new URL("index.html", root).href);
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const list = page.getByRole("list", { name: "客戶工作" });
+    const rows = list.locator(":scope > li");
+    const filter = page.getByRole("combobox", { name: "篩選工作" });
+    const box = page.getByRole("searchbox");
+    const capture = async (name) => {
+      await page.screenshot({ path: fileURLToPath(new URL(name + "-" + width + ".png", root)) });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      await expect(
+        page.getByRole("button", { name: /發送|重發|啟用|匯入|編輯|批准|掃描文件/ }),
+      ).toHaveCount(0);
+      const issues = await page.evaluate(async () =>
+        (
+          await window.axe.run(document, {
+            runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] },
+          })
+        ).violations
+          .filter((v) => ["critical", "serious"].includes(v.impact))
+          .map((v) => [v.id, v.nodes[0].target, v.nodes[0].failureSummary]),
+      );
+      expect(issues).toEqual([]);
+    };
+    await expect(rows).toHaveCount(50);
+    await expect(rows.first()).toContainText("海嶺貿易");
+    await expect(rows.first()).toContainText("逾期 3 日");
+    await expect(rows.first()).toContainText("NAR1");
+    await expect(list.getByText("自動提醒已暫停")).toHaveCount(50);
+    await page.evaluate(axe);
+    await capture("portfolio");
+    await page.getByRole("button", { name: /查看全部 2 項/ }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.last()).toContainText("已取消提醒");
+    await expect(rows.last()).toContainText("註冊辦事處續期");
+    await rows.last().getByRole("link").click();
+    await expect(page.getByRole("heading", { name: "海嶺貿易有限公司" })).toBeVisible();
+    await page.getByRole("link", { name: "返回工作列表" }).click();
+    await expect(rows).toHaveCount(2);
+    await button("返回全部客戶").click();
+    await expect(rows).toHaveCount(50);
+    await filter.selectOption("stalled");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("最後更新 2026-12-03");
+    await rows.first().getByRole("link").focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("link", { name: "返回工作列表" }).click();
+    await expect(filter).toHaveValue("stalled");
+    await expect(rows).toHaveCount(1);
+    await filter.selectOption("quarantine");
+    await expect(rows).toHaveCount(10);
+    await expect(rows.first()).toContainText("等候掃描");
+    await capture("quarantine");
+    await filter.selectOption("cancelled");
+    await expect(rows).toHaveCount(11);
+    await filter.selectOption("paused");
+    await expect(rows).toHaveCount(50);
+    await filter.selectOption("overview");
+    await button("下一頁").click();
+    await expect(rows.first()).toContainText("示例公司 051");
+    await box.fill("0000052");
+    await box.press("Enter");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("示例公司 052");
+    await button("模擬讀取失敗").click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await button("更新資料").click();
+    await expect(rows.first()).toContainText("示例公司 052");
+    await button("清除搜尋").click();
+    await expect(rows).toHaveCount(50);
+    expect(errors).toEqual([]);
+    console.log(
+      width,
+      "100 companies, drill-down, keyboard, return, filters, search, paging, read failure, offline and accessibility passed",
+    );
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}
