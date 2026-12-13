@@ -80,6 +80,7 @@ export const EXPECTED_MIGRATIONS = [
   "0085_proactive_scheduler_jobs.sql",
   "0086_subscription_reminder_periods.sql",
   "0087_company_reminder_activation.sql",
+  "0088_portfolio_follow_ups.sql",
 ] as const;
 
 export const ONBOARDING_COMPLETION_MIGRATION = "0084_request_access_onboarding_completion.sql";
@@ -108,6 +109,7 @@ export const ROLLOUT_OPTIONAL_MIGRATIONS = [
   ONBOARDING_COMPLETION_MIGRATION,
   SUBSCRIPTION_REMINDER_PERIODS_MIGRATION,
   "0087_company_reminder_activation.sql",
+  "0088_portfolio_follow_ups.sql",
 ] as const;
 
 /** Intake completion and reminder-period history do not gate core writes. */

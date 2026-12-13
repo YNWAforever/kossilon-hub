@@ -37,6 +37,7 @@ export const Route = createFileRoute("/operations")({
       q?: unknown;
       filter?: unknown;
       companyId?: unknown;
+      ownerId?: unknown;
       page?: unknown;
     },
   ) => portfolioSearch(input),
@@ -134,8 +135,14 @@ function OperationsRoute() {
   if (search.view === "portfolio") {
     // The router can retain unrelated URL parameters. Only forward the
     // independently validated portfolio inputs to the strict server read.
-    const { view, q, filter, page, companyId } = search;
-    const query = { q, filter, page, ...(companyId ? { companyId } : {}) };
+    const { view, q, filter, page, companyId, ownerId } = search;
+    const query = {
+      q,
+      filter,
+      page,
+      ...(companyId ? { companyId } : {}),
+      ...(ownerId ? { ownerId } : {}),
+    };
     return (
       <PortfolioPanel
         key={JSON.stringify(actor)}
