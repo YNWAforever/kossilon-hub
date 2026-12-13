@@ -14,6 +14,21 @@ import type {
 } from "./types";
 
 type QueryClient = SqlClient | postgres.TransactionSql;
+
+// A pause invalidates all earlier generations, including an in-flight attempt
+// that later reports a retryable failure. Only the final pre-provider fence
+// needs to serialize with a concurrent company pause.
+function reminderAllowed(sql: QueryClient, fence = false) {
+  return sql`(notification_outbox.notification_type not in (
+    'annual_return_reminder_1_month','annual_return_reminder_2_week','annual_return_reminder_1_week',
+    'service_subscription_reminder_1_month','service_subscription_reminder_2_week','service_subscription_reminder_1_week'
+  ) or exists (
+    select 1 from companies policy
+    where policy.id=notification_outbox.company_id and to_jsonb(policy)->>'status'='active'
+      and to_jsonb(policy)->>'reminder_activation_id'=notification_outbox.payload->>'reminderActivationId'
+    ${fence ? sql`for share of policy` : sql``}
+  ))`;
+}
 type NotificationSqlOptions = CreateSqlClientOptions & { sql?: QueryClient };
 type NotificationRow = {
   id: string;
@@ -288,6 +303,7 @@ export function createNotificationOutboxRepository(
             -- companies on every cron tick. companies.id is the primary key, so
             -- the subquery yields no nulls and NOT IN cannot collapse to unknown.
             and company_id not in (select id from companies where data_origin <> 'client')
+          and ${reminderAllowed(tx)}
             and not exists(select 1 from annual_return_cases h where h.company_id=notification_outbox.company_id and h.import_origin='historical' and (h.id::text=notification_outbox.payload->>'caseId' or exists(select 1 from work_items hw where hw.id=notification_outbox.work_item_id and hw.annual_return_case_id=h.id)))
             -- A marker means a transport call was BEGUN for this row and no
             -- outcome was ever recorded, so the provider may already have the
@@ -401,6 +417,7 @@ export function createNotificationOutboxRepository(
         set dispatch_started_attempt = ${input.attemptCount}, updated_at = now()
         where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}
           and company_id in (select id from companies where data_origin = 'client')
+          and ${reminderAllowed(sql, true)}
           and not exists(select 1 from annual_return_cases h where h.company_id=notification_outbox.company_id and h.import_origin='historical' and (h.id::text=notification_outbox.payload->>'caseId' or exists(select 1 from work_items hw where hw.id=notification_outbox.work_item_id and hw.annual_return_case_id=h.id)))
         returning id
       `;
@@ -499,13 +516,14 @@ export function createNotificationOutboxRepository(
     async markRetry(id, input) {
       let applied = false;
       await withTransaction(sql, async (tx) => {
-        const rows = await tx<{ attempt_count: number }[]>`
-          select attempt_count from notification_outbox where id = ${id} for update
+        const rows = await tx<{ attempt_count: number; allowed: boolean }[]>`
+          select attempt_count, ${reminderAllowed(tx, true)} as allowed
+          from notification_outbox where id = ${id} for update
         `;
         if (!rows[0]) throw new Error("Notification outbox row not found.");
         const updated = await tx<{ id: string }[]>`
-          update notification_outbox set status = 'failed', next_attempt_at = ${nextRetryAt(rows[0].attempt_count, input.now)},
-            last_error_code = ${input.errorCode}, last_error_message = ${input.errorMessage}, updated_at = now(),
+          update notification_outbox set status = ${rows[0].allowed ? "failed" : "cancelled"}, next_attempt_at = ${nextRetryAt(rows[0].attempt_count, input.now)},
+            last_error_code = ${rows[0].allowed ? input.errorCode : "company_reminders_paused"}, last_error_message = ${input.errorMessage}, updated_at = now(),
             -- The outcome is recorded, so the marker is spent. It must be cleared
             -- or this row -- a perfectly ordinary retry -- would never be claimed
             -- again.
@@ -547,7 +565,7 @@ export function createNotificationOutboxRepository(
           -- second copy -- and redactExpired, which skips a failed row with
           -- attempts left, would keep the recipient past retention forever.
           attempt_count = case
-            when ${input.spendAttempts ?? false}::boolean then max_attempts
+            when ${input.spendAttempts ?? false}::boolean or not ${reminderAllowed(sql, true)} then max_attempts
             else attempt_count
           end
         where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}

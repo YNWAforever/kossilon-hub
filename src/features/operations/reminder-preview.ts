@@ -38,7 +38,10 @@ export type ReminderPreviewStatus = "eligible" | "skipped" | "requires_review";
  * app origin is configured. It is kept here rather than widening the shared
  * recipient contract with a reason the resolver cannot produce.
  */
-export type ReminderPreviewSkipReason = ReminderSkipReason | "no_portal_origin";
+export type ReminderPreviewSkipReason =
+  | ReminderSkipReason
+  | "no_portal_origin"
+  | "automation_paused";
 
 export type ReminderPreviewReview = "legacy_hold" | "rejected_document";
 
@@ -51,6 +54,7 @@ export type ReminderContact = { email: string | null; phone: string | null } | n
 
 export type AnnualReminderPreviewCandidate = {
   kind: "annual_return";
+  paused?: boolean;
   /** Annual-return case id, used for navigation when a rejected document needs follow-up. */
   referenceId: string;
   companyId: string;
@@ -69,6 +73,7 @@ export type SubscriptionReminderPeriodPreview = {
 
 export type SubscriptionReminderPreviewCandidate = {
   kind: "service_subscription";
+  paused?: boolean;
   /** Service-subscription id. */
   referenceId: string;
   companyId: string;
@@ -137,6 +142,7 @@ export type ReminderPreview = {
 const SKIP_REASONS: readonly ReminderPreviewSkipReason[] = [
   ...(Object.keys(reminderSkipDescription) as ReminderSkipReason[]),
   "no_portal_origin",
+  "automation_paused",
 ];
 
 const STATUS_ORDER: Record<ReminderPreviewStatus, number> = {
@@ -260,6 +266,10 @@ function annualReturnRows(
     ];
   }
 
+  if (candidate.paused) {
+    return [{ ...base, status: "skipped", reason: "automation_paused", reviewTarget: "contacts" }];
+  }
+
   // The annual sweep builds an absolute, sign-in-gated filing link for email.
   // Without a configured app origin it records `no_portal_origin` and sends
   // nothing, so the preview cannot call this row eligible.
@@ -317,6 +327,16 @@ function subscriptionRows(
       status: "skipped",
       reason: target.reason,
       reviewTarget: target.reason === "no_configured_channel" ? null : "contacts",
+    });
+    return rows;
+  }
+
+  if (candidate.paused) {
+    rows.push({
+      ...rowBase(candidate, candidate.renewalDate, due),
+      status: "skipped",
+      reason: "automation_paused",
+      reviewTarget: "contacts",
     });
     return rows;
   }

@@ -71,6 +71,8 @@ export const WORK_VIEWS: readonly WorkViewDefinition[] = [
 /** How close a deadline has to be before it is today's problem. */
 export const CHASE_HORIZON_DAYS = 30;
 
+export type OutstandingDocument = { label: string; status: "Missing" | "Rejected" };
+
 export type WorkViewRow = {
   caseId: string;
   companyName: string;
@@ -80,6 +82,8 @@ export type WorkViewRow = {
   ownerName: string;
   /** Why this row is here, in words a staff member can act on. */
   blocker: string;
+  /** Ordered checklist items on the annual-return chase page only. */
+  evidence?: OutstandingDocument[];
 };
 
 export type WorkViewResult = {

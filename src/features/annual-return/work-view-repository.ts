@@ -1,10 +1,10 @@
 import type postgres from "postgres";
 import type { SqlClient } from "@/server/db/client";
 import type { CaseFilters } from "./repository";
-import type { WorkViewKey, WorkViewRow } from "./work-views";
+import type { OutstandingDocument, WorkViewKey, WorkViewRow } from "./work-views";
 import { caseScopeSql } from "./case-scope";
 import { readyForApprovalSql } from "./readiness-sql";
-import { checklistSummaryText } from "@/lib/checklist-item-label";
+import { checklistItemChineseName } from "@/lib/checklist-item-label";
 import { daysBetween } from "@/lib/date-math";
 import { boundedPageSize } from "@/server/db/pagination";
 import { operationalRead } from "@/server/db/operational-read";
@@ -25,7 +25,7 @@ type Row = {
   return_year: number;
   filing_due_date: string;
   owner_name: string;
-  blocker: string;
+  blocker: string | OutstandingDocument[];
 };
 function mutable(sql: Query) {
   return sql`arc.current_status not in ('Filed','Completed') and arc.locked_at is null and arc.completed_at is null`;
@@ -72,7 +72,9 @@ async function workPageQuery(
     cursor = decodeCursor(input.cursor, sort);
   const blocker =
     input.view === "chaseToday"
-      ? sql`(select string_agg(ci.item_label,'、' order by ci.id) from annual_return_checklist_items ci where ci.case_id=arc.id and ci.required and ci.status in ('Missing','Rejected'))`
+      ? sql`(select jsonb_agg(jsonb_build_object('label',ci.item_label,'status',ci.status) order by ci.id)
+               from annual_return_checklist_items ci
+              where ci.case_id=arc.id and ci.required and ci.status in ('Missing','Rejected'))`
       : input.view === "newlyReceived" || input.view === "awaitingMyReview"
         ? sql`(select count(*)::text||' 份文件待覆核' from annual_return_checklist_items where case_id=arc.id and status='Received')`
         : input.view === "readyToFile"
@@ -88,17 +90,28 @@ async function workPageQuery(
     order by ${sort === "company" ? sql`c.company_name,arc.id` : sql`arc.filing_due_date,arc.id`} limit ${limit + 1}`;
   const page = rows.slice(0, limit);
   return {
-    rows: page.map((r) => ({
-      caseId: r.id,
-      companyName: r.company_name,
-      returnYear: r.return_year,
-      filingDueDate: r.filing_due_date,
-      daysRemaining: daysBetween(today, r.filing_due_date),
-      ownerName: r.owner_name,
-      // string_agg joins the stored names; built-in ones read in Chinese here.
-      blocker:
-        input.view === "chaseToday" && r.blocker ? checklistSummaryText(r.blocker) : r.blocker,
-    })),
+    rows: page.map((r) => {
+      // A custom name can contain the same punctuation as the old joined summary.
+      const evidence = Array.isArray(r.blocker)
+        ? r.blocker.map((item) => ({
+            label: checklistItemChineseName(item.label) ?? item.label,
+            status: item.status,
+          }))
+        : undefined;
+      return {
+        caseId: r.id,
+        companyName: r.company_name,
+        returnYear: r.return_year,
+        filingDueDate: r.filing_due_date,
+        daysRemaining: daysBetween(today, r.filing_due_date),
+        ownerName: r.owner_name,
+        ...(evidence ? { evidence } : {}),
+        blocker:
+          typeof r.blocker === "string"
+            ? r.blocker
+            : (evidence?.map((item) => item.label).join("、") ?? ""),
+      };
+    }),
     nextCursor: rows.length > limit ? cursorOf(page.at(-1)!, sort) : null,
   };
 }

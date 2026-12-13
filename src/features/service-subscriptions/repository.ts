@@ -297,8 +297,11 @@ export function createServiceSubscriptionRepository(
 
     for (const candidate of candidates) {
       const outcome = await withTransaction(sql, async (tx) => {
-        const [locked] = await tx<(SubscriptionRow & { company_name: string })[]>`
-          select ss.id, ss.company_id, c.company_name, ss.service_type, ss.fee, ss.status, ss.renewal_date, ss.cancelled_at
+        const [locked] = await tx<
+          (SubscriptionRow & { company_name: string; activation_id: string | null })[]
+        >`
+          select ss.id, ss.company_id, c.company_name, ss.service_type, ss.fee, ss.status, ss.renewal_date, ss.cancelled_at,
+            to_jsonb(c)->>'reminder_activation_id' as activation_id
           from service_subscriptions ss join companies c on c.id=ss.company_id
           where ss.id = ${candidate.id} and c.data_origin = 'client' for update of ss, c
         `;
@@ -341,6 +344,7 @@ export function createServiceSubscriptionRepository(
             )`;
           return "skipped" as const;
         }
+        if (!locked.activation_id) return "skipped" as const;
         const { channel, recipient } = target;
         const key = `service-subscription-reminder:${candidate.id}:${subscription.renewalDate}:${milestone}:${channel}:${recipient}`;
         const notification = {
@@ -351,6 +355,7 @@ export function createServiceSubscriptionRepository(
           idempotencyKey: key,
           payload: {
             ...period,
+            reminderActivationId: locked.activation_id,
             subject: `「${locked.company_name}」服務續期提醒`,
             body: buildServiceSubscriptionReminderDraft(
               subscription,

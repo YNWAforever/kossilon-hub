@@ -2035,6 +2035,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
             reminderChannels: { email: true, whatsapp: false },
           });
           await tx`insert into company_contacts(company_id,name,role,email,is_primary) values(${fixture.companyId},'Test client','Director','pilot@example.test',true)`;
+          await tx`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
           // Dispatch and scan claims are database-wide. Isolate this row inside the rollback.
           await tx`update notification_outbox set next_attempt_at=now()+interval '1 day' where status in ('pending','failed')`;
           await tx`update document_scan_jobs set next_attempt_at=now()+interval '1 day' where status='pending'`;
@@ -2175,6 +2176,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor();
 
       // Midnight in Hong Kong: exactly 30 days before the fixture's due date.
@@ -2202,6 +2204,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13");
       await repository.evaluateReminders();
       await sql`
@@ -2249,6 +2252,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13");
 
       await repository.evaluateReminders();
@@ -2283,6 +2287,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13");
 
       await repository.evaluateReminders();
@@ -2310,6 +2315,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13");
 
       await repository.evaluateReminders();
@@ -2331,6 +2337,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13"); // 30 days before the fixture's 2026-08-12 due date
 
       const result = await repository.evaluateReminders();
@@ -2386,6 +2393,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13");
       const secondConnection = repositoryFor("2026-07-13");
       const overlapping = await Promise.all([
@@ -2430,6 +2438,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
       const fixture = await createMutableAnnualReturnFixture({ sequence: 56 });
       const sql = sqlForTests();
       await sql`insert into company_contacts(company_id,name,role,email,is_primary) values(${fixture.companyId},'Portal contact','Director','origin@example.test',true)`;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13");
       vi.stubEnv("APP_BASE_URL", "http://example.test");
       vi.stubEnv("VERCEL_ENV", "preview");
@@ -2458,6 +2467,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', null, true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13");
 
       await repository.evaluateReminders();
@@ -2534,6 +2544,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13");
 
       const result = await repository.evaluateReminders();
@@ -2571,6 +2582,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const repository = repositoryFor("2026-07-13");
 
       await repository.evaluateReminders();
@@ -2634,6 +2646,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       await repository.evaluateReminders();
 
       expect(
@@ -2692,10 +2705,12 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${gate.companyId}, 'Gate Contact', 'Director', 'gate@example.test', '+85291111111', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${gate.companyId}`;
       await sql`
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${target.companyId}, 'Target Contact', 'Director', 'target@example.test', '+85292222222', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${target.companyId}`;
 
       // Both fixtures share the same 2026-08-12 due date, and "Task 5 Test
       // Company 29 Ltd" sorts before "...30 Ltd", so evaluateReminders reaches
@@ -2744,6 +2759,7 @@ describe.skipIf(!databaseUrl)("evaluateReminders", () => {
         insert into company_contacts (company_id, name, role, email, phone, is_primary)
         values (${fixture.companyId}, 'Ada Contact', 'Director', 'ada@example.test', '+85291234567', true)
       `;
+      await sql`update companies set reminder_activation_id=gen_random_uuid() where id=${fixture.companyId}`;
       const enqueueSpy = vi
         .spyOn(notificationOutbox, "enqueueNotification")
         .mockRejectedValueOnce(new Error("simulated outbox failure"));

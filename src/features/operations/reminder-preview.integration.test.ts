@@ -8,6 +8,8 @@ import {
   type AnnualReturnBoardActor,
 } from "@/features/annual-return/permissions";
 import { buildReminderPreview } from "./reminder-preview";
+import { getTodayReminderDecisionsForActor } from "./today-reminders";
+import { listWorkView, workViewMetrics } from "@/features/annual-return/work-view-repository";
 import {
   createReminderPreviewRepository,
   type ReminderPreviewScope,
@@ -81,6 +83,136 @@ describe.skipIf(!databaseUrl)("reminder preview repository", () => {
   });
 
   it(
+    "keeps 100 chase rows distinct, scoped, and read-only across pages and search",
+    async () => {
+      const prefix = crypto.randomUUID();
+      const owner = "20000000-0000-0000-0000-000000000001";
+      const team = "10000000-0000-0000-0000-000000000001";
+      const otherTeam = "10000000-0000-0000-0000-000000000002";
+      const rollback = new Error("Discard isolated Today portfolio");
+      await expect(
+        sqlForTests().begin(async (tx) => {
+          await tx`
+        insert into companies(company_name,cr_number,br_number,incorporation_date,annual_return_basis_date,registered_office,company_secretary,assigned_owner_id,assigned_team_id)
+        select ${prefix}||' Co '||lpad(i::text,3,'0'), ${prefix}||i, ${prefix}||i, '2020-01-01','2026-01-01','Sample','Sample',${owner}::uuid,${team}::uuid
+        from generate_series(1,100) i`;
+          await tx`update companies set data_origin='historical' where company_name=${prefix + " Co 054"}`;
+          await tx`
+        insert into annual_return_cases(company_id,return_year,made_up_date,filing_due_date,current_status,owner_id,import_origin)
+        select id,2026,'2026-07-01','2026-09-15'::date + right(company_name,3)::integer,
+          'Upcoming',${owner}::uuid,case when right(company_name,3)='051' then 'historical' else 'client' end
+          from companies where company_name like ${prefix + "%"}`;
+          await tx`
+        insert into annual_return_checklist_items(case_id,item_label,required,status,due_date)
+        select arc.id,'董事、成員確認書',true,'Missing',arc.filing_due_date from annual_return_cases arc
+          join companies c on c.id=arc.company_id where c.company_name like ${prefix + "%"}`;
+          await tx`
+        insert into company_contacts(company_id,name,role,email,is_primary)
+        select id,'Sample contact','Director','read-only@example.test',true from companies where company_name like ${prefix + "%"} and right(company_name,3)<>'052'`;
+          await tx`update companies set reminder_activation_id=gen_random_uuid() where company_name like ${prefix + "%"} and data_origin='client' and right(company_name,3)<>'052'`;
+          const snapshot = () => tx`select (select count(*) from notification_outbox) as outbox,
+        (select count(*) from annual_return_reminder_events) as events,
+        (select count(*) from timeline_events) as timeline,
+        (select count(*) from company_contacts) as contacts`;
+          const before = await snapshot();
+          const scope = { q: prefix, teamId: team, visibleToUserId: owner };
+          const actor = {
+            userId: owner,
+            teamId: team,
+            role: "Staff" as const,
+            authUserId: "test",
+            active: true,
+          };
+          const input = { view: "chaseToday" as const, scope, viewerUserId: owner, limit: 50 };
+          const preview = createReminderPreviewRepository({ sql: tx });
+          const options = {
+            read: preview.loadAnnualPage,
+            now: new Date(BUSINESS_DATE + "T00:00:00Z"),
+            channels: { email: true, whatsapp: false },
+            portalOriginAvailable: true,
+          };
+          const first = await listWorkView(tx, input, BUSINESS_DATE);
+          const second = await listWorkView(
+            tx,
+            { ...input, cursor: first.nextCursor! },
+            BUSINESS_DATE,
+          );
+          expect((await workViewMetrics(tx, input, BUSINESS_DATE)).chaseToday).toBe(100);
+          expect(first.rows).toHaveLength(50);
+          expect(second.rows).toHaveLength(50);
+          expect(second.nextCursor).toBeNull();
+          expect(new Set([...first.rows, ...second.rows].map((row) => row.caseId)).size).toBe(100);
+          expect(first.rows[0].companyName).toBe(prefix + " Co 001");
+          expect(second.rows[0].companyName).toBe(prefix + " Co 051");
+          expect(first.rows[0].evidence).toEqual([
+            { label: "董事、成員確認書", status: "Missing" },
+          ]);
+          const ids = second.rows.map((row) => row.caseId);
+          const decisions = await getTodayReminderDecisionsForActor(
+            actor,
+            { caseIds: ids, q: prefix },
+            options,
+          );
+          expect(decisions).toHaveLength(50);
+          expect(decisions[0]).toEqual({ caseId: ids[0], status: "historical" });
+          expect(decisions[1]).toEqual({
+            caseId: ids[1],
+            status: "skipped",
+            reason: "no_primary_contact",
+          });
+          expect(decisions[3]).toEqual({ caseId: ids[3], status: "historical" });
+          expect(decisions.filter((r) => r.status === "eligible")).toHaveLength(47);
+          const operations = await preview.loadCandidates({
+            businessDate: BUSINESS_DATE,
+            scope: { annualFilters: scope, companyTeamId: team },
+          });
+          expect(operations.annual).toHaveLength(98);
+          expect(operations.annual.map((c) => c.referenceId)).not.toContain(ids[3]);
+          expect(JSON.stringify(decisions)).not.toContain("example.test");
+          const match = await listWorkView(
+            tx,
+            { ...input, scope: { ...scope, q: prefix + " Co 053" }, sort: "company" },
+            BUSINESS_DATE,
+          );
+          expect(match.rows.map((row) => row.caseId)).toEqual([ids[2]]);
+          const visible = { caseIds: [ids[2]] };
+          for (const user of [
+            { ...actor, teamId: otherTeam },
+            { ...actor, userId: crypto.randomUUID() },
+            { ...actor, role: "Manager" as const, teamId: otherTeam },
+          ]) {
+            expect(await getTodayReminderDecisionsForActor(user, visible, options)).toEqual([
+              { caseId: ids[2], status: "unknown" },
+            ]);
+          }
+          for (const user of [
+            { ...actor, role: "Manager" as const },
+            { ...actor, role: "Admin" as const, teamId: null },
+          ]) {
+            expect(await getTodayReminderDecisionsForActor(user, visible, options)).toEqual([
+              { caseId: ids[2], status: "eligible", channel: "email" },
+            ]);
+          }
+          expect(await snapshot()).toEqual(before);
+          const reviewerId = crypto.randomUUID();
+          const reviewer = { ...actor, userId: reviewerId };
+          await tx`insert into users(id,name,email,role,team_id,active) values(${reviewerId},'Trial reviewer',${reviewerId + "@example.test"},'Staff',${team},true)`;
+          await tx`update annual_return_cases set reviewer_id=${reviewerId} where id=${ids[2]}`;
+          expect(await getTodayReminderDecisionsForActor(reviewer, visible, options)).toEqual([
+            { caseId: ids[2], status: "eligible", channel: "email" },
+          ]);
+          await tx`update annual_return_cases set reviewer_id=null where id=${ids[2]}`;
+          expect(await getTodayReminderDecisionsForActor(reviewer, visible, options)).toEqual([
+            { caseId: ids[2], status: "unknown" },
+          ]);
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "scopes by actor, resolves the linked contact, holds legacy periods and writes nothing",
     async () => {
       const sql = sqlForTests();
@@ -128,6 +260,7 @@ describe.skipIf(!databaseUrl)("reminder preview repository", () => {
                 (${CONTACT_A}, ${COMPANY_ANNUAL_A}, 'Preview Contact A', 'Director', ${CONTACT_EMAIL}, true),
                 (${CONTACT_SUB}, ${COMPANY_SUB_ELIGIBLE}, 'Preview Contact Sub', 'Director', ${CONTACT_SUB_EMAIL}, true)
             `;
+            await tx`update companies set reminder_activation_id=gen_random_uuid() where id in (${COMPANY_ANNUAL_A},${COMPANY_SUB_ELIGIBLE})`;
             await tx`
               insert into service_subscriptions (
                 id, company_id, service_type, fee, renewal_date

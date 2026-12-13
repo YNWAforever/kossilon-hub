@@ -31,6 +31,7 @@ const EMPTY_REASONS = {
   unreachable_primary_contact: 0,
   no_configured_channel: 0,
   no_portal_origin: 0,
+  automation_paused: 0,
 } as const;
 
 function preview(overrides: Partial<ReminderPreview> = {}): ReminderPreview {

@@ -147,6 +147,7 @@ type ActorRow = {
 };
 
 type LockedCaseRow = {
+  reminder_activation_id: string | null;
   filing_due_date: string | Date;
   data_origin: import("@/features/clients/data-origin").CompanyDataOrigin;
   id: string;
@@ -872,6 +873,7 @@ export function createAnnualReturnRepository(
         arc.company_id,
         arc.filing_due_date::text,
         c.company_name,
+        to_jsonb(c)->>'reminder_activation_id' as reminder_activation_id,
         case when c.data_origin='client' then coalesce(arc.import_origin,c.data_origin) else c.data_origin end as data_origin,
         c.assigned_team_id as company_team_id,
         arc.current_status,
@@ -2595,7 +2597,7 @@ export function createAnnualReturnRepository(
         -- spent, so it matched this selector exactly and was retracted as a
         -- definite non-delivery. It gets its own arm below instead.
         last_error_code = 'dispatch_outcome_unknown' as outcome_unknown,
-        status = 'cancelled' and last_error_code in ('stale-superseded','chase_no_longer_applies') as superseded
+        status = 'cancelled' and last_error_code in ('stale-superseded','chase_no_longer_applies','company_reminders_paused') as superseded
       from notification_outbox
       where idempotency_key like 'annual-return-reminder:%'
         and (
@@ -2750,7 +2752,8 @@ export function createAnnualReturnRepository(
       -- its locked join for the same reason it is filtered here.
       join companies c on c.id = arc.company_id
       where arc.current_status not in ('Filed', 'Completed')
-        and c.data_origin <> 'historical'
+        and c.data_origin = 'client' and coalesce(arc.import_origin,'client')='client'
+        and to_jsonb(c)->>'reminder_activation_id' is not null
       order by arc.filing_due_date asc
       limit ${REMINDER_SWEEP_SCAN_LIMIT}
     `;
@@ -2804,7 +2807,7 @@ export function createAnnualReturnRepository(
         and arc.locked_at is null and arc.completed_at is null
         and arc.current_status not in ('Filed', 'Completed')
         and arc.filing_due_date <= (${now}::date + 30)
-      order by arc.filing_due_date, c.company_name, arc.id limit ${REMINDER_SWEEP_SCAN_LIMIT}
+      order by (to_jsonb(c)->>'reminder_activation_id' is null), arc.filing_due_date, c.company_name, arc.id limit ${REMINDER_SWEEP_SCAN_LIMIT}
     `;
 
     let sent = 0;
@@ -2911,6 +2914,7 @@ export function createAnnualReturnRepository(
         const target = resolveReminderRecipient(contact ?? null, channels);
         if ("reason" in target)
           return recordSkip(target.reason, reminderSkipDescription[target.reason]);
+        if (!lockedCase.reminder_activation_id) return "skipped" as const;
         const { channel, recipient } = target;
         const portalLink = channel === "email" ? clientPortalFilingUrl(case_.id) : null;
         if (channel === "email" && !portalLink) {
@@ -2949,6 +2953,7 @@ export function createAnnualReturnRepository(
           // return_year), so the case id is the period.
           idempotencyKey: `annual-return-reminder:${case_.id}:${milestone}:${channel}:${recipient}`,
           payload: {
+            reminderActivationId: lockedCase.reminder_activation_id,
             caseId: case_.id,
             milestone,
             filingDueDate,
@@ -3019,6 +3024,7 @@ export function createAnnualReturnRepository(
         join company_contacts contact on contact.company_id=c.id and contact.is_primary
         where o.id=${outboxId} and o.status in ('pending','processing','failed')
           and o.notification_type='annual_return_reminder_' || (q.metadata->>'milestone')
+          and o.payload->>'reminderActivationId'=to_jsonb(c)->>'reminder_activation_id'
           and o.payload->>'caseId'=arc.id::text and o.payload->>'filingDueDate'=arc.filing_due_date::text
           and o.recipient=case when o.channel='email' then trim(contact.email) when o.channel='whatsapp' then trim(contact.phone) end
           and c.data_origin='client' and coalesce(arc.import_origin,'client')='client'
