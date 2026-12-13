@@ -105,6 +105,9 @@ describe("Operations portfolio", () => {
     expect(screen.getByText(/自動提醒已暫停/)).toBeTruthy();
     expect(screen.getByText(/等候掃描/)).toBeTruthy();
     expect(screen.getByText("已取消提醒", { selector: "li" })).toBeTruthy();
+    expect(screen.getByText(/未能確認送達/)).toBeTruthy();
+    expect(screen.getByText(/核對發送紀錄.*勿重發/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /查看全部 2 項.*另有 1 項需跟進/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /發送|啟用|新增|重發|批准|匯入|編輯/ })).toBeNull();
     const link = screen.getByRole("link", { name: /開啟案件/ });
     expect(link.getAttribute("href")).toBe("/annual-returns/case-id");
@@ -134,7 +137,50 @@ describe("Operations portfolio", () => {
     await screen.findByText("青灣試用有限公司");
     expect(screen.getByText("申報套件可送審")).toBeTruthy();
     expect(screen.getByText(/請勿開啟/)).toBeTruthy();
+    expect(screen.getByText(/未能確認送達/)).toBeTruthy();
     expect(screen.queryByText(/覆核 \d+ 份已收文件/)).toBeNull();
+  });
+  it("shows cancellation guidance once and distinguishes the visible item from other exceptions", async () => {
+    read.mockResolvedValue({
+      ...page,
+      rows: [
+        {
+          ...page.rows[0],
+          companyExceptions: 1,
+          issues: ["cancelled", "rejected"],
+          firstDocument: "董事名冊",
+          documentCount: 1,
+          reviewCount: 0,
+          quarantined: 0,
+        },
+      ],
+    });
+    mount();
+    await screen.findByText("青灣試用有限公司");
+    expect(screen.getAllByText(/核對發送紀錄/)).toHaveLength(1);
+    expect(screen.getByText(/核對退回原因.*董事名冊/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看全部 2 項" })).toBeTruthy();
+  });
+  it("counts every other exception when the first item is clear and paused", async () => {
+    read.mockResolvedValue({
+      ...page,
+      rows: [
+        {
+          ...page.rows[0],
+          issues: [],
+          daysRemaining: 4,
+          companyExceptions: 1,
+          firstDocument: null,
+          documentCount: 0,
+          reviewCount: 0,
+          quarantined: 0,
+        },
+      ],
+    });
+    mount();
+    await screen.findByText("青灣試用有限公司");
+    expect(screen.getByRole("button", { name: /另有 1 項需跟進/ })).toBeTruthy();
+    expect(screen.queryByText(/未能確認送達/)).toBeNull();
   });
   it("changes the read key at Hong Kong midnight and keeps a replacement actor out of the prior response", async () => {
     vi.useFakeTimers();

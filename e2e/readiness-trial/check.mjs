@@ -49,9 +49,12 @@ try {
     await expect(list.getByText("自動提醒已暫停")).toHaveCount(50);
     await page.evaluate(axe);
     await capture("portfolio");
+    await expect(rows.first()).toContainText("另有 1 項需跟進");
     await page.getByRole("button", { name: /查看全部 2 項/ }).click();
     await expect(rows).toHaveCount(2);
     await expect(rows.last()).toContainText("已取消提醒");
+    await expect(rows.last()).toContainText("未能確認送達");
+    await expect(rows.last()).toContainText("勿重發");
     await expect(rows.last()).toContainText("註冊辦事處續期");
     await rows.last().getByRole("link").click();
     await expect(page.getByRole("heading", { name: "海嶺貿易有限公司" })).toBeVisible();
@@ -80,6 +83,8 @@ try {
     await expect(rows.first()).toContainText("覆核 1 份已收文件");
     await filter.selectOption("cancelled");
     await expect(rows).toHaveCount(11);
+    await expect(rows.first()).toContainText("核對退回原因");
+    await expect(rows.first()).toContainText("核對發送紀錄");
     await filter.selectOption("paused");
     await expect(rows).toHaveCount(50);
     await filter.selectOption("overview");

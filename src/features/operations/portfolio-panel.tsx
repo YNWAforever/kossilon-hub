@@ -82,21 +82,26 @@ function Deadline({ row }: { row: PortfolioRow }) {
   );
 }
 
-function nextStep(row: PortfolioRow) {
+function nextSteps(row: PortfolioRow): string[] {
   const has = (key: PortfolioRow["issues"][number]) => row.issues.includes(key);
-  if (has("scanBlocked")) return "請勿開啟相關文件，先核對掃描紀錄";
-  if (has("quarantine"))
-    return `${row.quarantined ? row.quarantined + " 份" : ""}文件等候掃描，請保持隔離`;
-  if (has("unassigned")) return "請主管核對負責人";
-  if (has("cancelled")) return "先核對發送紀錄，避免重複跟進";
+  const steps: string[] = [];
+  if (has("scanBlocked")) steps.push("請勿開啟相關文件，先核對掃描紀錄");
+  else if (has("quarantine"))
+    steps.push(`${row.quarantined ? row.quarantined + " 份" : ""}文件等候掃描，請保持隔離`);
+  else if (has("unassigned")) steps.push("請主管核對負責人");
+
+  // A cancelled reminder says nothing about delivery, even when a file warning comes first.
+  if (has("cancelled")) steps.push("未能確認送達，請核對發送紀錄，勿重發");
   if (row.firstDocument)
-    return `${has("rejected") ? "核對退回原因" : "欠缺"} ${row.firstDocument}${row.documentCount > 1 ? ` 等 ${row.documentCount} 項` : ""}`;
-  if (has("review")) return `覆核 ${row.reviewCount} 份已收文件`;
-  if (has("contact")) return "請負責人核對聯絡資料";
-  if (row.kind === "renewal") return "核對續期安排";
-  if (row.kind === "company") return "核對公司資料及工作安排";
-  if (row.ready) return "交由覆核人核對套件";
-  return "開啟案件核對申報條件";
+    steps.push(
+      `${has("rejected") ? "核對退回原因" : "欠缺"} ${row.firstDocument}${row.documentCount > 1 ? ` 等 ${row.documentCount} 項` : ""}`,
+    );
+  if (steps.length) return steps;
+  if (has("review")) return [`覆核 ${row.reviewCount} 份已收文件`];
+  if (has("contact")) return ["請負責人核對聯絡資料"];
+  if (row.kind === "renewal") return ["核對續期安排"];
+  if (row.kind === "company") return ["核對公司資料及工作安排"];
+  return [row.ready ? "交由覆核人核對套件" : "開啟案件核對申報條件"];
 }
 
 function WorkRow({
@@ -116,6 +121,8 @@ function WorkRow({
         ? `${SERVICE_TYPE_LABELS[row.serviceType]}續期`
         : "公司資料";
   const issues = row.issues.filter((issue) => issue !== "overdue");
+  const otherExceptions = row.companyExceptions - (row.issues.length ? 1 : 0);
+  const [primaryStep, ...otherSteps] = nextSteps(row);
   return (
     <li className="grid min-w-0 gap-3 px-4 py-4 text-sm [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1.45fr)_7rem_minmax(0,2fr)_minmax(7rem,1fr)_6rem] lg:items-start">
       <div className="min-w-0">
@@ -138,7 +145,7 @@ function WorkRow({
             onClick={() => onChange({ ...query, filter: "all", companyId: row.companyId, page: 1 })}
           >
             查看全部 {row.companyItems} 項
-            {row.companyExceptions > 0 ? `（${row.companyExceptions} 項需跟進）` : ""}
+            {otherExceptions > 0 ? `（另有 ${otherExceptions} 項需跟進）` : ""}
           </Button>
         )}
       </div>
@@ -147,17 +154,13 @@ function WorkRow({
         <p
           className={cn("font-medium", row.ready && !row.issues.length && "text-status-green-text")}
         >
-          {nextStep(row)}
+          {primaryStep}
         </p>
-        {row.firstDocument &&
-          (row.issues.includes("quarantine") ||
-            row.issues.includes("scanBlocked") ||
-            row.issues.includes("unassigned") ||
-            row.issues.includes("cancelled")) && (
-            <p className="text-xs">
-              {row.issues.includes("rejected") ? "已退回" : "欠缺"} {row.firstDocument}
-            </p>
-          )}
+        {otherSteps.map((step) => (
+          <p key={step} className="text-xs">
+            {step}
+          </p>
+        ))}
         {issues.length > 0 && (
           <ul aria-label="例外原因" className="flex flex-wrap gap-1.5">
             {issues.map((issue) => (
