@@ -10,6 +10,7 @@ document review, payments and SLAs.
 - **Canonical environment map:** [`docs/runbooks/environments.md`](docs/runbooks/environments.md).
 - **SaaS readiness:** [December 2026 audit and pilot plan](docs/saas-readiness.md).
 - [Local platform administrator console and fictional firm provisioning](tools/firm-admin/README.md)
+- [Guarded hosted provisioning rehearsal](tools/hosted-rehearsal/README.md)
 
 ## Local development
 
