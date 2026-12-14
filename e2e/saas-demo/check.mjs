@@ -9,13 +9,17 @@ const axe = await readFile(createRequire(import.meta.url).resolve("axe-core/axe.
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL });
 try {
   for (const width of [390, 1280]) {
-    const page = await browser.newPage({ viewport: { width, height: 940 }, offline: true });
     const failures = [];
-    page.on("pageerror", (error) => failures.push(error.message));
-    page.on("request", (request) => {
-      if (/^https?:/.test(request.url()) || request.method() !== "GET")
-        failures.push("Unexpected request");
-    });
+    async function offlinePage() {
+      const page = await browser.newPage({ viewport: { width, height: 940 }, offline: true });
+      page.on("pageerror", (error) => failures.push(error.message));
+      page.on("request", (request) => {
+        if (/^https?:/.test(request.url()) || request.method() !== "GET")
+          failures.push("Unexpected request");
+      });
+      return page;
+    }
+    const page = await offlinePage();
     const button = (name) => page.getByRole("button", { name, exact: true });
     async function pageFit(name) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -54,32 +58,46 @@ try {
     await expect(page.getByText("示例職員已接手")).toBeVisible();
     await role.selectOption("admin");
     await expect(page.getByText(/可見 100 間示例公司/)).toBeVisible();
-    await button("管理報表").click();
-    const report = page.getByRole("dialog", { name: "管理報表" });
     for (const kind of ["weekly", "monthly", "workload", "renewals", "exceptions", "payments"]) {
-      await report.getByLabel("報表類別").selectOption(kind);
-      await expect(report.getByRole("region", { name: "報表預覽" })).toBeVisible();
-      for (const [label, extension] of [
-        ["下載 Excel", "xlsx"],
-        ["下載 PDF", "pdf"],
-      ]) {
-        const [download] = await Promise.all([
-          page.waitForEvent("download", { timeout: 20000 }),
-          button(label).click(),
-        ]);
-        expect(download.suggestedFilename()).toMatch(new RegExp(`-${kind}-.*\\.${extension}$`));
-        const bytes = await readFile(await download.path());
-        if (extension === "pdf") {
-          const parsed = await extractText(new Uint8Array(bytes), { mergePages: true });
-          expect(parsed.text.replace(/\s+/g, "")).toContain("示例資料");
-        } else {
-          expect(bytes.subarray(0, 2).toString()).toBe("PK");
-          expect(bytes.toString()).toContain("示例資料");
+      const exportPage = await offlinePage();
+      try {
+        await exportPage.goto(new URL("index.html", root).href);
+        await exportPage.getByLabel("示例身份").selectOption("admin");
+        await exportPage.getByRole("button", { name: "管理報表", exact: true }).click();
+        const report = exportPage.getByRole("dialog", { name: "管理報表" });
+        await report.getByLabel("報表類別").selectOption(kind);
+        await expect(report.getByRole("region", { name: "報表預覽" })).toBeVisible();
+        for (const [label, extension] of [
+          ["下載 Excel", "xlsx"],
+          ["下載 PDF", "pdf"],
+        ]) {
+          const [download] = await Promise.all([
+            exportPage.waitForEvent("download", { timeout: 20000 }),
+            report.getByRole("button", { name: label, exact: true }).click(),
+          ]).catch(async (error) => {
+            const messages = await report.getByRole("alert").allTextContents();
+            messages.push(...(await report.getByRole("status").allTextContents()).filter(Boolean));
+            throw new Error(
+              `${width}px ${kind}.${extension} download failed (${messages.join(" · ") || "no report status"})`,
+              { cause: error },
+            );
+          });
+          expect(download.suggestedFilename()).toMatch(new RegExp(`-${kind}-.*\\.${extension}$`));
+          const bytes = await readFile(await download.path());
+          if (extension === "pdf") {
+            const parsed = await extractText(new Uint8Array(bytes), { mergePages: true });
+            expect(parsed.text.replace(/\s+/g, "")).toContain("示例資料");
+          } else {
+            expect(bytes.subarray(0, 2).toString()).toBe("PK");
+            expect(bytes.toString()).toContain("示例資料");
+          }
         }
+        await exportPage.keyboard.press("Escape");
+        await expect(report).toHaveCount(0);
+      } finally {
+        await exportPage.close();
       }
     }
-    await page.keyboard.press("Escape");
-    await expect(report).toHaveCount(0);
     await button("演練事務所設定").click();
     await expect(button("下一步")).toBeDisabled();
     await page.getByLabel("確認示例事務所資料").check();
