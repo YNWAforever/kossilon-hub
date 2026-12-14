@@ -8,6 +8,17 @@ import {
   type PortfolioIssue,
 } from "@/features/operations/portfolio";
 import {
+  makeReport,
+  PREVIEW_SIZE,
+  reportWindow,
+  type ReportInput,
+  type Intent,
+  type ReportResponse,
+  type Cell,
+} from "@/features/operations/reports/report";
+import { portfolioLabels } from "@/features/operations/portfolio-labels";
+import { SERVICE_TYPE_LABELS } from "@/features/service-subscriptions/constants";
+import {
   actionsFor,
   transition,
   type FollowUpSource,
@@ -136,6 +147,82 @@ export async function saveFollowUp({ data }: { data: FollowUpInput }) {
   return { revision: current.revision };
 }
 let fail = false;
+const access = "1".repeat(64);
+export async function confirmReportAccess({ data }: { data: string }) {
+  return data === access;
+}
+// Offline examples use deterministic dates and synthetic totals only.
+export async function getManagementReport({
+  data,
+}: {
+  data: { input: ReportInput; intent: Intent };
+}): Promise<ReportResponse> {
+  const { input, intent } = data;
+  const now = new Date(today + "T02:00:00Z");
+  const { start, end } = reportWindow(input, now);
+  const scoped = items.filter(
+    (x) => x.companyName.includes(input.q) || x.companyId.slice(-7).includes(input.q),
+  );
+  let rows: Cell[][];
+  if (input.kind === "workload") {
+    rows = [...owners, null].flatMap((owner) => {
+      const subset = scoped.filter((x) => x.ownerName === owner);
+      return subset.length
+        ? [
+            [
+              owner ?? "待指派",
+              subset.length,
+              subset.filter((x) => x.daysRemaining! < 0).length,
+              subset.filter((x) => x.daysRemaining! >= 0 && x.daysRemaining! <= 7).length,
+              subset.filter((x) => x.issues.length).length,
+              0,
+              0,
+            ],
+          ]
+        : [];
+    });
+  } else if (input.kind === "monthly") {
+    rows = scoped
+      .filter((x) => x.kind === "filing" && x.dueDate! >= start && x.dueDate! <= end)
+      .map((x) => [x.companyName, "2026", x.dueDate!, x.ownerName ?? "待指派", "待收文件", "—"]);
+  } else if (input.kind === "payments") {
+    rows = scoped
+      .filter((x) => x.kind === "filing")
+      .map((x, i) => [
+        x.companyName,
+        "2026",
+        x.dueDate!,
+        1800,
+        (i % 3) * 900,
+        1800 - (i % 3) * 900,
+      ]);
+  } else {
+    rows = scoped
+      .filter((x) =>
+        input.kind === "exceptions"
+          ? x.issues.length > 0
+          : x.kind === (input.kind === "weekly" ? "filing" : "renewal") && x.dueDate! <= end,
+      )
+      .map((x) => [
+        x.companyName,
+        x.serviceType
+          ? SERVICE_TYPE_LABELS[x.serviceType] + "續期"
+          : input.kind === "weekly"
+            ? "2026"
+            : "2026 年周年申報",
+        x.dueDate!,
+        x.ownerName ?? "待指派",
+        x.issues.map((k) => portfolioLabels[k]).join("、") || "—",
+        "—",
+      ]);
+  }
+  const report = makeReport(input, now, "示例資料", rows);
+  return {
+    ok: true,
+    access,
+    report: intent === "preview" ? { ...report, rows: report.rows.slice(0, PREVIEW_SIZE) } : report,
+  };
+}
 export function simulateFailure() {
   fail = true;
 }

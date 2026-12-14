@@ -5,6 +5,7 @@ import { createDocumentRepository } from "@/features/documents/repository";
 import { createAnnualReturnRepository } from "./repository";
 import { createHandoffRepository } from "./handoff-repository";
 import { readPortfolio } from "@/features/operations/portfolio-repository";
+import { readManagementReport } from "@/features/operations/reports/report-repository";
 import type { AuthenticatedActor } from "@/features/auth/types";
 
 const url = process.env.TEST_DATABASE_URL,
@@ -100,6 +101,17 @@ describe.skipIf(!url)("actual Postgres approved manual handoff facts", () => {
       }),
     ).rejects.toBe(rollback);
   }
+  it("credits only verified current evidence and reports a partial payment as a remaining balance", async () => {
+    await fixture(async (tx, f) => {
+      const get = () => readManagementReport(tx, f.actor, { kind: "payments", q: f.companyId });
+      const initial = await get();
+      expect(initial.rows[0].slice(3)).toEqual([1200, 1200, 0]);
+      await tx`update payments set amount=1700 where case_id=${f.caseId}`;
+      expect((await get()).rows[0].slice(3)).toEqual([1700, 1200, 500]);
+      await tx`update documents set verification_status='rejected' where id=${f.received[1]}`;
+      expect((await get()).rows[0].slice(3)).toEqual([1700, 0, 1700]);
+    });
+  });
   it("keeps package readiness independent from supplementary quarantine or unavailable ownership", async () => {
     await fixture(async (tx, f) => {
       const row = async () =>

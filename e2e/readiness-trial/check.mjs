@@ -49,6 +49,66 @@ try {
     await expect(list.getByText("自動提醒已暫停")).toHaveCount(50);
     await page.evaluate(axe);
     await capture("portfolio");
+    await button("管理報表").click();
+    const reports = page.getByRole("dialog", { name: "管理報表" });
+    await expect(reports).toBeVisible();
+    await reports.getByLabel("報表類別").selectOption("exceptions");
+    await expect(reports.getByText("海嶺貿易有限公司")).toBeVisible();
+    await reports.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((a) => a.finished));
+    });
+    await capture("reports");
+    await expect(button("下載 Excel")).toBeInViewport({ ratio: 1, timeout: 1100 });
+    await expect(button("下載 PDF")).toBeInViewport({ ratio: 1, timeout: 1100 });
+    for (const [label, ext] of [
+      ["下載 Excel", "xlsx"],
+      ["下載 PDF", "pdf"],
+    ]) {
+      const [download] = await Promise.all([
+        page.waitForEvent("download", { timeout: 15000 }),
+        button(label).click(),
+      ]);
+      expect(download.suggestedFilename()).toContain("exceptions");
+      expect(download.suggestedFilename().endsWith("." + ext)).toBe(true);
+      const bytes = await readFile(await download.path());
+      expect(bytes.length).toBeGreaterThan(1500);
+      if (ext === "pdf") {
+        const { extractText } = await import("unpdf");
+        const parsed = await extractText(new Uint8Array(bytes), { mergePages: true });
+        expect(parsed.totalPages).toBeGreaterThan(1);
+        expect(parsed.text.replace(/\s+/g, "")).toContain("ComSecOS");
+        expect(parsed.text.replace(/\s+/g, "")).toContain("海嶺貿易有限公司");
+        expect(parsed.text.replace(/\s+/g, "")).toContain("示例公司098");
+      } else {
+        expect(bytes.subarray(0, 2).toString()).toBe("PK");
+        expect(bytes.toString()).toContain("示例公司 098");
+      }
+      if (width === 1280)
+        await download.saveAs(fileURLToPath(new URL("example-exceptions." + ext, root)));
+    }
+    for (const kind of ["weekly", "workload", "renewals", "payments", "monthly"]) {
+      await reports.getByLabel("報表類別").selectOption(kind);
+      await expect(reports.getByRole("region", { name: "報表預覽" })).toBeVisible();
+      await expect(button("下載 Excel")).toBeEnabled();
+      await expect(button("下載 PDF")).toBeInViewport({ ratio: 1, timeout: 1500 });
+    }
+    await reports.getByLabel("到期月份").fill("2025-11");
+    await expect(reports).toContainText("沒有符合條件的資料");
+    await expect(button("下載 PDF")).toBeDisabled();
+    await reports.getByLabel("報表類別").selectOption("weekly");
+    await expect(button("下載 PDF")).toBeEnabled();
+    // Simulate a browser that cannot rasterize a required CJK glyph.
+    await page.evaluate(() => {
+      const render = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (value, ...rest) {
+        if (value !== "申") return render.call(this, value, ...rest);
+      };
+    });
+    await button("下載 PDF").click();
+    await expect(reports.getByRole("alert")).toContainText("字形");
+    await expect(button("下載 Excel")).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(reports).toHaveCount(0);
     await expect(page.getByRole("region", { name: "管理總覽" })).toBeVisible();
     await page.getByRole("button", { name: /本月完成申報/ }).click();
     await expect(filter).toHaveValue("completed");

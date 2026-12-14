@@ -2,6 +2,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import type postgres from "postgres";
 import { createSqlClient } from "@/server/db/client";
 import { readPortfolio } from "./portfolio-repository";
+import { readManagementReport, reportAccess } from "./reports/report-repository";
+import type { ReportKind } from "./reports/report";
 import { readFollowUp, recordFollowUp } from "./follow-up-repository";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { PortfolioQuery } from "./portfolio";
@@ -54,6 +56,114 @@ async function snapshot(tx: Tx) {
  (select count(*) from service_subscription_reminder_periods) as periods`;
 }
 describe.skipIf(!url)("portfolio read", () => {
+  it("reports full scoped data without writing, leaking notes or inferring collections from payment status", async () => {
+    await fixture(async (tx) => {
+      const other = crypto.randomUUID(),
+        uid = crypto.randomUUID();
+      await tx`insert into teams(id,name) values(${other},${other})`;
+      await tx`insert into users(id,name,email,role,team_id) values(${uid},'M',${uid + "@example.test"},'Manager',${team})`;
+      await tx`insert into staff_profiles(user_id,auth_user_id,role,team_id) values(${uid},${uid},'Manager',${team})`;
+      const manager = {
+        userId: uid,
+        authUserId: uid,
+        teamId: team,
+        role: "Manager" as const,
+        active: true,
+      };
+      const [identity] = await tx`select auth_user_id from staff_profiles where user_id=${owner}`;
+      const boss = { ...admin, authUserId: identity.auth_user_id };
+      const a = await company(tx, "Report"),
+        b = await company(tx, "Outside", other),
+        f = await company(tx, "Fixture");
+      const work = await filing(tx, a, 2026, "2026-12-19");
+      await filing(tx, a, 2027, "2026-12-20");
+      const old = await filing(tx, a, 2025, "2026-12-01");
+      await tx`update annual_return_cases set current_status='Completed',completed_at='2026-12-05T03:00Z' where id=${old}`;
+      await filing(tx, b);
+      await filing(tx, f);
+      await tx`update companies set data_origin='fixture' where id=${f}`;
+      await tx`insert into service_subscriptions(company_id,service_type,fee,renewal_date) values (${a},'secretary',125,'2026-12-17'),(${b},'secretary',500,'2026-12-15')`;
+      await tx`insert into payments(company_id,case_id,invoice_number,amount,status,due_date,paid_at) values(${a},${work},'PRIVATE-INVOICE',450,'Payment received','2026-12-10',now()),(${a},${old},'UNISSUED',999,'Not invoiced','2026-12-11',null)`;
+      await recordFollowUp(tx, manager, {
+        source: { kind: "filing", id: work, companyId: a },
+        revision: 0,
+        expectedTeamId: team,
+        action: "start",
+        due: "2026-12-11",
+        note: "PRIVATE-NOTE",
+        assigneeId: uid,
+      });
+      const before = await snapshot(tx);
+      const read = (kind: ReportKind, actor: AuthenticatedActor = manager) =>
+        readManagementReport(tx, actor, { kind, q: "C1Trial" }, now);
+      const weekly = await read("weekly");
+      expect(weekly.rows).toHaveLength(2);
+      expect(weekly.rows[0]).toContain("2026-12-19");
+      expect(weekly.rows[1]).toContain("2026-12-20");
+      expect((await read("weekly", boss)).rows).toHaveLength(3);
+      const monthly = await read("monthly");
+      expect(monthly.rows).toHaveLength(3);
+      expect(monthly.rows.flat()).toContain("已完成");
+      const workload = await read("workload");
+      expect(workload.rows.some((r) => r.includes(3))).toBe(true);
+      expect((await read("renewals")).rows).toHaveLength(1);
+      const issues = await read("exceptions");
+      expect(issues.rows).toHaveLength(3);
+      expect(issues.rows.flat().join(" ")).toContain("2026-12-11");
+      const payments = await read("payments");
+      expect(payments.rows).toEqual([["C1Trial Report", "2026", "2026-12-10", 450, 0, 450]]);
+      const output = JSON.stringify([
+        weekly,
+        monthly,
+        workload,
+        issues,
+        payments,
+        await read("renewals"),
+      ]);
+      expect(output).not.toMatch(
+        /PRIVATE-|UNISSUED|Outside|Fixture|@example|storage_url|companyId|assigneeId/,
+      );
+      expect(output).not.toContain(work);
+      expect(await snapshot(tx)).toEqual(before);
+      for (const invalid of [
+        { ...manager, teamId: other },
+        { ...manager, authUserId: "stale" },
+        { ...manager, role: "Admin" as const },
+        { ...manager, role: "Staff" as const },
+      ])
+        await expect(read("payments", invalid)).rejects.toThrow();
+      const key = await reportAccess(tx, manager);
+      expect(key).toMatch(/^[a-f0-9]{64}$/);
+      await tx`update staff_profiles set access_revision=access_revision+1 where user_id=${uid}`;
+      expect(await reportAccess(tx, manager)).not.toBe(key);
+      await expect(
+        readManagementReport(tx, manager, { kind: "weekly", q: "C1Trial" }, now, key),
+      ).rejects.toThrow();
+      await tx`update staff_profiles set active=false where user_id=${uid}`;
+      await expect(read("weekly")).rejects.toThrow();
+    });
+  });
+  it("distinguishes namesakes in workload, without disclosing internal identifiers", async () => {
+    await fixture(async (tx) => {
+      const [profile] = await tx`select auth_user_id from staff_profiles where user_id=${owner}`;
+      const ids = [crypto.randomUUID(), crypto.randomUUID()];
+      for (const id of ids) {
+        await tx`insert into users(id,name,email,role,team_id) values(${id},'陳欣',${id + "@example.test"},'Staff',${team})`;
+        await tx`insert into staff_profiles(user_id,auth_user_id,role,team_id) values(${id},${id},'Staff',${team})`;
+        const companyId = await company(tx, "Namesake", team, id);
+        await filing(tx, companyId, 2026, "2026-12-14", id);
+      }
+      const r = await readManagementReport(
+        tx,
+        { ...admin, authUserId: profile.auth_user_id },
+        { kind: "workload", q: "C1Trial Namesake" },
+        now,
+      );
+      expect(r.rows).toHaveLength(2);
+      expect(new Set(r.rows.map((row) => row[0])).size).toBe(2);
+      for (const id of ids) expect(JSON.stringify(r)).not.toContain(id);
+    });
+  });
   afterAll(async () => sql?.end());
   it("groups nearest deadlines, surfaces later issues, distinguishes review, missing and rejected, and writes nothing", async () => {
     await fixture(async (tx) => {
@@ -470,6 +580,15 @@ describe.skipIf(!url)("portfolio read", () => {
         b = await query(tx, { page: 2 });
       expect(a.counts).toMatchObject({ overview: 100, paused: 100, contact: 0, exceptions: 0 });
       expect(a.rows).toHaveLength(50);
+      const [profile] = await tx`select auth_user_id from staff_profiles where user_id=${owner}`;
+      const report = await readManagementReport(
+        tx,
+        { ...admin, authUserId: profile.auth_user_id },
+        { kind: "monthly", q: "C1Trial" },
+        new Date("2027-04-01T10:00Z"),
+      );
+      expect(report.rows).toHaveLength(100);
+      expect(report.rows.at(-1)?.[0]).toMatch(/^C1Trial/);
       expect(a.workload?.[0].total).toBe(100);
       expect(new Set([...a.rows, ...b.rows].map((r) => r.id)).size).toBe(100);
       expect(JSON.stringify(a)).not.toContain("@");
