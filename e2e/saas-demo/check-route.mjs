@@ -61,12 +61,17 @@ try {
       await page.getByRole("link", { name: "開始互動產品示範" }).click();
       await expect(page.getByRole("heading", { name: "互動產品示範" })).toBeVisible();
       await expect(page.getByText(/可見 60 間示例公司/)).toBeVisible();
+      await expect(page.getByRole("button", { name: "方案與用量" })).toHaveCount(0);
+      await page.getByLabel("示例身份").selectOption("admin");
+      await page.getByRole("button", { name: "方案與用量" }).click();
+      await expect(page.getByRole("region", { name: "方案與用量" })).toContainText("82 / 100");
       await page.getByRole("button", { name: "演練事務所設定" }).click();
       await expect(page.getByRole("heading", { name: "新事務所設定演練" })).toBeVisible();
     } else {
       await page.goto(origin + "/demo?experience=guided");
       await expect(page.getByText(/此部署未啟用公開示範/)).toBeVisible();
       await expect(page.getByRole("heading", { name: "互動產品示範" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "方案與用量" })).toHaveCount(0);
     }
     expect(errors).toEqual([]);
   } finally {

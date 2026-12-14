@@ -36,6 +36,7 @@ try {
     }
     await page.goto(new URL("index.html", root).href);
     await expect(page.getByText(/可見 60 間示例公司/)).toBeVisible();
+    await expect(button("方案與用量")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "申請試行開通" })).toHaveAttribute(
       "href",
       /request-access\?intent=pilot$/,
@@ -54,10 +55,41 @@ try {
     const role = page.getByLabel("示例身份");
     await role.selectOption("staff");
     await expect(button("管理報表")).toHaveCount(0);
+    await expect(button("方案與用量")).toHaveCount(0);
     await button("確認接手").click();
     await expect(page.getByText("示例職員已接手")).toBeVisible();
     await role.selectOption("admin");
     await expect(page.getByText(/可見 100 間示例公司/)).toBeVisible();
+    await button("方案與用量").click();
+    const plans = page.getByRole("region", { name: "方案與用量" });
+    const usage = plans.getByRole("status");
+    await expect(usage).toContainText("82 / 100");
+    await expect(usage).toContainText("尚餘 18 個名額");
+    await plans.getByText("用量如何計算？").click();
+    await expect(plans).toContainText("其中 18 間已封存");
+    await expect(plans).toContainText("另有 3 間只在匯入預覽");
+    const scenario = plans.getByLabel("用量情境");
+    await scenario.selectOption("at");
+    await expect(usage).toContainText("已達上限");
+    await expect(usage).toContainText("100 / 100");
+    await scenario.selectOption("over");
+    await expect(usage).toContainText("活躍公司超額 8 間");
+    await expect(plans.getByRole("progressbar")).toHaveAttribute("value", "100");
+    await pageFit("plans");
+    const plan = plans.getByLabel("比較方案");
+    await plan.selectOption("professional");
+    await expect(usage).toContainText("108 / 500");
+    await expect(usage).toContainText("尚餘 392 個名額");
+    await plan.selectOption("business");
+    await expect(usage).toContainText("108 / 1,500");
+    await button("體驗日常工作").click();
+    await expect(button("示例公司 001")).toBeEnabled();
+    await role.selectOption("manager");
+    await expect(button("方案與用量")).toHaveCount(0);
+    await role.selectOption("admin");
+    await button("方案與用量").click();
+    await expect(usage).toContainText("82 / 100");
+    await button("體驗日常工作").click();
     for (const kind of ["weekly", "monthly", "workload", "renewals", "exceptions", "payments"]) {
       const exportPage = await offlinePage();
       try {
@@ -124,6 +156,7 @@ try {
     await pageFit("ready");
     await button("重設示範").click();
     await expect(page.getByText("未分派")).toBeVisible();
+    await expect(button("方案與用量")).toHaveCount(0);
     await expect(page.getByText(/可見 60 間示例公司/)).toBeVisible();
     await button("演練事務所設定").click();
     await expect(button("下一步")).toBeDisabled();
@@ -135,7 +168,7 @@ try {
     expect(failures).toEqual([]);
     await page.close();
     console.log(
-      `${width} demo roles, handover, 12 exports, import checks, readiness, reset and offline checks passed`,
+      `${width} demo roles, handover, 12 exports, import, plan usage, readiness, reset and offline checks passed`,
     );
   }
 } finally {

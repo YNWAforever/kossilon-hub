@@ -10,6 +10,7 @@ import { PREVIEW_SIZE } from "@/features/operations/reports/report";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { OnboardingWizard } from "./onboarding-wizard";
+import { PlanDashboard } from "./plan-dashboard";
 import {
   changeHandover,
   createScenario,
@@ -250,7 +251,11 @@ function Showcase({
 function Session({ now, locale }: { now: string; locale: "zh-HK" | "en" }) {
   const [demo, setDemo] = useState(() => createScenario(new Date(now)));
   const [role, setRole] = useState<DemoRole>("manager");
-  const [view, setView] = useState<"work" | "setup">("work");
+  const [view, setView] = useState<"work" | "setup" | "plans">("work");
+  function changeRole(next: DemoRole) {
+    setRole(next);
+    if (next !== "admin" && view === "plans") setView("work");
+  }
   return (
     <>
       <nav aria-label="示例導覽" className="flex flex-wrap gap-2">
@@ -270,16 +275,30 @@ function Session({ now, locale }: { now: string; locale: "zh-HK" | "en" }) {
           <Building2 aria-hidden="true" />
           演練事務所設定
         </Button>
+        {role === "admin" && (
+          <Button
+            aria-pressed={view === "plans"}
+            variant={view === "plans" ? "primary" : "outline"}
+            onClick={() => setView("plans")}
+          >
+            方案與用量
+          </Button>
+        )}
       </nav>
       <p className="text-sm text-muted-foreground">
         先查看最早到期的工作，再嘗試內部交接、管理報表及新事務所設定。
       </p>
       <div hidden={view !== "work"}>
-        <Showcase demo={demo} role={role} setRole={setRole} setDemo={setDemo} />
+        <Showcase demo={demo} role={role} setRole={changeRole} setDemo={setDemo} />
       </div>
       <div hidden={view !== "setup"}>
         <OnboardingWizard demo={demo} />
       </div>
+      {role === "admin" && (
+        <div hidden={view !== "plans"}>
+          <PlanDashboard demo={demo} role={role} />
+        </div>
+      )}
       <a
         className="inline-flex items-center gap-2 justify-self-start text-sm font-semibold text-primary underline"
         href={`${PRODUCTION_ORIGIN}${pilotRequestPath(locale)}`}
