@@ -1,0 +1,19 @@
+{
+  "passed": true,
+  "checks": {
+    "registrationBlocked": true,
+    "registrationStatus": 403,
+    "wrongPasswordStatus": 401,
+    "deployedSignIn": true,
+    "sessionEmail": "e5f-alpha-staff@example.invalid",
+    "filingVisible": true,
+    "pdfDownloaded": true,
+    "pdfBytes": 617,
+    "pdfSha256": "f8082ab29eef1ea2ae7d5115be14b1b651840911e824cbb18223d8b1b86e5476",
+    "excelDownloaded": true,
+    "excelBytes": 6872,
+    "excelSha256": "a4bc6f47678c283adcf70878eee596fb5fbc8d4cd238cfec8e012863c0373e6b",
+    "externalBrowserRequests": 0,
+    "serverErrors": 0
+  }
+}

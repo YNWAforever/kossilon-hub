@@ -1,5 +1,7 @@
 # Guarded hosted provisioning rehearsal
 
+The runnable fictional tenant stage, including scoped Neon storage, deployed Auth/browser E2E and redacted verification receipts, is documented in [e5f/README.md](./e5f/README.md).
+
 This tool creates and removes a small disposable resource set for one fictional firm. It is separate from the local operator console. It neither imports the customer application nor selects arbitrary provider accounts, regions, names or endpoints.
 
 ## Closed sandbox policy
