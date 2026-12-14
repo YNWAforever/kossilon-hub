@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { filters, type PortfolioPage, type PortfolioQuery, portfolioReturnPath } from "./portfolio";
 import { caseReturnPath } from "@/features/annual-return/daily-view-state";
 import { clientDetailSearch } from "@/features/clients/register-view-state";
+import { makeReport, PREVIEW_SIZE } from "./reports/report";
 
 const read = vi.hoisted(() => vi.fn());
 const reportRead = vi.hoisted(() => vi.fn());
@@ -111,6 +112,99 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("Operations portfolio", () => {
+  function weeklySnapshot(count: number, prefix: string) {
+    const report = makeReport(
+      { kind: "weekly", q: "" },
+      new Date("2026-12-13T01:30:00Z"),
+      "我的團隊",
+      Array.from({ length: count }, (_, i) => [
+        prefix + i,
+        "2026",
+        "2026-12-11",
+        "王先生",
+        "—",
+        "—",
+      ]),
+    );
+    return { ok: true, report, access: "7".repeat(64) };
+  }
+  async function openWeekly() {
+    read.mockResolvedValue(page);
+    const { update, client } = mount();
+    update(query, { ...actor, role: "Manager" });
+    fireEvent.click(await screen.findByRole("button", { name: "管理報表" }));
+    await screen.findByText("初始公司0");
+    return client;
+  }
+  it("shows the authorised export totals and keeps only the preview rows in the cache", async () => {
+    const fresh = weeklySnapshot(PREVIEW_SIZE + 1, "最新公司");
+    reportRead.mockResolvedValueOnce(weeklySnapshot(1, "初始公司")).mockResolvedValueOnce(fresh);
+    confirmRead.mockResolvedValue(true);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL() {
+          return "blob:fictional";
+        }
+        static revokeObjectURL() {}
+      },
+    );
+    try {
+      const client = await openWeekly();
+      fireEvent.click(screen.getByRole("button", { name: "下載 Excel" }));
+      await screen.findByText(/已產生 9 筆資料/);
+      expect(click).toHaveBeenCalledTimes(1);
+      await screen.findByText("最新公司7");
+      expect(screen.queryByText("初始公司0")).toBeNull();
+      expect(screen.queryByText("最新公司8")).toBeNull();
+      expect(client.getQueriesData({ queryKey: ["manager-report"] })[0][1]).toEqual({
+        ...fresh,
+        report: { ...fresh.report, rows: fresh.report.rows.slice(0, PREVIEW_SIZE) },
+      });
+      expect(reportRead).toHaveBeenCalledTimes(2);
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+  it("shows a cleared queue without a download and lets the manager refresh it", async () => {
+    reportRead
+      .mockResolvedValueOnce(weeklySnapshot(1, "初始公司"))
+      .mockResolvedValueOnce(weeklySnapshot(0, "空白"))
+      .mockResolvedValueOnce(weeklySnapshot(1, "新增公司"));
+    await openWeekly();
+    fireEvent.click(screen.getByRole("button", { name: "下載 PDF" }));
+    await screen.findByText("沒有符合條件的資料。");
+    expect(screen.queryByText("初始公司0")).toBeNull();
+    expect(screen.getByRole("button", { name: "下載 Excel" }).hasAttribute("disabled")).toBe(true);
+    expect(confirmRead).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "更新報表" }));
+    await screen.findByText("新增公司0");
+    expect(reportRead.mock.calls[2][0].data.intent).toBe("preview");
+    expect(write).not.toHaveBeenCalled();
+  });
+  it("does not overwrite a newer preview while the final authorisation is pending", async () => {
+    reportRead
+      .mockResolvedValueOnce(weeklySnapshot(1, "初始公司"))
+      .mockResolvedValueOnce(weeklySnapshot(2, "過時公司"));
+    let approve!: () => void;
+    confirmRead.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        approve = () => resolve(true);
+      }),
+    );
+    const client = await openWeekly();
+    fireEvent.click(screen.getByRole("button", { name: "下載 Excel" }));
+    await waitFor(() => expect(confirmRead).toHaveBeenCalledOnce());
+    await act(async () => {
+      client.setQueriesData({ queryKey: ["manager-report"] }, weeklySnapshot(1, "新快照公司"));
+      approve();
+    });
+    await screen.findByText("新快照公司0");
+    expect(screen.queryByText("過時公司0")).toBeNull();
+    expect(screen.queryByText(/已產生|未能產生報表/)).toBeNull();
+  });
   it("checks the current membership again before releasing the finished file", async () => {
     const report = {
       scope: "我的團隊",

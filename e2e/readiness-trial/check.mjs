@@ -86,6 +86,10 @@ try {
       if (width === 1280)
         await download.saveAs(fileURLToPath(new URL("example-exceptions." + ext, root)));
     }
+    await expect(reports.getByText(/已產生 \d+ 筆資料/)).toBeVisible();
+    await button("更新報表").click();
+    await expect(reports.getByText(/預覽 8 筆/)).toBeVisible();
+    await expect(reports.getByRole("row")).toHaveCount(9);
     for (const kind of ["weekly", "workload", "renewals", "payments", "monthly"]) {
       await reports.getByLabel("報表類別").selectOption(kind);
       await expect(reports.getByRole("region", { name: "報表預覽" })).toBeVisible();

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { PRODUCT_NAME } from "@/lib/brand";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileChartColumn, FileSpreadsheet, FileText, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
@@ -20,6 +20,7 @@ import {
   reportKinds,
   reportCaption,
   REPORT_LIMIT,
+  PREVIEW_SIZE,
   type Report,
   type ReportKind,
   type ReportInput,
@@ -99,12 +100,14 @@ function ReportEditor({ actor, today, search }: Settings) {
   const [q, setQ] = useState(search);
   const [busy, setBusy] = useState<"excel" | "pdf" | null>(null);
   const [failure, setFailure] = useState<"unavailable" | "limit" | null>(null);
-  const [saved, setSaved] = useState("");
+  const [savedAt, setSavedAt] = useState<number | null>(null);
   const [glyphError, setGlyphError] = useState(false);
   const active = useRef<AbortController | null>(null);
   const dirty = q.trim() !== input.q;
+  const client = useQueryClient();
+  const queryKey = ["manager-report", actor, today, input];
   const preview = useQuery({
-    queryKey: ["manager-report", actor, today, input],
+    queryKey,
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: true,
@@ -133,23 +136,40 @@ function ReportEditor({ actor, today, search }: Settings) {
       : null;
   const change = (next: ReportInput) => {
     setGlyphError(false);
-    setSaved("");
+    setSavedAt(null);
     setFailure(null);
     setInput(next);
   };
+  function refresh() {
+    setFailure(null);
+    setGlyphError(false);
+    setSavedAt(null);
+    void preview.refetch();
+  }
   async function download(intent: "excel" | "pdf") {
     if (!report?.total || active.current || !access) return;
     const guard = new AbortController();
     active.current = guard;
     setGlyphError(false);
     setBusy(intent);
-    setSaved("");
+    setSavedAt(null);
+    // A refetch can complete before React runs the effect cleanup.
+    function stillCurrent() {
+      const state = client.getQueryState(queryKey);
+      return (
+        !guard.signal.aborted &&
+        state?.fetchStatus === "idle" &&
+        state.status === "success" &&
+        state.data === preview.data &&
+        state.dataUpdatedAt === preview.dataUpdatedAt
+      );
+    }
     try {
       const response = await getManagementReport({
         data: { input, intent, access },
         signal: guard.signal,
       });
-      if (guard.signal.aborted) return;
+      if (!stillCurrent()) return;
       if (!response.ok) {
         setFailure(response.reason);
         return;
@@ -157,18 +177,28 @@ function ReportEditor({ actor, today, search }: Settings) {
       const fresh = response.report;
       if (
         response.access !== access ||
-        fresh.total === 0 ||
         fresh.total !== fresh.rows.length ||
+        fresh.total > REPORT_LIMIT ||
         fresh.kind !== input.kind ||
+        fresh.period !== report.period ||
         fresh.businessDate !== report.businessDate ||
         fresh.scope !== report.scope
       )
         throw Error("Report changed");
+      // Keep only the bounded preview, even when the file contains 1,000 rows.
+      const snapshot = {
+        ...response,
+        report: { ...fresh, rows: fresh.rows.slice(0, PREVIEW_SIZE) },
+      };
+      if (!fresh.total) {
+        client.setQueryData(queryKey, snapshot);
+        return;
+      }
       const bytes =
         intent === "excel" ? await workbook(fresh) : await reportPdf(fresh, guard.signal);
-      if (guard.signal.aborted) return;
+      if (!stillCurrent()) return;
       const authorised = await confirmReportAccess({ data: access, signal: guard.signal });
-      if (guard.signal.aborted) return;
+      if (!stillCurrent()) return;
       if (!authorised) throw Error("Access changed");
       const mime =
         intent === "excel"
@@ -190,9 +220,11 @@ function ReportEditor({ actor, today, search }: Settings) {
       } finally {
         window.setTimeout(() => URL.revokeObjectURL(url), 30000);
       }
-      setSaved("已產生 " + fresh.total + " 筆資料");
+      const updatedAt = Date.now();
+      client.setQueryData(queryKey, snapshot, { updatedAt });
+      setSavedAt(updatedAt);
     } catch (error) {
-      if (!guard.signal.aborted) {
+      if (stillCurrent()) {
         if (error instanceof PdfGlyphError) setGlyphError(true);
         else setFailure("unavailable");
       }
@@ -209,7 +241,9 @@ function ReportEditor({ actor, today, search }: Settings) {
         className="flex min-w-0 flex-wrap items-end gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!busy) change({ ...input, q: q.trim() });
+          if (busy) return;
+          if (dirty) change({ ...input, q: q.trim() });
+          else refresh();
         }}
       >
         <label className="grid min-w-0 flex-[1_1_12rem] gap-1.5 text-sm">
@@ -255,13 +289,20 @@ function ReportEditor({ actor, today, search }: Settings) {
             placeholder="所有可見客戶"
             disabled={!!busy}
             onChange={(e) => {
-              setSaved("");
+              setSavedAt(null);
               setQ(e.target.value);
             }}
           />
         </label>
-        <Button type="submit" disabled={!!busy || !dirty}>
-          套用
+        <Button type="submit" disabled={!!busy || (!dirty && preview.isFetching)}>
+          {dirty ? (
+            "套用"
+          ) : (
+            <>
+              <RefreshCw aria-hidden="true" />
+              更新報表
+            </>
+          )}
         </Button>
       </form>
       <p className="text-sm text-muted-foreground">{definitions[input.kind].hint}</p>
@@ -274,16 +315,6 @@ function ReportEditor({ actor, today, search }: Settings) {
               ? "結果超過 " + REPORT_LIMIT + " 筆，請縮小搜尋範圍。"
               : "未能產生報表，請核對權限及連線後再試。"}
           </p>
-          <Button
-            type="button"
-            onClick={() => {
-              setFailure(null);
-              void preview.refetch();
-            }}
-          >
-            <RefreshCw aria-hidden="true" />
-            重新讀取
-          </Button>
         </div>
       ) : report ? (
         <Preview report={report} />
@@ -301,8 +332,11 @@ function ReportEditor({ actor, today, search }: Settings) {
         <span className="text-xs text-muted-foreground" role="status">
           {busy
             ? "正在產生檔案…"
-            : saved ||
-              (report?.total ? "預覽 " + report.rows.length + " 筆 · 下載時重新核對全部結果" : "")}
+            : report?.total && savedAt === preview.dataUpdatedAt
+              ? "已產生 " + report.total + " 筆資料"
+              : report?.total
+                ? "預覽 " + report.rows.length + " 筆 · 下載時重新核對全部結果"
+                : ""}
         </span>
         <div className="flex flex-wrap gap-2">
           <Button
