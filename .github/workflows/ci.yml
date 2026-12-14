@@ -149,6 +149,11 @@ jobs:
           node e2e/today-trial/build.mjs --readiness
           node e2e/readiness-trial/check.mjs
 
+      - name: Check the fictional SaaS demo and onboarding offline
+        run: |
+          node e2e/today-trial/build.mjs --saas-demo
+          node e2e/saas-demo/check.mjs
+
       # The scheduled handler only reaches the Worker through a nitro plugin, and
       # nothing but a real build proves the hook actually lands in the output.
       - name: Build

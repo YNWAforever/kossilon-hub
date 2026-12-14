@@ -4,7 +4,9 @@ import { useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { pilotRequestPath } from "@/features/onboarding/pilot";
+import { isFixtureDemoBuild } from "@/features/runtime/data-mode";
 import { PRODUCTION_ORIGIN } from "@/features/runtime/public-origins";
+import { guidedDemoPath } from "@/features/saas-demo/access";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { useAuth } from "./auth-context-neon";
 import { roleLabel } from "./role-labels";
@@ -58,6 +60,14 @@ export function DemoIdentityPicker({ locale }: { locale: "zh-HK" | "en" }) {
               ? "Explore sample filings in Traditional Chinese. No account is needed and changes won’t be saved."
               : "選擇任何身份即可進入示範，查看模擬周年申報案件。毋須註冊，操作不會儲存。"}
           </p>
+          {isFixtureDemoBuild() && (
+            <Button asChild variant="primary" className="mt-4 w-full">
+              <a href={guidedDemoPath(locale)}>
+                {en ? "Start interactive tour" : "開始互動產品示範"}
+                <ArrowRight size={16} aria-hidden="true" />
+              </a>
+            </Button>
+          )}
           <div className="my-5 grid gap-2" aria-busy={pending !== null}>
             {identities.map((user) => (
               <Button
