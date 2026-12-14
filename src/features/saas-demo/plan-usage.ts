@@ -1,12 +1,7 @@
 import { previewImport, type DemoRole, type Scenario } from "./scenario";
 
-export const demoPlans = {
-  starter: { label: "Starter", limit: 100 },
-  professional: { label: "Professional", limit: 500 },
-  business: { label: "Business", limit: 1500 },
-} as const;
-
-export type DemoPlan = keyof typeof demoPlans;
+import { demoPlans, type DemoPlan } from "./plans";
+export { demoPlans, type DemoPlan };
 export type UsageScenario = "under" | "at" | "over";
 export type UsageCompany = {
   companyId: string;
