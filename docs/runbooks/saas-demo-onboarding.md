@@ -1,4 +1,4 @@
-# Phase E1 and E2 · Guided demo and firm onboarding
+# Guided demo, firm onboarding and software plans
 
 From the fixture sign-in page, choose **開始互動產品示範**. The guided route is `/demo?experience=guided`. The existing `/demo` redirect and demo identity picker still work. A standard deployment shows the existing demo information page even when the query parameter is present.
 
@@ -18,6 +18,12 @@ Review the sample firm and its role assignments. Map three columns in the includ
 
 The wizard uses bundled sample rows. It accepts no file uploads, credentials, emails or contact details. Completion creates no workspace and imports no records. Any actual firm provisioning, real import or connection to a provider requires a separate release decision.
 
+## E3 · Compare software plans
+
+In the guided tour, switch the example role to **管理員** and open **方案與用量**. The staff and manager roles cannot open the firm-wide usage view. Starter, Professional and Business are illustrative bands of 100, 500 and 1,500 active companies. There are no prices, charges, plan changes or access restrictions.
+
+Choose a scenario to compare 82, 100 or 108 active companies with any band. The 82-company scenario includes 18 archived companies. The 108-company scenario adds eight companies to the base portfolio. Multiple filings or renewals for a company count once. Archived companies and the three companies in the corrected import preview are excluded. The scenarios leave Today, handover and onboarding records untouched.
+
 ## Automated checks
 
 Run from the repository root.
@@ -28,5 +34,7 @@ node e2e/saas-demo/check.mjs
 ```
 
 The standalone test build rejects server dependencies and prohibits network connections and form actions. The browser check exercises both responsive layouts, role boundaries, handover, twelve report files per viewport, import errors, reset and reload. The CI matrix runs this check in both Node jobs. To smoke-test the local Node server build, run `node e2e/saas-demo/check-route.mjs` for the standard build and add `--fixture` for the separately built fixture variant.
+
+The E3 browser checks cover all three Starter usage states, comparison against the other plans, the admin-only navigation, role and session reset, and continued access to the fictional filing workflow above the example limit.
 
 On 14 December 2026, both local route builds, the two offline browser sizes and all 43 focused checks passed. The broader Node 24 unit run passed 3,408 tests and reported two failures. The Today cursor test passed on retry. The incorporation back/forward failure also occurred on the unchanged base and was left outside the scope of E1 and E2.
