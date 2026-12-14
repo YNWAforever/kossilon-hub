@@ -25,7 +25,6 @@ import { cn } from "@/lib/utils";
 import {
   filters,
   PAGE_SIZE,
-  STALLED_DAYS,
   portfolioReturnPath,
   type PortfolioFilter,
   type PortfolioPage,
@@ -33,31 +32,9 @@ import {
   type PortfolioRow,
 } from "./portfolio";
 import { getPortfolioPage } from "./portfolio-server";
+import { ManagementReports } from "./reports/report-panel";
 
-const names: Record<PortfolioFilter, string> = {
-  overview: "客戶總覽",
-  all: "全部項目",
-  exceptions: "例外跟進",
-  upcoming: "7 日內到期",
-  overdue: "已逾期",
-  stalled: `逾期且 ${STALLED_DAYS} 日未更新`,
-  missing: "欠缺文件",
-  rejected: "文件已退回",
-  review: "待內部覆核",
-  unassigned: "未有有效負責人",
-  contact: "欠主要聯絡人或有效電郵",
-  cancelled: "已取消提醒",
-  quarantine: "文件隔離中",
-  scanBlocked: "掃描未通過或未核實",
-  paused: "提醒暫停中",
-  completed: "本月完成申報",
-  followUp: "未完成跟進",
-  mine: "我的跟進",
-  followUpDue: "跟進到期或逾期",
-  handover: "待確認交接",
-  blocked: "跟進受阻",
-  supervisor: "待主管覆核",
-};
+import { portfolioLabels as names } from "./portfolio-labels";
 const shortcuts = [
   { key: "overview", icon: Building2 },
   { key: "overdue", icon: AlertTriangle },
@@ -458,9 +435,19 @@ export function PortfolioPanel({
             <section aria-label="管理總覽" className="rounded-lg border bg-card p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-semibold">管理總覽</h2>
-                <span className="text-xs text-muted-foreground">
-                  {actor.role === "Admin" ? "全公司" : "我的團隊"} · 香港時間
-                </span>
+                <div className="flex flex-wrap gap-3 items-center">
+                  <span className="text-xs text-muted-foreground">
+                    {actor.role === "Admin" ? "全公司" : "我的團隊"} · 香港時間
+                  </span>
+                  {result.isSuccess && result.fetchStatus !== "paused" && (
+                    <ManagementReports
+                      key={scope}
+                      actor={actor}
+                      today={result.data.businessDate}
+                      search={query.q}
+                    />
+                  )}
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
                 {(["missing", "review", "unassigned", "completed"] as const).map((key) => (

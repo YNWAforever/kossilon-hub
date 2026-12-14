@@ -33,37 +33,30 @@ type Result = {
   total: number;
 };
 
-// One snapshot for the counters and items. Scope first, then combine sources,
-// then rank: the earliest filing must never hide a later matching exception.
-export async function readPortfolio(
-  sql: SqlClient | postgres.TransactionSql,
+// Share the same item scope, current evidence and exception decisions with the
+// reporting query. Both projections apply their own limit after classification.
+export function portfolioDataset(
+  tx: postgres.TransactionSql,
   actor: AuthenticatedActor,
-  request: PortfolioQuery,
-  now = new Date(),
-): Promise<PortfolioPage> {
+  search: Pick<PortfolioQuery, "q" | "companyId">,
+  now: Date,
+  followUpsEnabled: boolean,
+) {
   const scope = portfolioScope(actor);
-  const { q, filter, page, companyId, ownerId } = portfolioInput.parse(request);
   const manager = actor.role === "Admin" || actor.role === "Manager";
-  if (!manager && (ownerId || filter === "completed"))
-    throw new Error("Forbidden: manager access required.");
-  if (ownerId && filter !== "all" && filter !== "overdue")
-    throw new Error("Invalid workload filter");
   const today = hongKongBusinessDate(now);
-  return operationalRead(sql, async (tx) => {
-    const followUpsEnabled = await followUpsAvailable(tx);
-    if (!followUpsEnabled && followUpFilters.some((f) => f === filter))
-      throw Error("Follow-up unavailable");
-    // The old schema remains readable during the separate follow-up rollout.
-    const events = followUpsEnabled
-      ? tx`
+  const { q, companyId } = search;
+  // The old schema remains readable during the separate follow-up rollout.
+  const events = followUpsEnabled
+    ? tx`
       select distinct on (f.company_id,f.subject_kind,f.subject_id,f.renewal_date)
         f.company_id,f.subject_kind,f.subject_id,f.renewal_date,f.due_date,f.status,f.assignee_id,f.pending,f.created_at
       from portfolio_follow_up_events f join clients c on c.id=f.company_id and c.assigned_team_id=f.team_id
       order by f.company_id,f.subject_kind,f.subject_id,f.renewal_date,f.revision desc
     `
-      : tx`select null::uuid company_id,null::text subject_kind,null::uuid subject_id,null::date renewal_date,
+    : tx`select null::uuid company_id,null::text subject_kind,null::uuid subject_id,null::date renewal_date,
       null::date due_date,null::text status,null::uuid assignee_id,null::boolean pending,null::timestamptz created_at where false`;
-    const [result] = await tx<Result[]>`
+  return tx`
     with clients as materialized (
       select c.id,c.company_name,c.cr_number,c.assigned_owner_id,c.assigned_team_id,c.data_origin,
         (c.reminder_activation_id is null) as paused,
@@ -195,7 +188,7 @@ export async function readPortfolio(
     ), classified as (
       select w.*, c.company_name,c.paused,owner.name as owner_name,coalesce(h.n,0) as quarantined,
         l.status as follow_status,l.pending,l.due_date as follow_due,l.assignee_id=${actor.userId}::uuid as mine,
-        assignee.name as follow_owner,
+        assignee.name as follow_owner,assignee.id as follow_owner_id,
         greatest(w.activity,(l.created_at at time zone 'Asia/Hong_Kong')::date) as last_update,
         case when w.completed_on is not null then '{}'::text[] else array_remove(array[
           case when w.due<${today}::date then 'overdue' end,
@@ -242,7 +235,31 @@ export async function readPortfolio(
         case when follow_status='review' then 'supervisor' end,
         case when paused then 'paused' end
       ],null) end as tags from ranked
-    ), workload as (
+    )`;
+}
+
+// One snapshot for the counters and items. Scope first, then combine sources,
+// then rank: the earliest filing must never hide a later matching exception.
+export async function readPortfolio(
+  sql: SqlClient | postgres.TransactionSql,
+  actor: AuthenticatedActor,
+  request: PortfolioQuery,
+  now = new Date(),
+): Promise<PortfolioPage> {
+  portfolioScope(actor);
+  const { q, filter, page, companyId, ownerId } = portfolioInput.parse(request);
+  const manager = actor.role === "Admin" || actor.role === "Manager";
+  if (!manager && (ownerId || filter === "completed"))
+    throw new Error("Forbidden: manager access required.");
+  if (ownerId && filter !== "all" && filter !== "overdue")
+    throw new Error("Invalid workload filter");
+  const today = hongKongBusinessDate(now);
+  return operationalRead(sql, async (tx) => {
+    const followUpsEnabled = await followUpsAvailable(tx);
+    if (!followUpsEnabled && followUpFilters.some((f) => f === filter))
+      throw Error("Follow-up unavailable");
+    const [result] = await tx<Result[]>`
+    ${portfolioDataset(tx, actor, { q, companyId }, now, followUpsEnabled)}, workload as (
       select owner_id,owner_name,count(*) as total,count(*) filter(where due<${today}::date) as overdue
       from tagged where ${manager} and completed_on is null and kind<>'company' and owner_name is not null
       group by owner_id,owner_name

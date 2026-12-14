@@ -6,12 +6,17 @@ import type { ReactNode } from "react";
 import { filters, type PortfolioPage, type PortfolioQuery, portfolioReturnPath } from "./portfolio";
 import { caseReturnPath } from "@/features/annual-return/daily-view-state";
 import { clientDetailSearch } from "@/features/clients/register-view-state";
+import { makeReport, PREVIEW_SIZE } from "./reports/report";
 
 const read = vi.hoisted(() => vi.fn());
+const reportRead = vi.hoisted(() => vi.fn());
+const confirmRead = vi.hoisted(() => vi.fn());
 const getDetail = vi.hoisted(() => vi.fn());
 const write = vi.hoisted(() => vi.fn());
 vi.mock("./portfolio-server", () => ({
   getPortfolioPage: read,
+  getManagementReport: reportRead,
+  confirmReportAccess: confirmRead,
   getFollowUp: getDetail,
   saveFollowUp: write,
 }));
@@ -107,6 +112,224 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("Operations portfolio", () => {
+  function weeklySnapshot(count: number, prefix: string) {
+    const report = makeReport(
+      { kind: "weekly", q: "" },
+      new Date("2026-12-13T01:30:00Z"),
+      "我的團隊",
+      Array.from({ length: count }, (_, i) => [
+        prefix + i,
+        "2026",
+        "2026-12-11",
+        "王先生",
+        "—",
+        "—",
+      ]),
+    );
+    return { ok: true, report, access: "7".repeat(64) };
+  }
+  async function openWeekly() {
+    read.mockResolvedValue(page);
+    const { update, client } = mount();
+    update(query, { ...actor, role: "Manager" });
+    fireEvent.click(await screen.findByRole("button", { name: "管理報表" }));
+    await screen.findByText("初始公司0");
+    return client;
+  }
+  it("shows the authorised export totals and keeps only the preview rows in the cache", async () => {
+    const fresh = weeklySnapshot(PREVIEW_SIZE + 1, "最新公司");
+    reportRead.mockResolvedValueOnce(weeklySnapshot(1, "初始公司")).mockResolvedValueOnce(fresh);
+    confirmRead.mockResolvedValue(true);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL() {
+          return "blob:fictional";
+        }
+        static revokeObjectURL() {}
+      },
+    );
+    try {
+      const client = await openWeekly();
+      fireEvent.click(screen.getByRole("button", { name: "下載 Excel" }));
+      await screen.findByText(/已產生 9 筆資料/);
+      expect(click).toHaveBeenCalledTimes(1);
+      await screen.findByText("最新公司7");
+      expect(screen.queryByText("初始公司0")).toBeNull();
+      expect(screen.queryByText("最新公司8")).toBeNull();
+      expect(client.getQueriesData({ queryKey: ["manager-report"] })[0][1]).toEqual({
+        ...fresh,
+        report: { ...fresh.report, rows: fresh.report.rows.slice(0, PREVIEW_SIZE) },
+      });
+      expect(reportRead).toHaveBeenCalledTimes(2);
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+  it("shows a cleared queue without a download and lets the manager refresh it", async () => {
+    reportRead
+      .mockResolvedValueOnce(weeklySnapshot(1, "初始公司"))
+      .mockResolvedValueOnce(weeklySnapshot(0, "空白"))
+      .mockResolvedValueOnce(weeklySnapshot(1, "新增公司"));
+    await openWeekly();
+    fireEvent.click(screen.getByRole("button", { name: "下載 PDF" }));
+    await screen.findByText("沒有符合條件的資料。");
+    expect(screen.queryByText("初始公司0")).toBeNull();
+    expect(screen.getByRole("button", { name: "下載 Excel" }).hasAttribute("disabled")).toBe(true);
+    expect(confirmRead).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "更新報表" }));
+    await screen.findByText("新增公司0");
+    expect(reportRead.mock.calls[2][0].data.intent).toBe("preview");
+    expect(write).not.toHaveBeenCalled();
+  });
+  it("does not overwrite a newer preview while the final authorisation is pending", async () => {
+    reportRead
+      .mockResolvedValueOnce(weeklySnapshot(1, "初始公司"))
+      .mockResolvedValueOnce(weeklySnapshot(2, "過時公司"));
+    let approve!: () => void;
+    confirmRead.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        approve = () => resolve(true);
+      }),
+    );
+    const client = await openWeekly();
+    fireEvent.click(screen.getByRole("button", { name: "下載 Excel" }));
+    await waitFor(() => expect(confirmRead).toHaveBeenCalledOnce());
+    await act(async () => {
+      client.setQueriesData({ queryKey: ["manager-report"] }, weeklySnapshot(1, "新快照公司"));
+      approve();
+    });
+    await screen.findByText("新快照公司0");
+    expect(screen.queryByText("過時公司0")).toBeNull();
+    expect(screen.queryByText(/已產生|未能產生報表/)).toBeNull();
+  });
+  it("checks the current membership again before releasing the finished file", async () => {
+    const report = {
+      scope: "我的團隊",
+      period: "本週",
+      businessDate: "2026-12-13",
+      generated: "2026-12-13 09:30",
+      kind: "weekly",
+      rows: [["最終授權", "2026", "2026-12-17", "王先生", "—", "—"]],
+      total: 1,
+      metrics: [],
+    };
+    const access = "7".repeat(64);
+    reportRead.mockResolvedValue({ ok: true, report, access });
+    confirmRead.mockResolvedValue(false);
+    read.mockResolvedValue(page);
+    const { update } = mount();
+    update(query, { ...actor, role: "Manager" });
+    fireEvent.click(await screen.findByRole("button", { name: "管理報表" }));
+    await screen.findByText("最終授權");
+    fireEvent.click(screen.getByRole("button", { name: "下載 Excel" }));
+    await screen.findByText(/未能產生報表/);
+    expect(reportRead.mock.calls[1][0].data.access).toBe(access);
+    expect(confirmRead.mock.calls[0][0].data).toBe(access);
+    expect(screen.queryByText("最終授權")).toBeNull();
+  });
+  it("cancels a download if revalidation denies manager access without a route change", async () => {
+    const report = {
+      scope: "我的團隊",
+      period: "本週",
+      generated: "2026-12-13 09:30",
+      kind: "weekly",
+      rows: [["撤銷測試", "2026", "2026-12-17", "王先生", "—", "—"]],
+      total: 1,
+      metrics: [],
+      businessDate: "2026-12-13",
+    };
+    let signal: AbortSignal | undefined;
+    let finish!: () => void;
+    reportRead
+      .mockResolvedValueOnce({ ok: true, report, access: "1".repeat(64) })
+      .mockImplementationOnce(({ signal: requestSignal }) => {
+        signal = requestSignal;
+        return new Promise((resolve) => {
+          finish = () => resolve({ ok: true, report, access: "1".repeat(64) });
+        });
+      })
+      .mockResolvedValueOnce({ ok: false, reason: "unavailable" });
+    read.mockResolvedValue(page);
+    const { update, client } = mount();
+    update(query, { ...actor, role: "Manager" });
+    fireEvent.click(await screen.findByRole("button", { name: "管理報表" }));
+    await screen.findByText("撤銷測試");
+    fireEvent.click(screen.getByRole("button", { name: "下載 Excel" }));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["manager-report"] });
+    });
+    await screen.findByText(/未能產生報表/);
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish());
+    expect(confirmRead).not.toHaveBeenCalled();
+  });
+  it("cancels a pending report download if the manager loses access", async () => {
+    const report = {
+      scope: "我的團隊",
+      period: "本週",
+      generated: "2026-12-13 09:30",
+      kind: "weekly",
+      rows: [["待下載公司", "2026", "2026-12-17", "王先生", "—", "—"]],
+      total: 1,
+      metrics: [],
+    };
+    let signal: AbortSignal | undefined;
+    let finish!: () => void;
+    reportRead
+      .mockResolvedValueOnce({ ok: true, report, access: "1".repeat(64) })
+      .mockImplementationOnce(({ signal: requestSignal }) => {
+        signal = requestSignal;
+        return new Promise((resolve) => {
+          finish = () => resolve({ ok: true, report, access: "1".repeat(64) });
+        });
+      });
+    read.mockResolvedValue(page);
+    const { update } = mount();
+    update(query, { ...actor, role: "Manager" });
+    fireEvent.click(await screen.findByRole("button", { name: "管理報表" }));
+    await screen.findByText("待下載公司");
+    fireEvent.click(screen.getByRole("button", { name: "下載 Excel" }));
+    expect(signal?.aborted).toBe(false);
+    update(query, { ...actor, active: false });
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish());
+    expect(screen.queryByText("待下載公司")).toBeNull();
+  });
+  it("only lets an authorised manager preview and request a fresh export, and removes stale data on failure", async () => {
+    const report = {
+      scope: "我的團隊",
+      period: "測試期間",
+      generated: "2026-12-13 09:30",
+      kind: "weekly",
+      rows: [["內部報告公司", "2026", "2026-12-14", "林先生", "—", "—"]],
+      total: 1,
+      metrics: [],
+    };
+    reportRead
+      .mockResolvedValueOnce({ ok: true, report, access: "1".repeat(64) })
+      .mockRejectedValueOnce(new Error("private database detail"));
+    read.mockResolvedValue(page);
+    const { update } = mount();
+    await screen.findByText("青灣試用有限公司");
+    expect(screen.queryByRole("button", { name: "管理報表" })).toBeNull();
+    update(query, { ...actor, role: "Manager" });
+    fireEvent.click(await screen.findByRole("button", { name: "管理報表" }));
+    await screen.findByText("內部報告公司");
+    expect(reportRead.mock.calls[0][0].data).toEqual({
+      input: { kind: "weekly", q: "" },
+      intent: "preview",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "下載 Excel" }));
+    await screen.findByText(/未能產生報表/);
+    expect(reportRead.mock.calls[1][0].data.intent).toBe("excel");
+    expect(screen.queryByText("內部報告公司")).toBeNull();
+    expect(screen.queryByText(/private database/)).toBeNull();
+    update(query);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
   it("preserves the draft during refresh and refuses to post it against a newer revision", async () => {
     const userId = crypto.randomUUID(),
       id = crypto.randomUUID(),

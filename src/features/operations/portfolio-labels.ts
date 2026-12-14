@@ -1,0 +1,26 @@
+import { STALLED_DAYS, type PortfolioFilter } from "./portfolio";
+
+export const portfolioLabels: Record<PortfolioFilter, string> = {
+  overview: "客戶總覽",
+  all: "全部項目",
+  exceptions: "例外跟進",
+  upcoming: "7 日內到期",
+  overdue: "已逾期",
+  stalled: `逾期且 ${STALLED_DAYS} 日未更新`,
+  missing: "欠缺文件",
+  rejected: "文件已退回",
+  review: "待內部覆核",
+  unassigned: "未有有效負責人",
+  contact: "欠主要聯絡人或有效電郵",
+  cancelled: "已取消提醒",
+  quarantine: "文件隔離中",
+  scanBlocked: "掃描未通過或未核實",
+  paused: "提醒暫停中",
+  completed: "本月完成申報",
+  followUp: "未完成跟進",
+  mine: "我的跟進",
+  followUpDue: "跟進到期或逾期",
+  handover: "待確認交接",
+  blocked: "跟進受阻",
+  supervisor: "待主管覆核",
+};

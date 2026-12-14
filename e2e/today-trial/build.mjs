@@ -37,7 +37,12 @@ const result = await build({
   ],
   resolve: {
     alias: {
-      ...(readiness ? { "./portfolio-server": local("../readiness-trial/fixtures.ts") } : {}),
+      ...(readiness
+        ? {
+            "./portfolio-server": local("../readiness-trial/fixtures.ts"),
+            "../portfolio-server": local("../readiness-trial/fixtures.ts"),
+          }
+        : {}),
       ...(portfolio ? { "./server-fns": local("../portfolio-trial/fixtures.ts") } : {}),
       "@/features/annual-return/server-fns": reads,
       "@/features/annual-return/work-views-other-server": reads,
