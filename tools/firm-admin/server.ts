@@ -5,6 +5,7 @@ import { build } from "vite";
 import react from "@vitejs/plugin-react";
 import { Registry, SubscriptionConflict } from "./registry.ts";
 import type { Provider } from "./model.ts";
+import { BackupMonitor, BackupConflict, type BackupProvider } from "./backup-monitor.ts";
 
 type Assets = Map<string, { type: string; body: string | Uint8Array }>;
 export async function buildClient() {
@@ -55,19 +56,34 @@ async function body(req: IncomingMessage) {
   }
   return JSON.parse(text);
 }
-export async function startConsole(root: string, provider: Provider, assets: Assets) {
+export async function startConsole(
+  root: string,
+  provider: Provider,
+  assets: Assets,
+  backupProvider?: BackupProvider,
+) {
   const registry = new Registry(root);
   registry.recheckReady();
+  const backups = new BackupMonitor(root);
   let link: string | null = randomBytes(32).toString("hex");
   const token = randomBytes(32).toString("hex");
   const linkExpiry = Date.now() + 10 * 60000;
   let host = "",
     expires = 0,
-    failed = false;
+    failed = false,
+    backupFailed = false;
   const work = () =>
     registry.drain(provider).catch(() => {
       failed = true;
     });
+  const backupWork = () =>
+    backupProvider
+      ? backups
+          .drain(backupProvider, () => registry.list())
+          .catch(() => {
+            backupFailed = true;
+          })
+      : Promise.resolve();
   const server = createServer(async (req, res) => {
     const send = (status: number, value: unknown = {}) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -115,9 +131,24 @@ export async function startConsole(root: string, provider: Provider, assets: Ass
         void work();
         return;
       }
+      if (path === "/backups" && req.method === "GET")
+        return send(
+          200,
+          registry.list().map((firm) => backups.get(firm.id)),
+        );
+      if (path === "/backups" && post) {
+        if (!backupProvider || backupFailed) return send(503);
+        const data = await body(req);
+        const firm = registry.list().find((item) => item.id === data?.firmId);
+        if (!firm) return send(400);
+        const state = backups.submit(firm, data);
+        send(202, { firmId: state.firmId, revision: state.revision });
+        void backupWork();
+        return;
+      }
       send(404);
     } catch (error) {
-      send(error instanceof SubscriptionConflict ? 409 : 400);
+      send(error instanceof SubscriptionConflict || error instanceof BackupConflict ? 409 : 400);
     }
   });
   await new Promise<void>((resolve, reject) => {
@@ -133,7 +164,9 @@ export async function startConsole(root: string, provider: Provider, assets: Ass
     async close() {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await work();
+      await backupWork();
       const rows = registry.list();
+      backups.close();
       registry.close();
       return rows;
     },

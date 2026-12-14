@@ -1,10 +1,13 @@
 import { chromium, expect } from "@playwright/test";
 import { mkdtempSync, rmSync, readFileSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { startConsole, buildClient } from "./server.ts";
 import { bindings, type Provider } from "./model.ts";
+import { recoveryWorkspaceFor, type BackupProvider } from "./backup-monitor.ts";
+import type { BackupDatabase } from "./backups.ts";
 import { localProvider } from "./local-provider.ts";
 const postgres = process.argv.includes("--postgres") ? await localProvider() : null;
 const dir = mkdtempSync(join(tmpdir(), "admin-ui-"));
@@ -30,8 +33,54 @@ const run: Provider = async (step, f) => {
       }
     : undefined;
 };
+const digest = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
+const backupDatabase: BackupDatabase = {
+  tables: 71,
+  migrations: 56,
+  ledgerSha256: digest(new TextEncoder().encode("fictional-ledger")),
+  companies: 1,
+  annualReturns: 1,
+  contacts: 0,
+  activeReminders: 0,
+  outbox: 0,
+};
+let backupFault = !postgres;
+const backupProvider: BackupProvider = postgres
+  ? postgres.backups
+  : {
+      createBackup: async (firm) => {
+        const inventory = new TextEncoder().encode(
+          JSON.stringify({
+            objects: [
+              {
+                path: "owner",
+                content: firm.id,
+                sha256: digest(new TextEncoder().encode(firm.id)),
+              },
+            ],
+          }),
+        );
+        return {
+          archive: new TextEncoder().encode("PGDMP-fictional-local-archive"),
+          storage: inventory,
+          database: backupDatabase,
+        };
+      },
+      verifyBackup: async (_firm, snapshot, archive, storage) => {
+        if (backupFault) {
+          backupFault = false;
+          throw Error("fictional restore interruption");
+        }
+        return {
+          archiveSha256: digest(archive),
+          storageSha256: digest(storage),
+          database: snapshot.database!,
+          recoveryWorkspace: recoveryWorkspaceFor(snapshot.id),
+        };
+      },
+    };
 const browser = await chromium.launch();
-const app = await startConsole(dir, run, assets);
+const app = await startConsole(dir, run, assets, backupProvider);
 const failures: string[] = [];
 try {
   const page = await browser.newPage();
@@ -86,6 +135,7 @@ try {
   await page.reload();
   await page.getByRole("button", { name: /星港企業服務/ }).click();
   await expect(details.getByRole("region", { name: "訂閱與用量" })).toContainText("已取消");
+  await expect(details.getByRole("region", { name: "備份與復原監控" })).toContainText("尚未建立");
   await expect(details).toContainText("隔離檢查通過");
   await expect(details).toContainText("5 / 5");
   await page.getByRole("button", { name: /青嶼秘書事務所/ }).click();
@@ -136,6 +186,30 @@ try {
   await subscription.getByText("訂閱紀錄 · 7").click();
   await expect(subscription).toContainText("改為");
   await expect(subscription).toContainText("由平台管理員在本機啟用");
+  const backupRegion = details.getByRole("region", { name: "備份與復原監控" });
+  await expect(backupRegion).toContainText("尚未備份");
+  await backupRegion.getByRole("button", { name: "建立備份", exact: true }).click();
+  await expect(backupRegion).toContainText("待驗證", { timeout: postgres ? 150000 : 10000 });
+  await expect(backupRegion).toContainText("71 張表");
+  await expect(backupRegion).toContainText("56 項");
+  await expect(backupRegion).toContainText("1 個哨兵");
+  await expect(backupRegion).toContainText("SHA-256");
+  await backupRegion.getByRole("button", { name: "驗證復原", exact: true }).click();
+  if (!postgres) {
+    await expect(backupRegion).toContainText("最近一次備份或還原驗證未完成", { timeout: 10000 });
+    await expect(backupRegion.getByRole("button", { name: "重試驗證", exact: true })).toBeVisible();
+    await backupRegion.getByRole("button", { name: "重試驗證", exact: true }).click();
+  }
+  await expect(backupRegion).toContainText("驗證最新", { timeout: postgres ? 150000 : 10000 });
+  await expect(backupRegion).toContainText("獨立還原、校驗碼、遷移紀錄及文件清單相符");
+  await expect(backupRegion).toContainText("上次成功還原驗證");
+  await page.reload();
+  await page.getByRole("button", { name: /青嶼秘書事務所/ }).click();
+  const savedBackup = details.getByRole("region", { name: "備份與復原監控" });
+  await expect(savedBackup).toContainText("驗證最新");
+  await expect(savedBackup).toContainText("備份紀錄 · 1");
+  await savedBackup.getByText("備份紀錄 · 1").click();
+  await expect(savedBackup).toContainText("還原驗證通過");
   await page.getByRole("searchbox").fill("alpha");
   await expect(page.getByRole("region", { name: "事務所名冊" })).not.toContainText("星港企業服務");
   await page.getByRole("searchbox").fill("absent");
@@ -169,7 +243,7 @@ try {
   }
   expect(failures).toEqual([]);
   console.log(
-    "Dashboard passed. Provisioning retry, subscription lifecycle, plan changes, usage, reload, filters, mobile, desktop and WCAG checks.",
+    "Dashboard passed. Provisioning retry, subscription lifecycle, plan changes, backup verification and monitoring, reload, filters, mobile, desktop and WCAG checks.",
   );
 } finally {
   await browser.close();

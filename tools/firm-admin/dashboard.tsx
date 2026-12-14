@@ -22,6 +22,8 @@ import { PRODUCT_NAME } from "../../src/lib/brand";
 import { steps, stepNames, statuses, templates, type Firm, type Command } from "./model";
 import { SubscriptionPanel } from "./subscription-panel";
 import { subscriptionStatus } from "./subscriptions";
+import { BackupPanel } from "./backup-panel";
+import { emptyBackupState, type BackupCommand, type BackupState } from "./backups";
 
 const events = {
   create: "已登記",
@@ -54,11 +56,15 @@ function Details({
   now,
   busy,
   submit,
+  backup,
+  submitBackup,
 }: {
   f: Firm;
   now: number;
   busy: boolean;
   submit: (c: Command) => void;
+  backup: BackupState;
+  submitBackup: (c: BackupCommand) => void;
 }) {
   const receipt = f.receipt,
     done = receipt ? steps.length : steps.indexOf(f.step);
@@ -159,6 +165,7 @@ function Details({
           </details>
         </>
       )}
+      <BackupPanel firm={f} state={backup} now={now} busy={busy} onChange={submitBackup} />
       <details>
         <summary>操作紀錄 · {f.history.length}</summary>
         <ul>
@@ -175,6 +182,7 @@ function Details({
 }
 export function Dashboard({ token }: { token: string }) {
   const [firms, setFirms] = useState<Firm[]>([]),
+    [backups, setBackups] = useState<BackupState[]>([]),
     [chosen, choose] = useState(""),
     [filter, setFilter] = useState("all"),
     [search, setSearch] = useState("");
@@ -187,11 +195,17 @@ export function Dashboard({ token }: { token: string }) {
   const load = useCallback(async () => {
     const n = ++seq.current;
     try {
-      const res = await fetch("/firms", { headers: { authorization: "Bearer " + token } });
-      if (!res.ok) throw Error();
-      const data: Firm[] = await res.json();
+      const headers = { authorization: "Bearer " + token };
+      const [firmsResponse, backupsResponse] = await Promise.all([
+        fetch("/firms", { headers }),
+        fetch("/backups", { headers }),
+      ]);
+      if (!firmsResponse.ok || !backupsResponse.ok) throw Error();
+      const data: Firm[] = await firmsResponse.json();
+      const states: BackupState[] = await backupsResponse.json();
       if (n === seq.current) {
         setFirms(data);
+        setBackups(states);
         setNow(Date.now());
         setLoading(false);
         setError("");
@@ -201,11 +215,12 @@ export function Dashboard({ token }: { token: string }) {
     }
   }, [token]);
   const working = firms.filter((f) => f.status === "queued" || f.status === "running").length;
+  const backupWorking = backups.some((state) => state.snapshots.some((item) => item.job !== null));
   useEffect(() => {
     void load();
-    const id = setInterval(() => void load(), working ? 650 : 15000);
+    const id = setInterval(() => void load(), working || backupWorking ? 650 : 15000);
     return () => clearInterval(id);
-  }, [load, working]);
+  }, [load, working, backupWorking]);
   const reset = () => {
     setSearch("");
     setFilter("all");
@@ -231,6 +246,25 @@ export function Dashboard({ token }: { token: string }) {
     } catch {
       dialog.current?.close();
       setError("未能確認操作。請重新整理並核對現有紀錄。");
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function submitBackup(command: BackupCommand) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/backups", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify(command),
+      });
+      if (!res.ok) throw Error();
+      await load();
+    } catch {
+      setError("未能確認備份操作。請重新整理並核對現有紀錄。");
       await load();
     } finally {
       setBusy(false);
@@ -399,7 +433,17 @@ export function Dashboard({ token }: { token: string }) {
             </footer>
           </section>
           {current ? (
-            <Details key={current.id} f={current} now={now} submit={submit} busy={busy} />
+            <Details
+              key={current.id}
+              f={current}
+              backup={
+                backups.find((item) => item.firmId === current.id) ?? emptyBackupState(current.id)
+              }
+              now={now}
+              submit={submit}
+              submitBackup={submitBackup}
+              busy={busy}
+            />
           ) : (
             <section className="panel overview">
               <h2>獨立工作空間</h2>

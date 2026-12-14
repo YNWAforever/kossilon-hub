@@ -22,15 +22,8 @@ if (process.argv.includes("--dispose")) {
   }
 } else {
   if (!process.stdout.isTTY) throw Error("Start the console from a private interactive terminal.");
-  let local: Awaited<ReturnType<typeof localProvider>> | undefined;
-  const app = await startConsole(
-    root,
-    async (step, f) => {
-      local ??= await localProvider();
-      return local.run(step, f);
-    },
-    await buildClient(),
-  );
+  const local = await localProvider();
+  const app = await startConsole(root, local.run, await buildClient(), local.backups);
   console.log("Open this single-use link locally. Keep it private.\n" + app.url);
   const stop = async () => {
     await app.close();
