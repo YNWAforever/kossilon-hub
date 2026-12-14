@@ -13,7 +13,6 @@ import {
   DialogHeader,
 } from "@/components/ui/dialog";
 import type { AuthenticatedActor } from "@/features/auth/types";
-import { getManagementReport, confirmReportAccess } from "../portfolio-server";
 import {
   definitions,
   displayCell,
@@ -24,6 +23,8 @@ import {
   type Report,
   type ReportKind,
   type ReportInput,
+  type ReportRequest,
+  type ReportResponse,
 } from "./report";
 import { workbook } from "./excel";
 import { reportPdf, PdfGlyphError } from "./pdf";
@@ -94,8 +95,14 @@ function Preview({ report }: { report: Report }) {
     </div>
   );
 }
-type Settings = { actor: AuthenticatedActor; today: string; search: string };
-function ReportEditor({ actor, today, search }: Settings) {
+type Settings = {
+  actor: AuthenticatedActor;
+  today: string;
+  search: string;
+  readReport: (options: { data: ReportRequest; signal: AbortSignal }) => Promise<ReportResponse>;
+  confirmAccess: (options: { data: string; signal: AbortSignal }) => Promise<boolean>;
+};
+function ReportEditor({ actor, today, search, readReport, confirmAccess }: Settings) {
   const [input, setInput] = useState<ReportInput>({ kind: "weekly", q: search });
   const [q, setQ] = useState(search);
   const [busy, setBusy] = useState<"excel" | "pdf" | null>(null);
@@ -111,7 +118,7 @@ function ReportEditor({ actor, today, search }: Settings) {
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: true,
-    queryFn: ({ signal }) => getManagementReport({ data: { input, intent: "preview" }, signal }),
+    queryFn: ({ signal }) => readReport({ data: { input, intent: "preview" }, signal }),
   });
   const access =
     preview.isSuccess && preview.data.ok && preview.fetchStatus === "idle"
@@ -165,7 +172,7 @@ function ReportEditor({ actor, today, search }: Settings) {
       );
     }
     try {
-      const response = await getManagementReport({
+      const response = await readReport({
         data: { input, intent, access },
         signal: guard.signal,
       });
@@ -197,7 +204,7 @@ function ReportEditor({ actor, today, search }: Settings) {
       const bytes =
         intent === "excel" ? await workbook(fresh) : await reportPdf(fresh, guard.signal);
       if (!stillCurrent()) return;
-      const authorised = await confirmReportAccess({ data: access, signal: guard.signal });
+      const authorised = await confirmAccess({ data: access, signal: guard.signal });
       if (!stillCurrent()) return;
       if (!authorised) throw Error("Access changed");
       const mime =

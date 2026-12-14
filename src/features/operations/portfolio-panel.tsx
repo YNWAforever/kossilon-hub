@@ -31,7 +31,7 @@ import {
   type PortfolioQuery,
   type PortfolioRow,
 } from "./portfolio";
-import { getPortfolioPage } from "./portfolio-server";
+import { confirmReportAccess, getManagementReport, getPortfolioPage } from "./portfolio-server";
 import { ManagementReports } from "./reports/report-panel";
 
 import { portfolioLabels as names } from "./portfolio-labels";
@@ -445,6 +445,8 @@ export function PortfolioPanel({
                       actor={actor}
                       today={result.data.businessDate}
                       search={query.q}
+                      readReport={getManagementReport}
+                      confirmAccess={confirmReportAccess}
                     />
                   )}
                 </div>

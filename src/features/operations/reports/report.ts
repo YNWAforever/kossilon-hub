@@ -34,6 +34,7 @@ export const reportRequest = z.union([
   z.strictObject({ input: reportInput, intent: z.literal("preview") }),
   z.strictObject({ input: reportInput, intent: z.enum(["excel", "pdf"]), access: accessKey }),
 ]);
+export type ReportRequest = z.infer<typeof reportRequest>;
 export type Intent = z.infer<typeof reportRequest>["intent"];
 export function reportScope(actor: AuthenticatedActor) {
   if (!actor.active || !actor.userId || !actor.authUserId) throw Error("Forbidden");
