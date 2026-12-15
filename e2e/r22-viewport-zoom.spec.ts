@@ -157,7 +157,7 @@ test("LOCAL R22 fixed viewport: keyboard demo boundary, case, reload, return and
       const account = page.getByRole("button", { name: "登出", exact: true }).locator("..");
       await expect(account.getByText(persona.name, { exact: true })).toBeVisible();
       await expect(account.getByText(persona.label, { exact: true })).toBeVisible();
-      for (const label of ["用戶管理", "設定", "月表匯入"]) {
+      for (const label of ["用戶管理", "設定", "月表匯入", "試行控制中心"]) {
         await expect(nav.getByRole("link", { name: label, exact: true })).toHaveCount(
           persona.role === "Admin" ? 1 : 0,
         );
