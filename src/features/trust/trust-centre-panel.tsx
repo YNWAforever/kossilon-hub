@@ -3,6 +3,7 @@ import { CircleAlert, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { formatHongKongTimestamp } from "@/features/whatsapp/conversations";
 import type { TrustAssessment, TrustLevel } from "./controls";
 import type { PauseAllCompanyRemindersResult, ReminderSafetySnapshot } from "./reminders";
 import { pauseAllCompanyReminders } from "./server-fns";
@@ -46,7 +47,7 @@ export function TrustCentrePanel(input: {
             信任控制與即時警報
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            由目前的結構、排程、租約及隊列證據即時判斷。缺少證據不會當作正常，手動執行不會令真正排程看起來恢復。
+            即時核對結構、排程、租約、隊列與備份還原。缺少證據會顯示為未知。
           </p>
         </div>
         <LevelBadge level={trust.level} />
@@ -94,6 +95,14 @@ export function TrustCentrePanel(input: {
                 <LevelBadge level={entry.level} />
               </div>
               <p className="mt-1">{entry.summary}</p>
+              {entry.observedAt && ["backup", "restore", "storage"].includes(entry.id) ? (
+                <p className="text-muted-foreground">
+                  最近核對（香港時間）{" "}
+                  <time dateTime={entry.observedAt}>
+                    {formatHongKongTimestamp(entry.observedAt)}
+                  </time>
+                </p>
+              ) : null}
               <p className="mt-1 text-muted-foreground">
                 負責人：{entry.owner}
                 {entry.nextAction ? ` · 下一步：${entry.nextAction}` : ""}

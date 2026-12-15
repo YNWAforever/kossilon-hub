@@ -220,6 +220,26 @@ export default {
         })(request);
       }
 
+      if (pathname === "/api/trust/recovery") {
+        const [{ createRecoveryHttpHandler }, { recoveryRuntime }] = await Promise.all([
+          import("./features/trust/recovery-http"),
+          import("./features/trust/workspace"),
+        ]);
+        const runtime = recoveryRuntime();
+        return createRecoveryHttpHandler({
+          secret: runtime?.secret ?? null,
+          now: () => new Date(),
+          store: async (receipt) => {
+            if (!runtime) return false;
+            const [{ getSqlClient }, { storeRecovery }] = await Promise.all([
+              import("./server/db/client"),
+              import("./features/trust/recovery-repository"),
+            ]);
+            return getSqlClient().begin((tx) => storeRecovery(tx, runtime.workspace, receipt));
+          },
+        })(request);
+      }
+
       if (pathname === "/api/trust/alerts") {
         const [
           { createTrustAlertHttpHandler },

@@ -99,7 +99,11 @@ export async function buildOperationsHealth(
       Partial<
         Pick<
           MaintenanceRunRepository,
-          "schemaCatalog" | "releaseCatalog" | "maintenanceLeaseHealth" | "reminderSafety"
+          | "schemaCatalog"
+          | "releaseCatalog"
+          | "maintenanceLeaseHealth"
+          | "reminderSafety"
+          | "recoveryEvidence"
         >
       >;
     /** Reviewed, target/build-bound server artifact. Never browser input or a DB receipt. */
@@ -151,6 +155,7 @@ export async function buildOperationsHealth(
       schema.state === "diverged" ? (repo.releaseCatalog?.() ?? null) : null,
     ),
     Promise.resolve().then(() => repo.reminderSafety?.() ?? null),
+    Promise.resolve().then(() => repo.recoveryEvidence?.() ?? null),
   ]);
   function value<T>(result: PromiseSettledResult<T>, name: string): T | null {
     if (result.status === "fulfilled") return result.value;
@@ -166,6 +171,7 @@ export async function buildOperationsHealth(
     schedulerLeases = value(results[6], "maintenanceLeaseHealth");
   const releaseCatalog = value(results[7], "releaseCatalog");
   const reminderSafety = value(results[8], "reminderSafety");
+  const recovery = value(results[9], "recoveryEvidence");
   const policy = dependencies.releasePolicy;
   const releaseCompatibility =
     schema.state === "diverged"
@@ -197,6 +203,7 @@ export async function buildOperationsHealth(
         });
   const trust = assessTrustOperations({
     now: input.now,
+    recovery,
     schema,
     maintenance,
     queues,

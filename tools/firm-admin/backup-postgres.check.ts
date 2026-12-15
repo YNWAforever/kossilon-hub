@@ -7,6 +7,7 @@ import { Registry } from "./registry.ts";
 import { BackupMonitor } from "./backup-monitor.ts";
 import { backupHealth } from "./backups.ts";
 import { localProvider } from "./local-provider.ts";
+import { EXPECTED_MIGRATIONS } from "../../src/features/operations/schema-health.ts";
 
 test("an actual local Postgres backup restores after its source disappears and checksums and inventory match", async () => {
   const root = mkdtempSync(join(tmpdir(), "comsec-backup-pg-"));
@@ -24,7 +25,7 @@ test("an actual local Postgres backup restores after its source disappears and c
     state = monitor.get(firm.id);
     let snapshot = state.snapshots[0];
     assert.equal(snapshot.status, "unverified", JSON.stringify(snapshot));
-    assert.equal(snapshot.database?.migrations, 56);
+    assert.equal(snapshot.database?.migrations, EXPECTED_MIGRATIONS.length);
     assert(snapshot.database!.tables >= 71);
     assert.equal(snapshot.database?.companies, 1);
     assert.equal(snapshot.database?.annualReturns, 1);

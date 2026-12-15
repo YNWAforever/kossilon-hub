@@ -58,9 +58,21 @@ describe("buildOperationsHealth", () => {
       inFlightReminders: 1,
       cancelledByPause: 4,
     });
-    expect(view.trust.controls).toHaveLength(6);
+    expect(view.trust.controls).toHaveLength(9);
     expect(view.trust.alerts).toEqual([]);
     expect(JSON.stringify(view)).not.toContain("@");
+  });
+  it("preserves independent readings if the backup evidence read fails", async () => {
+    const repo = Object.assign(repository([]), {
+      recoveryEvidence: async () => {
+        throw new Error("private-recovery-detail");
+      },
+    });
+    const view = await buildOperationsHealth({ now: NOW }, { repository: repo, diagnostics: true });
+    expect(view.diagnostics?.failedReads).toContain("recoveryEvidence");
+    expect(view.trust.controls.find((x) => x.id === "backup")?.level).toBe("unknown");
+    expect(view.trust.controls.find((x) => x.id === "document-scans")?.level).toBe("healthy");
+    expect(JSON.stringify(view)).not.toContain("private-recovery-detail");
   });
   it("keeps a failed reminder-safety read unknown while independent trust controls remain usable", async () => {
     const repo = Object.assign(repository([], queues()), {

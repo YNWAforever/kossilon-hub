@@ -51,6 +51,11 @@ const healthyTrust = assessTrustOperations({
   maintenance,
   queues,
   schedulerLeases: { startedUnknown: 0, claimedExpired: 0, lastStartedAt: null },
+  recovery: {
+    capture: { at: NOW, passed: true, maxAgeHours: 24 },
+    restore: { at: NOW, passed: true, maxAgeHours: 72 },
+    storage: { at: NOW, passed: true, maxAgeHours: 72 },
+  },
 });
 const paused: ReminderSafetySnapshot = {
   activeCompanies: 0,
@@ -84,6 +89,8 @@ describe("TrustCentrePanel", () => {
     expect(screen.getByRole("heading", { name: "信任控制與即時警報" })).toBeTruthy();
     expect(screen.getAllByText("控制正常", { exact: true }).length).toBeGreaterThan(0);
     expect(screen.getByText("目前沒有需要升級的警報。")).toBeTruthy();
+    expect(screen.getByText("私密檔案還原核對")).toBeTruthy();
+    expect(screen.getAllByText(/2026-12-15 20:00/).length).toBeGreaterThan(0);
     expect(screen.getByText("公司自動提醒：緊急暫停控制")).toBeTruthy();
     expect(screen.getByText("只有有效管理員可執行全域緊急暫停。")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "緊急暫停所有公司提醒" })).toBeNull();

@@ -17,12 +17,19 @@ export type TrustControlId =
   | "schema"
   | "scheduler"
   | "maintenance-leases"
+  | "backup"
+  | "restore"
+  | "storage"
   | "document-scans"
   | "document-analysis"
   | "notifications";
 
+type RecoveryCheck = { at: string; passed: boolean; maxAgeHours: number };
+export type RecoveryEvidence = Record<"capture" | "restore" | "storage", RecoveryCheck | null>;
+
 export type TrustInput = {
   now: string;
+  recovery?: RecoveryEvidence | null;
   schema: SchemaHealth | null;
   maintenance: MaintenanceHealth | null;
   queues: QueueDepths | null;
@@ -385,6 +392,61 @@ function queueOutcome(input: {
   };
 }
 
+export function recoveryStatus(now: number, reading?: RecoveryCheck | null) {
+  const age = now - Date.parse(reading?.at ?? "");
+  if (
+    !reading ||
+    !Number.isFinite(age) ||
+    age < 0 ||
+    !Number.isSafeInteger(reading.maxAgeHours) ||
+    reading.maxAgeHours < 1 ||
+    typeof reading.passed !== "boolean"
+  )
+    return "unknown";
+  if (!reading.passed) return "failed";
+  return age >= reading.maxAgeHours * 3600000 ? "expired" : "verified";
+}
+
+function recoveryOutcome(
+  now: string,
+  id: "backup" | "restore" | "storage",
+  label: string,
+  action: string,
+  reading?: RecoveryCheck | null,
+): ControlOutcome {
+  const owner = "備份及復原負責人";
+  const status = recoveryStatus(Date.parse(now), reading);
+  if (!reading || status === "unknown") {
+    return {
+      control: control(
+        id,
+        label,
+        owner,
+        now,
+        "unknown",
+        "未能核實此事務所的復原證據。",
+        action,
+        null,
+      ),
+    };
+  }
+  const issue = status === "failed" ? "失敗" : status === "expired" ? "證據已過期" : null;
+  const summary = `${label}${issue ?? "通過"}。核對時限為 ${reading.maxAgeHours} 小時。`;
+  return {
+    control: control(
+      id,
+      label,
+      owner,
+      now,
+      issue ? "critical" : "healthy",
+      summary,
+      issue ? action : null,
+      reading.at,
+    ),
+    alert: issue ? alert(id, "critical", `${label}${issue}`, summary, owner, action) : undefined,
+  };
+}
+
 export function assessTrustOperations(input: TrustInput): TrustAssessment {
   const thresholds = {
     dueAgeWarningSeconds: checkedSeconds(
@@ -401,6 +463,27 @@ export function assessTrustOperations(input: TrustInput): TrustAssessment {
     schemaOutcome(input),
     schedulerOutcome(input),
     leaseOutcome(input),
+    recoveryOutcome(
+      input.now,
+      "backup",
+      "備份建立",
+      "核對資料庫備份、檔案清單及簽署記錄。",
+      input.recovery?.capture,
+    ),
+    recoveryOutcome(
+      input.now,
+      "restore",
+      "資料庫還原",
+      "在已批准的隔離環境核對還原資料及遷移記錄。",
+      input.recovery?.restore,
+    ),
+    recoveryOutcome(
+      input.now,
+      "storage",
+      "私密檔案還原核對",
+      "核對同一復原點所有檔案的數量、大小及校驗碼。",
+      input.recovery?.storage,
+    ),
     queueOutcome({
       controlId: "document-scans",
       label: "文件掃描",

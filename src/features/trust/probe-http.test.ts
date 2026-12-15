@@ -46,6 +46,11 @@ function assessment(overrides: Partial<Parameters<typeof assessTrustOperations>[
     maintenance,
     queues,
     schedulerLeases: { startedUnknown: 0, claimedExpired: 0, lastStartedAt: null },
+    recovery: {
+      capture: { at: NOW, passed: true, maxAgeHours: 24 },
+      restore: { at: NOW, passed: true, maxAgeHours: 72 },
+      storage: { at: NOW, passed: true, maxAgeHours: 72 },
+    },
     ...overrides,
   });
 }
@@ -64,6 +69,22 @@ function request(token: string | null = secret, method = "GET") {
 }
 
 describe("/api/trust/alerts", () => {
+  it("reports failed recovery without leaking receipt details", async () => {
+    const response = await handler(async () =>
+      assessment({
+        recovery: {
+          capture: null,
+          restore: null,
+          storage: { at: NOW, passed: false, maxAgeHours: 24 },
+        },
+      }),
+    )(request());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      counts: { critical: 1, unknownControls: 2 },
+      alerts: [{ control: "storage", severity: "critical" }],
+    });
+  });
   it.each([null, ""])("stays unconfigured without a usable secret (%s)", async (configured) => {
     const read = vi.fn(async () => assessment());
     const response = await handler(read, configured)(request());

@@ -11,6 +11,7 @@ import { readSchemaCatalog } from "./schema-catalog";
 import { readReleaseCatalog } from "./release-catalog";
 import { createTrustRepository } from "@/features/trust/repository";
 import type { ReminderSafetySnapshot } from "@/features/trust/reminders";
+import type { RecoveryEvidence } from "@/features/trust/controls";
 
 /**
  * Reads and writes the record of the scheduled tick.
@@ -164,6 +165,7 @@ export type MaintenanceRunRepository = {
   textLayerObserved(): Promise<boolean>;
   /** Aggregate company-reminder safety for trust controls, with no recipients or content. */
   reminderSafety(): Promise<ReminderSafetySnapshot>;
+  recoveryEvidence(): Promise<RecoveryEvidence | null>;
   /**
    * Which database this runtime is connected to.
    *
@@ -490,6 +492,16 @@ export function createMaintenanceRunRepository(
       return row?.observed === true;
     },
     reminderSafety: () => createTrustRepository(sql).reminderSafety(),
+    async recoveryEvidence() {
+      const { recoveryRuntime } = await import("@/features/trust/workspace");
+      const runtime = recoveryRuntime();
+      if (!runtime?.secret) return null;
+      const { readRecovery } = await import("@/features/trust/recovery-repository");
+      const read = (tx: TransactionSql) => readRecovery(tx, runtime.workspace);
+      return "begin" in sql
+        ? sql.begin("isolation level repeatable read read only", read)
+        : read(sql);
+    },
 
     async close() {
       if (ownsClient && "end" in sql) await sql.end();

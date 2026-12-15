@@ -1,5 +1,7 @@
 # Backup And Restore Runbook
 
+For an enrolled workspace, see [signed recovery evidence](./workspace-controls.md) for the receipt contract. The local E5 backup monitor and the historical drill receipts below are separate evidence. The application never starts a backup or restore in response to a receipt.
+
 ## REQUIRES EXPLICIT APPROVAL: Rehearsal
 
 1. Create a timestamped logical backup from the approved Neon staging branch.

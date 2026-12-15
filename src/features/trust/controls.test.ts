@@ -63,6 +63,11 @@ function input(overrides: Partial<TrustInput> = {}): TrustInput {
     maintenance: healthyScheduler,
     queues: queues(),
     schedulerLeases: healthyLeases,
+    recovery: {
+      capture: { at: NOW, passed: true, maxAgeHours: 12 },
+      restore: { at: NOW, passed: true, maxAgeHours: 72 },
+      storage: { at: NOW, passed: true, maxAgeHours: 72 },
+    },
     ...overrides,
   };
 }
@@ -75,7 +80,7 @@ describe("trust operational controls", () => {
     const result = assessTrustOperations(input());
     expect(result.level).toBe("healthy");
     expect(result.alerts).toEqual([]);
-    expect(result.controls).toHaveLength(6);
+    expect(result.controls).toHaveLength(9);
     expect(result.controls.every((control) => control.level === "healthy")).toBe(true);
     expect(result.summary).toContain("正常");
     expect(result.controls.every((control) => control.checkedAt === NOW)).toBe(true);
@@ -95,6 +100,7 @@ describe("trust operational controls", () => {
         maintenance: null,
         queues: null,
         schedulerLeases: null,
+        recovery: null,
       }),
     );
     expect(result.level).toBe("warning");
@@ -103,6 +109,34 @@ describe("trust operational controls", () => {
     expect(result.summary).toContain("缺少證據");
     expect(result.summary).toContain("未知");
     expect(result.controls.every((control) => control.nextAction !== null)).toBe(true);
+  });
+
+  it("keeps recovery scope, time and failures independent of a fresh backup", () => {
+    const result = assessTrustOperations(
+      input({
+        recovery: {
+          capture: { at: ages(60), passed: true, maxAgeHours: 12 },
+          restore: { at: ages(72 * 3600), passed: true, maxAgeHours: 72 },
+          storage: { at: ages(30), passed: false, maxAgeHours: 72 },
+        },
+      }),
+    );
+    expect(byId(result, "backup")).toMatchObject({ level: "healthy", observedAt: ages(60) });
+    expect(byId(result, "restore").level).toBe("critical");
+    expect(byId(result, "storage").level).toBe("critical");
+    expect(result.alerts.map((x) => x.control)).toEqual(["restore", "storage"]);
+    const missing = assessTrustOperations(
+      input({
+        recovery: {
+          capture: { at: ages(-30), passed: true, maxAgeHours: 12 },
+          restore: null,
+          storage: null,
+        },
+      }),
+    );
+    expect(missing.level).toBe("warning");
+    for (const id of ["backup", "restore", "storage"])
+      expect(byId(missing, id).level).toBe("unknown");
   });
 
   it("escalates schema drift and a missing ledger differently from an unknown read", () => {

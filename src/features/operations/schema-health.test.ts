@@ -28,6 +28,15 @@ function ledger(applied: readonly string[]): SchemaLedger {
 }
 
 describe("EXPECTED_MIGRATIONS tracks db/migrations", () => {
+  it("permits an 0088 workspace to serve core reads and writes during the separate trust rollout", () => {
+    const id = "0089_tenant_trust.sql";
+    expect(EXPECTED_MIGRATIONS).toContain(id);
+    const before = ledger(EXPECTED_MIGRATIONS.filter((name) => name !== id));
+    expect(schemaHealthOf({ expected: operationalMigrations(before), ledger: before }).state).toBe(
+      "current",
+    );
+    expect(operationalMigrations(ledger(EXPECTED_MIGRATIONS))).toContain(id);
+  });
   /**
    * A traversal that found nothing would make every assertion below vacuous,
    * which is how this kind of check rots into a test that cannot fail.
@@ -200,6 +209,7 @@ describe("reviewed historical lineage", () => {
     "0086_subscription_reminder_periods.sql",
     "0087_company_reminder_activation.sql",
     "0088_portfolio_follow_ups.sql",
+    "0089_tenant_trust.sql",
   ]);
   const receipt = {
     id: HISTORICAL_RELEASE_RECEIPT.id,

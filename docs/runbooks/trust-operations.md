@@ -4,16 +4,19 @@ This runbook covers the E8A operational trust controls in the **系統運作** s
 
 ## Trust controls
 
-The top **信任控制與即時警報** panel derives six controls from the same staff-gated read as the existing Operations screen. Nothing is stored as a green badge. A missing read remains **控制未知** and contributes to “需要跟進” until evidence returns. Manual maintenance runs never count as scheduled platform evidence.
+The top **信任控制與即時警報** panel derives nine controls from the same staff-gated read as the existing Operations screen. A missing read remains **控制未知** and contributes to “需要跟進” until evidence returns. Manual maintenance runs never count as scheduled platform evidence.
 
-| Control                    | Healthy evidence                                                          | Warning or critical evidence                                                                                                                  |
-| -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Database schema            | Applied migrations match this build.                                      | Missing/unreadable ledger is unknown. Behind, ahead or diverged structure is critical; stop writes and follow the approved release procedure. |
-| Maintenance schedule       | A recent platform-verified scheduled run completed without failed passes. | `never-observed` is unknown. Partial/degraded is a warning. A recent failure or a stale verified schedule is critical.                        |
-| Maintenance work integrity | No unknown outcomes and no expired claim leases.                          | An unknown started result is critical. An expired claim is a warning. Never automatically replay an unknown result.                           |
-| Document scans             | No exhausted failures; no aged due or backlog work; no active retry.      | Any exhausted failed job is critical. Active retry or aged work is a warning.                                                                 |
-| Document analysis          | Same queue rule as documents.                                             | Same queue rule as documents.                                                                                                                 |
-| Notification delivery      | Same queue rule for the notification outbox.                              | Same queue rule for the notification outbox.                                                                                                  |
+| Control                    | Healthy evidence                                                                           | Warning or critical evidence                                                                                                                  |
+| -------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Database schema            | Applied migrations match this build.                                                       | Missing/unreadable ledger is unknown. Behind, ahead or diverged structure is critical; stop writes and follow the approved release procedure. |
+| Maintenance schedule       | A recent platform-verified scheduled run completed without failed passes.                  | `never-observed` is unknown. Partial/degraded is a warning. A recent failure or a stale verified schedule is critical.                        |
+| Maintenance work integrity | No unknown outcomes and no expired claim leases.                                           | An unknown started result is critical. An expired claim is a warning. Never automatically replay an unknown result.                           |
+| Backup capture             | Latest signed archive and inventory receipt is within the enrolled capture window.         | Failed or expired capture is critical.                                                                                                        |
+| Database recovery          | An isolated drill matches the original archive and database inventory.                     | A mismatch, failure or expired drill is critical.                                                                                             |
+| Private file recovery      | The same drill matches the original archive, file count and full storage inventory digest. | Missing bytes, mismatch or an expired drill is critical.                                                                                      |
+| Document scans             | No exhausted failures; no aged due or backlog work; no active retry.                       | Any exhausted failed job is critical. Active retry or aged work is a warning.                                                                 |
+| Document analysis          | Same queue rule as documents.                                                              | Same queue rule as documents.                                                                                                                 |
+| Notification delivery      | Same queue rule for the notification outbox.                                               | Same queue rule for the notification outbox.                                                                                                  |
 
 Queue thresholds are explicit in `src/features/trust/controls.ts`: a due item older than **15 minutes** warns, and a pending or processing backlog whose oldest unfinished row is older than **2 hours** warns. Retrying work warns while attempts remain. Exhausted failed work is critical immediately. A timestamp that cannot be read never passes silently.
 
@@ -84,7 +87,7 @@ The test confirms Staff, Manager and mismatched Admin identities are refused. It
 
 ## Related operating procedures
 
-- **Backup and restore**: follow [backup-restore.md](./backup-restore.md). The local operator backup monitor records actual archive and isolated restore evidence, including freshness and checksum checks. Its results are not currently ingested into the main Operations trust panel. A green application schema is not restore evidence.
+- Follow [backup and restore](./backup-restore.md) for approved drills and [workspace controls](./workspace-controls.md) for the signed receipt contract, enrollment and Admin review procedures. Local operator receipts cannot establish hosted recovery status.
 - **Releases and rollback**: follow [releases.md](./releases.md) and the relevant migration runbook. A schema divergence alert means stop writes and reconcile through the approved release process. Do not edit migration history or run a generic migration against a divergent production ledger.
 - **Document scanning**: follow [document-quarantine.md](./document-quarantine.md) and [the E7 staging implementation](../../tools/hosted-scanner/README.md). E7 validates an isolated staging endpoint only. Real-client documents and production provider terms remain separate approvals. A queued scan alert may be expected while no production provider is configured; it still blocks release rather than clearing itself.
 - **Reminder activation policy**: per-company activation starts paused and resumes paused after a primary contact change. The emergency control in this runbook is a global containment action and never authorizes automatic reactivation.
@@ -92,4 +95,4 @@ The test confirms Staff, Manager and mismatched Admin identities are refused. It
 
 ## Known scope limits
 
-This phase adds prioritised live operational alerts and a tested global reminder kill switch. It does not add external paging, automatic incident tickets, production backup evidence ingestion, automated retention deletion or tenant offboarding/export. Those require separate approved implementation and drills. The trust panel is advisory evidence for operators; it never marks a release approved on its own.
+The application accepts signed observations from an enrolled backup producer. Backup capture and recovery drills run outside the app. An external pager still requires an operator-owned destination, credentials and escalation rota. Tenant controls cover scoped portfolio exports, outbox preservation and review requests. External holds, destructive offboarding and any release decision remain separate owner operations.
