@@ -12,6 +12,12 @@ describe("role and capability aware navigation", () => {
     expect(paths).toContain("/whatsapp/automation");
   });
 
+  it("shows the Pilot Control Centre only to Admins", () => {
+    expect(links("Admin")).toContain("/pilot");
+    expect(links("Manager")).not.toContain("/pilot");
+    expect(links("Staff")).not.toContain("/pilot");
+  });
+
   it("removes both WhatsApp entries (and the empty group) when hidden", () => {
     const hidden = new Set(["/whatsapp", "/whatsapp/automation"]);
     const groups = navGroupsForRole("Admin", { hiddenTo: hidden });

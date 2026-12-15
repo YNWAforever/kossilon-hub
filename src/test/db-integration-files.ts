@@ -8,6 +8,9 @@
 export const DB_INTEGRATION_TEST_FILES = [
   "src/features/operations/portfolio.integration.test.ts",
   "src/features/portfolio/portfolio.integration.test.ts",
+  "src/features/pilot/migration.integration.test.ts",
+  "src/features/pilot/client-request.integration.test.ts",
+  "src/features/pilot/scorecard.integration.test.ts",
   "src/features/admin/handover-execution.integration.test.ts",
   "src/features/admin/handover-scope.integration.test.ts",
   "src/features/admin/last-admin.integration.test.ts",

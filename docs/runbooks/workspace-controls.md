@@ -35,6 +35,8 @@ const scope = createHash("sha256")
 
 Send `POST /api/trust/recovery` over HTTPS, with `Content-Type: application/json`. The `X-Kossilon-Signature` header is the lowercase hexadecimal HMAC-SHA256 of the exact UTF-8 request body using that workspace's dedicated secret. Sign the bytes once and transmit the same bytes. Refuse redirects and keep the destination fixed in the producer. Limit the body to 8,192 bytes. An example of producing the signature in a trusted Node job follows.
 
+The repository includes an offline-tested producer adapter at `tools/recovery-producer/main.ts`. It signs and submits operator-supplied backup evidence after reading the dedicated secret from the process environment. See [pilot launch](./pilot-launch.md#f1-evidence-and-recovery-producer). It does not generate the underlying backup or restore evidence itself.
+
 ```js
 import { createHash, createHmac } from "node:crypto";
 const body = JSON.stringify(receipt);

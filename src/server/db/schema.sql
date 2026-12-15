@@ -2404,3 +2404,92 @@ revoke all on function protect_held_outbox() from public;
 create trigger protect_held_outbox before update of redacted_at on notification_outbox
   for each row when (old.redacted_at is null and new.redacted_at is not null)
   execute function protect_held_outbox();
+
+-- from 0090_guided_firm_migration.sql
+set local lock_timeout = '5s';
+create table portfolio_import_batches (
+  id uuid primary key default gen_random_uuid(),
+  actor_id uuid not null references users(id) on delete restrict,
+  source_sha256 text not null check (source_sha256 ~ '^[0-9a-f]{64}$'),
+  token_sha256 text not null unique check (token_sha256 ~ '^[0-9a-f]{64}$'),
+  row_count integer not null check (row_count between 1 and 500),
+  companies_created integer not null check (companies_created >= 0),
+  filings_created integer not null check (filings_created >= 0),
+  created_at timestamptz not null default clock_timestamp()
+);
+revoke all on portfolio_import_batches from public;
+
+-- from 0091_client_response_requests.sql
+set local lock_timeout = '5s';
+create table client_response_requests (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references companies(id) on delete cascade,
+  token_hash text not null unique check (token_hash ~ '^[0-9a-f]{64}$'),
+  kind text not null check (kind in ('details_confirmation','deadline_acknowledgement')),
+  title text not null check (length(btrim(title)) between 1 and 180),
+  snapshot jsonb not null check (jsonb_typeof(snapshot) = 'object' and octet_length(snapshot::text) <= 4096),
+  status text not null default 'open' check (status in ('open','submitted','revoked')),
+  expires_at timestamptz not null,
+  created_by uuid not null references users(id) on delete restrict,
+  created_at timestamptz not null default clock_timestamp(),
+  submitted_at timestamptz,
+  revoked_at timestamptz,
+  revoked_by uuid references users(id) on delete restrict,
+  response_name text check (response_name is null or length(btrim(response_name)) between 1 and 120),
+  response_choice text check (response_choice is null or response_choice in ('confirmed','correction','acknowledged','delayed')),
+  response_note text check (response_note is null or length(btrim(response_note)) <= 1000),
+  check (
+    (status = 'open' and submitted_at is null and revoked_at is null and revoked_by is null
+      and response_name is null and response_choice is null and response_note is null)
+    or
+    (status = 'submitted' and submitted_at is not null and revoked_at is null and revoked_by is null
+      and response_name is not null and response_choice is not null)
+    or
+    (status = 'revoked' and revoked_at is not null and revoked_by is not null
+      and submitted_at is null and response_name is null and response_choice is null and response_note is null)
+  ),
+  check (response_choice is null or kind = 'details_confirmation' and response_choice in ('confirmed','correction')
+    or kind = 'deadline_acknowledgement' and response_choice in ('acknowledged','delayed')),
+  check (response_choice is null or response_choice in ('confirmed','acknowledged') or length(btrim(coalesce(response_note,''))) >= 2)
+);
+create index client_response_requests_company_idx on client_response_requests(company_id,created_at desc);
+create index client_response_requests_open_idx on client_response_requests(expires_at) where status='open';
+revoke all on client_response_requests from public;
+
+-- from 0092_pilot_scorecard.sql
+set local lock_timeout = '5s';
+create table pilot_scorecard (
+  singleton boolean primary key default true check (singleton),
+  id uuid not null unique default gen_random_uuid(),
+  firm_label text not null check (length(btrim(firm_label)) between 1 and 120),
+  onboarding_actual_minutes integer check (onboarding_actual_minutes > 0),
+  onboarding_target_minutes integer not null default 480 check (onboarding_target_minutes > 0),
+  baseline_minutes_per_filing numeric(8,2) check (baseline_minutes_per_filing > 0),
+  actual_minutes_per_filing numeric(8,2) check (actual_minutes_per_filing > 0),
+  target_reduction_percent integer not null default 30 check (target_reduction_percent between 0 and 100),
+  baseline_response_hours numeric(8,2) check (baseline_response_hours > 0),
+  target_response_hours numeric(8,2) check (target_response_hours > 0),
+  handover_verified boolean not null default false,
+  recovery_verified boolean not null default false,
+  operator_unauthorized_sends integer not null default 0 check (operator_unauthorized_sends >= 0),
+  willingness text not null default 'unknown' check (willingness in ('unknown','positive','negative')),
+  willingness_note text,
+  revision integer not null default 1 check (revision > 0),
+  updated_by uuid not null references users(id) on delete restrict,
+  created_at timestamptz not null default clock_timestamp(),
+  updated_at timestamptz not null default clock_timestamp(),
+  check (
+    (willingness = 'unknown' and willingness_note is null)
+    or (willingness in ('positive','negative') and length(btrim(coalesce(willingness_note,''))) between 2 and 500)
+  )
+);
+create table pilot_scorecard_audit (
+  seq bigint generated always as identity primary key,
+  scorecard_id uuid not null references pilot_scorecard(id) on delete cascade,
+  revision integer not null check (revision > 0),
+  actor_id uuid not null references users(id) on delete restrict,
+  snapshot jsonb not null check (jsonb_typeof(snapshot) = 'object'),
+  recorded_at timestamptz not null default clock_timestamp(),
+  unique (scorecard_id, revision)
+);
+revoke all on pilot_scorecard, pilot_scorecard_audit from public;

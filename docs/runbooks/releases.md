@@ -75,6 +75,8 @@ npm.cmd run smoke:prod
 
 For a release that applies onboarding migration 0084, rehearse the [compatible rollback build](pilot-integrations.md#onboarding-completion-migration) before the migration. Retain the added schema and completion receipts when rolling back the application. Database recovery follows the [backup runbook](backup-restore.md).
 
+For the pilot-control changes, rehearse migrations `0089` through `0092` on an isolated target and follow the [pilot launch runbook](./pilot-launch.md). Those migrations are optional during a rollout so an older build remains writable. No real-provider or production release is implied by a passing local or isolated rehearsal.
+
 ## Failure modes and what to do
 
 | Symptom                                      | Meaning                                 | Action                                                                             |

@@ -88,6 +88,7 @@ The test confirms Staff, Manager and mismatched Admin identities are refused. It
 ## Related operating procedures
 
 - Follow [backup and restore](./backup-restore.md) for approved drills and [workspace controls](./workspace-controls.md) for the signed receipt contract, enrollment and Admin review procedures. Local operator receipts cannot establish hosted recovery status.
+- **Pilot launch**: follow [pilot-launch.md](./pilot-launch.md) for the release evidence gate, signed recovery producer, guided firm import, Client Request Centre and Pilot Scorecard.
 - **Releases and rollback**: follow [releases.md](./releases.md) and the relevant migration runbook. A schema divergence alert means stop writes and reconcile through the approved release process. Do not edit migration history or run a generic migration against a divergent production ledger.
 - **Document scanning**: follow [document-quarantine.md](./document-quarantine.md) and [the E7 staging implementation](../../tools/hosted-scanner/README.md). E7 validates an isolated staging endpoint only. Real-client documents and production provider terms remain separate approvals. A queued scan alert may be expected while no production provider is configured; it still blocks release rather than clearing itself.
 - **Reminder activation policy**: per-company activation starts paused and resumes paused after a primary contact change. The emergency control in this runbook is a global containment action and never authorizes automatic reactivation.

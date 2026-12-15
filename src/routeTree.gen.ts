@@ -23,8 +23,10 @@ import { Route as IncorporationRouteImport } from './routes/incorporation'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OperationsRouteImport } from './routes/operations'
 import { Route as PaymentsRouteImport } from './routes/payments'
+import { Route as PilotRouteImport } from './routes/pilot'
 import { Route as PortalRouteImport } from './routes/portal'
 import { Route as RequestAccessRouteImport } from './routes/request-access'
+import { Route as RespondRouteImport } from './routes/respond'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as TodayRouteImport } from './routes/today'
 import { Route as WhatsappRouteImport } from './routes/whatsapp'
@@ -107,6 +109,11 @@ const PaymentsRoute = PaymentsRouteImport.update({
   path: '/payments',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PilotRoute = PilotRouteImport.update({
+  id: '/pilot',
+  path: '/pilot',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PortalRoute = PortalRouteImport.update({
   id: '/portal',
   path: '/portal',
@@ -115,6 +122,11 @@ const PortalRoute = PortalRouteImport.update({
 const RequestAccessRoute = RequestAccessRouteImport.update({
   id: '/request-access',
   path: '/request-access',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RespondRoute = RespondRouteImport.update({
+  id: '/respond',
+  path: '/respond',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -188,8 +200,10 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/operations': typeof OperationsRoute
   '/payments': typeof PaymentsRoute
+  '/pilot': typeof PilotRoute
   '/portal': typeof PortalRoute
   '/request-access': typeof RequestAccessRoute
+  '/respond': typeof RespondRoute
   '/settings': typeof SettingsRoute
   '/today': typeof TodayRoute
   '/whatsapp': typeof WhatsappRouteWithChildren
@@ -217,8 +231,10 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/operations': typeof OperationsRoute
   '/payments': typeof PaymentsRoute
+  '/pilot': typeof PilotRoute
   '/portal': typeof PortalRoute
   '/request-access': typeof RequestAccessRoute
+  '/respond': typeof RespondRoute
   '/settings': typeof SettingsRoute
   '/today': typeof TodayRoute
   '/whatsapp': typeof WhatsappRouteWithChildren
@@ -247,8 +263,10 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/operations': typeof OperationsRoute
   '/payments': typeof PaymentsRoute
+  '/pilot': typeof PilotRoute
   '/portal': typeof PortalRoute
   '/request-access': typeof RequestAccessRoute
+  '/respond': typeof RespondRoute
   '/settings': typeof SettingsRoute
   '/today': typeof TodayRoute
   '/whatsapp': typeof WhatsappRouteWithChildren
@@ -278,8 +296,10 @@ export interface FileRouteTypes {
     | '/login'
     | '/operations'
     | '/payments'
+    | '/pilot'
     | '/portal'
     | '/request-access'
+    | '/respond'
     | '/settings'
     | '/today'
     | '/whatsapp'
@@ -307,8 +327,10 @@ export interface FileRouteTypes {
     | '/login'
     | '/operations'
     | '/payments'
+    | '/pilot'
     | '/portal'
     | '/request-access'
+    | '/respond'
     | '/settings'
     | '/today'
     | '/whatsapp'
@@ -336,8 +358,10 @@ export interface FileRouteTypes {
     | '/login'
     | '/operations'
     | '/payments'
+    | '/pilot'
     | '/portal'
     | '/request-access'
+    | '/respond'
     | '/settings'
     | '/today'
     | '/whatsapp'
@@ -366,8 +390,10 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   OperationsRoute: typeof OperationsRoute
   PaymentsRoute: typeof PaymentsRoute
+  PilotRoute: typeof PilotRoute
   PortalRoute: typeof PortalRoute
   RequestAccessRoute: typeof RequestAccessRoute
+  RespondRoute: typeof RespondRoute
   SettingsRoute: typeof SettingsRoute
   TodayRoute: typeof TodayRoute
   WhatsappRoute: typeof WhatsappRouteWithChildren
@@ -476,6 +502,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PaymentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/pilot': {
+      id: '/pilot'
+      path: '/pilot'
+      fullPath: '/pilot'
+      preLoaderRoute: typeof PilotRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/portal': {
       id: '/portal'
       path: '/portal'
@@ -488,6 +521,13 @@ declare module '@tanstack/react-router' {
       path: '/request-access'
       fullPath: '/request-access'
       preLoaderRoute: typeof RequestAccessRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/respond': {
+      id: '/respond'
+      path: '/respond'
+      fullPath: '/respond'
+      preLoaderRoute: typeof RespondRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -643,8 +683,10 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   OperationsRoute: OperationsRoute,
   PaymentsRoute: PaymentsRoute,
+  PilotRoute: PilotRoute,
   PortalRoute: PortalRoute,
   RequestAccessRoute: RequestAccessRoute,
+  RespondRoute: RespondRoute,
   SettingsRoute: SettingsRoute,
   TodayRoute: TodayRoute,
   WhatsappRoute: WhatsappRouteWithChildren,

@@ -1,0 +1,89 @@
+# Design-partner pilot launch
+
+This runbook turns the F1 assurance gate, F2 onboarding tools and F3 scorecard into a controlled launch. It prepares and records a pilot. It does not merge a branch, deploy production, contact a client, configure a provider or activate reminders.
+
+## Release order and stop conditions
+
+1. Review the draft release in small batches: E8A trust operations, guided import, Client Request Centre and Pilot Scorecard. Re-run CI on the exact candidate commit.
+2. Rehearse migrations `0089_tenant_trust.sql`, `0090_guided_firm_migration.sql`, `0091_client_response_requests.sql` and `0092_pilot_scorecard.sql` on an isolated PostgreSQL 18 target. Update the historical-ledger package separately under [releases.md](./releases.md). Do not use the ordinary migrator against a divergent production ledger.
+3. Confirm that the target runs the reviewed commit, exposes current schema, has no active company reminders or queued customer reminders, and has a current deployment rollback target.
+4. Complete every F1 evidence field below. Keep the pilot stopped if any gate is blocked.
+
+The local `db:migrate` path may add the new optional migrations while an older build continues serving. The features remain disabled until the tables exist and an active Admin uses them. Do not enable a real client send, document upload, billing change or production rollout from this runbook alone.
+
+## F1 evidence and recovery producer
+
+Create an evidence JSON with only reviewed values and run:
+
+```powershell
+npm.cmd run assess:pilot-release -- path/to/evidence.json
+```
+
+The command exits `0` only when every check passes and `1` for blocked gates. Its sections are:
+
+- `commit`: `expectedSha`, `deployedSha`, `ciHeadSha` and `ciConclusion`.
+- `schema`: `requiredMigration` equal to `0089_tenant_trust.sql`, `applied` and `isolatedRehearsalPassed`.
+- `recovery`: current and passed values for capture, database restore and storage restore.
+- `providers`: approved/verified email, approved pager destination/credential/rota, document upload state and scanner state. When uploads remain disabled, `quarantinedUntilScannerApproved` must be true.
+- `policy`: approved retention, recovery targets, data processing and a named incident owner.
+- `operations`: zero active company reminders and zero queued customer reminders.
+
+The evidence file is an operator assertion. The evaluator never supplies its own values. A missing or malformed section blocks the release.
+
+After a backup job has produced real evidence for an enrolled workspace, prepare a receipt without submitting it:
+
+```powershell
+node --experimental-strip-types tools/recovery-producer/main.ts path/to/evidence.json
+```
+
+Review the resulting receipt, then submit it with a dedicated `TRUST_RECOVERY_SECRET` and `TRUST_RECOVERY_ENDPOINT` held in the approved secret store:
+
+```powershell
+node --experimental-strip-types tools/recovery-producer/main.ts path/to/evidence.json --submit
+```
+
+The producer validates the timestamp and evidence shape, signs the exact transmitted JSON with HMAC-SHA256 and refuses redirects. It never prints the secret or endpoint. `201` means recorded, including a recorded failed capture. A non-201 result is not recorded. The approved backup job must confirm that the supplied scope belongs to the enrolled workspace and must verify the capture and isolated-restore evidence before invoking the adapter. The producer does not query the target database identity, create backups, inspect restored tables or list private objects by itself. Those values must come from the approved backup and isolated-restore workers.
+
+## F2 guided firm migration
+
+Use **月表匯入 → 引導公司匯入** with a fictional worksheet first. The single sheet has columns `CR`, `BR`, `CompanyName`, `IncorporationDate`, `BasisDate`, `RegisteredOffice`, `CompanySecretary`, `OwnerEmail`, `ReturnYear`, `MadeUpDate`, `FilingDueDate`.
+
+- Headers may be reordered. Every value must be text and dates use `YYYY-MM-DD`.
+- The filing columns are optional together. When supplied, they must match the basis date, its calendar year and the 42-day filing deadline.
+- The responsible owner is an existing active Admin, Manager or Staff account. The imported company takes that owner's team.
+- Preview reports duplicate identifiers, existing companies, invalid dates or text, and missing or ambiguous owners. Existing companies are never updated.
+- Apply is atomic and records an import receipt. Imported companies begin with reminders paused and no contacts or outbox rows. Re-preview after any partial selection or stale result.
+
+## F2 Client Request Centre
+
+In **試行控制中心 → 客戶回覆連結**, an active Admin can create a details-confirmation or deadline-acknowledgement link for an active company. The server stores only a SHA-256 hash of the 256-bit token and a minimal snapshot of the requested facts. The raw link is displayed once.
+
+- Copy the fragment link manually through an approved channel. The application sends no email or WhatsApp message.
+- A link expires after 24 hours, 3 days, 7 days or 30 days and can be revoked while still open.
+- The public response page reads `/respond#<token>` into memory, clears the address fragment, and reveals only the recorded snapshot. It never exposes the company ID or unrelated records.
+- Confirmation acknowledges the request. A correction or delay requires an explanation. A response is single-use and creates a system timeline event with request ID, kind and choice only.
+- Responses do not update company contacts or data. A staff member reviews the response and makes any approved change through normal screens.
+
+## F3 Pilot Scorecard and decision
+
+The scorecard records the design partner's onboarding time, staff minutes per filing, client-response baseline and target, handover and recovery verification, operator-reported unauthorized sends and the buying decision with a source note. It separately reads live system safety counters for missed deadlines, active reminders, unfinished messages and average response time.
+
+| Outcome  | Rule                                                                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------- |
+| Stop     | Any safety failure or a negative buying decision.                                                             |
+| Revise   | At least one performance target is missed or at least one evidence item is unknown, without a stop condition. |
+| Continue | Every performance, safety, evidence and willingness check passes.                                             |
+
+The scorecard is advisory. A continue result does not authorize billing, client communication, a production release or an increase in pilot scope. Review and record the decision with the firm owner.
+
+## Verification commands
+
+```powershell
+npm.cmd run test:recovery-producer
+npm.cmd run test -- --project unit src/features/pilot
+npm.cmd run test -- --project db src/features/pilot/migration.integration.test.ts
+npm.cmd run test -- --project db src/features/pilot/client-request.integration.test.ts
+npm.cmd run test -- --project db src/features/pilot/scorecard.integration.test.ts
+```
+
+These checks use fictional rows and disposable loopback PostgreSQL. A passing local check is evidence for the implementation only. Operator approval and an approved protected hosted target remain required for any real pilot.
