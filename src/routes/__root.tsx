@@ -240,9 +240,9 @@ function RootComponent() {
   const { queryClient, actor } = Route.useRouteContext();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
 
-  // A public brochure never needs session bootstrap or staff data. It remains
-  // usable when auth is unavailable, including for already signed-in visitors.
-  if (isMarketingRoute(pathname)) return <Outlet />;
+  // These routes need no staff session. Auth bootstrap remounts its children
+  // when configuration resolves, losing a reply fragment already consumed.
+  if (isMarketingRoute(pathname) || pathname === "/respond") return <Outlet />;
 
   return (
     <QueryClientProvider client={queryClient}>

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
+import { validReceipt } from "../../src/features/trust/recovery-http.ts";
 import {
   buildRecoveryReceipt,
   evidenceSchema,
@@ -41,6 +42,7 @@ test("builds strict capture, failed-capture and restore receipts with generated 
   const restore = buildRecoveryReceipt(
     {
       kind: "restore",
+      isolated: true,
       scope,
       observedAt: "2026-12-15T11:59:50.000Z",
       captureId: receipt.id,
@@ -52,6 +54,24 @@ test("builds strict capture, failed-capture and restore receipts with generated 
     { now, id: "498f0154-a39a-43f8-91dd-258a2cba89a4" },
   );
   assert.equal(restore.kind, "restore");
+  assert.deepEqual(validReceipt(restore, now.getTime()), restore);
+});
+
+test("requires explicit isolation even for a partially verified restore", () => {
+  const evidence = {
+    kind: "restore",
+    scope,
+    observedAt: now.toISOString(),
+    captureId: "4a7f1863-c2e4-4eef-a2ca-fd75d267cd4e",
+    archiveSha256: capture.archiveSha256,
+    databaseSha256: capture.databaseSha256,
+    storageSha256: null,
+    objects: null,
+  };
+  assert.throws(() => buildRecoveryReceipt(evidence, { now }), /malformed/);
+  assert.throws(() => buildRecoveryReceipt({ ...evidence, isolated: false }, { now }), /malformed/);
+  const receipt = buildRecoveryReceipt({ ...evidence, isolated: true }, { now });
+  assert.deepEqual(validReceipt(receipt, now.getTime()), receipt);
 });
 
 test("refuses unsafe, stale, future or ambiguous evidence", () => {

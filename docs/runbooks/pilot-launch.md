@@ -36,6 +36,8 @@ After a backup job has produced real evidence for an enrolled workspace, prepare
 node --experimental-strip-types tools/recovery-producer/main.ts path/to/evidence.json
 ```
 
+For a restore, the worker must explicitly supply `isolated: true` after verifying the identity of the separate recovery target. Missing or false isolation evidence stops the producer before signing. Follow the [recovery receipt contract](./workspace-controls.md#send-a-receipt) for partial results and the original capture ID.
+
 Review the resulting receipt, then submit it with a dedicated `TRUST_RECOVERY_SECRET` and `TRUST_RECOVERY_ENDPOINT` held in the approved secret store:
 
 ```powershell

@@ -20,6 +20,7 @@ export const evidenceSchema = z.discriminatedUnion("kind", [
     .strictObject({
       ...common,
       kind: z.literal("restore"),
+      isolated: z.literal(true),
       captureId: z.uuid(),
       archiveSha256: hash,
       databaseSha256: hash.nullable(),
