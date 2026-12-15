@@ -44,6 +44,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   Link: ({ children }: { children: React.ReactNode }) => <a href="/annual-returns">{children}</a>,
 }));
 import { Route } from "./operations";
+import { assessTrustOperations } from "@/features/trust/controls";
 const Page = Route.options.component!;
 const instant = "2026-10-07T16:05:00.000Z";
 const queue = {
@@ -55,7 +56,7 @@ const queue = {
   oldestPendingAt: instant,
 };
 function view(): OperationsHealthView {
-  return {
+  const value: Omit<OperationsHealthView, "trust" | "reminderSafety"> = {
     schema: {
       state: "current",
       missing: [],
@@ -114,6 +115,22 @@ function view(): OperationsHealthView {
     executionScope: "safe-maintenance-only",
     schedulerLeases: { startedUnknown: 0, claimedExpired: 0, lastStartedAt: null },
     diagnostics: null,
+  };
+  return {
+    ...value,
+    trust: assessTrustOperations({
+      now: instant,
+      schema: value.schema,
+      maintenance: value.maintenance,
+      queues: value.queues,
+      schedulerLeases: value.schedulerLeases,
+    }),
+    reminderSafety: {
+      activeCompanies: 0,
+      queuedUnstartedReminders: 0,
+      inFlightReminders: 0,
+      cancelledByPause: 0,
+    },
   };
 }
 let client: QueryClient;

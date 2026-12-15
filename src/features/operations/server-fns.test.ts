@@ -42,6 +42,43 @@ function repository(
 }
 
 describe("buildOperationsHealth", () => {
+  it("includes aggregate reminder safety and actionable trust controls without contact data", async () => {
+    const repo = Object.assign(repository([], queues()), {
+      reminderSafety: vi.fn(async () => ({
+        activeCompanies: 2,
+        queuedUnstartedReminders: 3,
+        inFlightReminders: 1,
+        cancelledByPause: 4,
+      })),
+    });
+    const view = await buildOperationsHealth({ now: NOW }, { repository: repo });
+    expect(view.reminderSafety).toEqual({
+      activeCompanies: 2,
+      queuedUnstartedReminders: 3,
+      inFlightReminders: 1,
+      cancelledByPause: 4,
+    });
+    expect(view.trust.controls).toHaveLength(6);
+    expect(view.trust.alerts).toEqual([]);
+    expect(JSON.stringify(view)).not.toContain("@");
+  });
+  it("keeps a failed reminder-safety read unknown while independent trust controls remain usable", async () => {
+    const repo = Object.assign(repository([], queues()), {
+      reminderSafety: vi.fn(async () => {
+        throw new Error("fictional-owner@example.invalid and private-sql-token");
+      }),
+    });
+    const view = await buildOperationsHealth({ now: NOW }, { repository: repo, diagnostics: true });
+    expect(view.reminderSafety).toBeNull();
+    expect(view.queues).not.toBeNull();
+    expect(view.trust.controls.find((entry) => entry.id === "document-scans")?.level).toBe(
+      "healthy",
+    );
+    expect(view.diagnostics?.failedReads).toContain("reminderSafety");
+    expect(JSON.stringify(view)).not.toContain("private-sql-token");
+    expect(JSON.stringify(view)).not.toContain("fictional-owner");
+  });
+
   it("keeps repository-filtered HTTP candidates visible without using them as scheduled health evidence", async () => {
     const candidate: MaintenanceRunRecord = {
       id: "http-candidate",

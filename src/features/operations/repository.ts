@@ -9,6 +9,8 @@ import type { MaintenanceRunOutcome, MaintenanceRunRecord } from "./health";
 import type { SchemaLedger } from "./schema-health";
 import { readSchemaCatalog } from "./schema-catalog";
 import { readReleaseCatalog } from "./release-catalog";
+import { createTrustRepository } from "@/features/trust/repository";
+import type { ReminderSafetySnapshot } from "@/features/trust/reminders";
 
 /**
  * Reads and writes the record of the scheduled tick.
@@ -160,6 +162,8 @@ export type MaintenanceRunRepository = {
    * runtime evidence for `document-text-extraction` (see capabilities.ts).
    */
   textLayerObserved(): Promise<boolean>;
+  /** Aggregate company-reminder safety for trust controls, with no recipients or content. */
+  reminderSafety(): Promise<ReminderSafetySnapshot>;
   /**
    * Which database this runtime is connected to.
    *
@@ -485,6 +489,7 @@ export function createMaintenanceRunRepository(
       `;
       return row?.observed === true;
     },
+    reminderSafety: () => createTrustRepository(sql).reminderSafety(),
 
     async close() {
       if (ownsClient && "end" in sql) await sql.end();

@@ -61,6 +61,7 @@ export const DB_INTEGRATION_TEST_FILES = [
   "src/features/operations/reminder-preview.integration.test.ts",
   "src/features/operations/app-role-inventory.integration.test.ts",
   "src/features/operations/release-catalog.test.ts",
+  "src/features/trust/repository.integration.test.ts",
   "src/features/service-subscriptions/repository.test.ts",
   "src/features/whatsapp/repository.test.ts",
   "src/features/whatsapp/history-pagination.integration.test.ts",

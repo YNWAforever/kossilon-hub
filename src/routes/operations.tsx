@@ -17,6 +17,7 @@ import {
 } from "@/features/operations/health";
 import type { JobQueueDepth } from "@/features/operations/repository";
 import { earliestMissingLabel, type SchemaHealthState } from "@/features/operations/schema-health";
+import { TrustCentrePanel } from "@/features/trust/trust-centre-panel";
 import { formatHongKongTimestamp } from "@/features/whatsapp/conversations";
 
 /**
@@ -260,6 +261,12 @@ function OperationsRoute() {
 
       {view ? (
         <>
+          <TrustCentrePanel
+            trust={view.trust}
+            reminderSafety={view.reminderSafety}
+            canPauseAll={actor?.role === "Admin" && actor.active === true}
+            onChanged={() => void healthQuery.refetch()}
+          />
           <section className="rounded-lg border bg-card p-4">
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-base font-semibold">資料庫結構</h2>
