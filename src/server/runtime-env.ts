@@ -212,6 +212,20 @@ export function getResendConfig(
 export type DocumentScannerConfig = { endpoint: string; apiKey: string };
 
 /**
+ * Optional bearer credential for the external uptime/on-call monitor that
+ * reads GET /api/trust/alerts. Unset or too short disables the probe; presence
+ * never claims an external monitor or paging policy has been configured.
+ */
+export function getTrustAlertProbeSecret(
+  env: Record<string, unknown> = defaultRuntimeSource(),
+): string | null {
+  const value = env.TRUST_ALERT_PROBE_SECRET;
+  if (!hasText(value)) return null;
+  const secret = value.trim();
+  return secret.length >= 32 ? secret : null;
+}
+
+/**
  * A third deliberate sibling to getFirmRuntimeEnv, not part of it. The same
  * reasoning as getResendConfig: DOCUMENT_SCANNER_* must never join
  * REQUIRED_BINDINGS, or one unrelated missing binding would take the scanner

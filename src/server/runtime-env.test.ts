@@ -7,12 +7,27 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import type { R2BucketLike } from "./runtime-env";
 import {
   getDocumentScannerConfig,
+  getTrustAlertProbeSecret,
   getDocumentsBucketBinding,
   getFirmRuntimeEnv,
   getResendConfig,
   getRuntimeReadiness,
   getOperationsConfiguration,
 } from "./runtime-env";
+import { MIN_TRUST_ALERT_PROBE_SECRET } from "../features/trust/probe-http";
+
+describe("external trust alert probe secret", () => {
+  it("stays disabled without an explicit long secret", () => {
+    for (const value of [undefined, null, "", "   ", "x".repeat(31), 42])
+      expect(getTrustAlertProbeSecret({ TRUST_ALERT_PROBE_SECRET: value })).toBeNull();
+    expect(MIN_TRUST_ALERT_PROBE_SECRET).toBe(32);
+  });
+
+  it("accepts a trimmed secret of the minimum length without changing it", () => {
+    const value = "a".repeat(32);
+    expect(getTrustAlertProbeSecret({ TRUST_ALERT_PROBE_SECRET: ` ${value} ` })).toBe(value);
+  });
+});
 
 describe("live scanner endpoint", () => {
   it.each([

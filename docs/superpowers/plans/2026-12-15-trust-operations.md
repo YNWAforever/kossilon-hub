@@ -97,3 +97,25 @@
 - [ ] Run focused unit/UI tests, local disposable PostgreSQL integration, root lint/typecheck and relevant existing operations tests.
 - [ ] Commit on draft branch, push draft PR #260 and verify GitHub CI.
 - [ ] Keep all real environments unchanged and report evidence honestly.
+
+### Task 5: Machine-readable alert probe for external paging
+
+**Files:**
+
+- Create: `src/features/trust/probe-http.ts`
+- Create: `src/features/trust/probe-http.test.ts`
+- Modify: `src/server/runtime-env.ts`
+- Modify: `src/server/runtime-env.test.ts`
+- Modify: `src/server.ts`
+- Modify: `docs/runbooks/trust-operations.md`
+
+**Interfaces:**
+
+- `getTrustAlertProbeSecret(env)` returns a configured nonblank secret of at least 32 characters or null. It never returns a diagnostic containing the value.
+- `createTrustAlertHttpHandler({ now, secret, read })` serves `GET /api/trust/alerts`. Missing/wrong bearer is 401, absent/short secret is 503, unsupported method is 405. It exposes only alert codes/severity/titles/owners/actions and aggregate counts, no recipients, queue contents, SQL errors or tokens. Critical assessment returns 503 with `ok: false`; warning returns 200 with `ok: false`; healthy returns 200 with `ok: true`.
+
+- [ ] Write failing handler tests for auth, method, unconfigured secret, healthy, warning, critical, failure and payload redaction.
+- [ ] Implement pure handler and runtime secret resolver.
+- [ ] Wire before session auth in `src/server.ts`; keep it disabled without an explicit operator secret.
+- [ ] Update runbook with external monitor setup, status semantics and no-email guarantee.
+- [ ] Run focused tests, lint, typecheck and build.

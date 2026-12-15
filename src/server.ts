@@ -220,6 +220,39 @@ export default {
         })(request);
       }
 
+      if (pathname === "/api/trust/alerts") {
+        const [
+          { createTrustAlertHttpHandler },
+          { getTrustAlertProbeSecret, getOperationsConfiguration },
+          { buildOperationsHealth },
+          { createMaintenanceRunRepository },
+        ] = await Promise.all([
+          import("./features/trust/probe-http"),
+          import("./server/runtime-env"),
+          import("./features/operations/server-fns"),
+          import("./features/operations/repository"),
+        ]);
+        const runtimeEnv = env && typeof env === "object" ? (env as Record<string, unknown>) : {};
+        const merged = { ...process.env, ...runtimeEnv };
+        const now = new Date();
+        return createTrustAlertHttpHandler({
+          now: () => now,
+          secret: getTrustAlertProbeSecret(merged),
+          read: async () => {
+            const repository = createMaintenanceRunRepository();
+            try {
+              const view = await buildOperationsHealth(
+                { now: now.toISOString() },
+                { repository, configuration: getOperationsConfiguration(merged) },
+              );
+              return view.trust;
+            } finally {
+              await repository.close();
+            }
+          },
+        })(request);
+      }
+
       // CSP report-only violations land in structured runtime logs so an enforce
       // decision can be based on observed violations. Paths/origins only.
       if (pathname === "/api/csp-report") {

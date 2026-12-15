@@ -19,7 +19,22 @@ Queue thresholds are explicit in `src/features/trust/controls.ts`: a due item ol
 
 The aggregate **公司自動提醒：緊急暫停控制** card shows four real counts: active companies, queued reminders not yet handed to a transport, rows that may already be in flight, and rows already cancelled by the pause rule. It contains no recipient addresses or message content.
 
-`/api/health` remains the secret-free endpoint for an uptime monitor. It returns `503` when the latest scheduled candidate is stale or failed. The trust panel does not page anyone by itself: no external alert destination is configured in this phase.
+`/api/health` remains the secret-free endpoint for a basic uptime monitor. It returns `503` when the latest scheduled candidate is stale or failed. The trust panel does not page anyone by itself: no external alert destination or paging policy is configured by the application.
+
+## External paging probe
+
+An operator may connect a separate uptime/on-call service to `GET /api/trust/alerts`. Supply its own random bearer value of at least 32 characters in the deployment secret `TRUST_ALERT_PROBE_SECRET`. Keep the value in the secret setting, never in URLs, Git, receipts or chat. Without a sufficiently long configured value the route returns `503 trust_probe_unconfigured` and does no database read. Missing or wrong bearer returns `401`, unsupported methods return `405`.
+
+The response is `no-store` JSON with only `ok`, `level`, `checkedAt`, aggregate counts and an array of alerts containing `id`, `control`, `severity`, `title`, `owner` and `nextAction`. Internal free-form summaries, recipients, queue contents, SQL errors and secrets are omitted.
+
+| Trust level                 | HTTP status | Body                                            | Intended monitor behavior                                                                                          |
+| --------------------------- | ----------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `healthy`                   | 200         | `ok: true`                                      | Clear/resolved.                                                                                                    |
+| `warning`                   | 200         | `ok: false`                                     | Notify the owning team using the external monitor's non-urgent route. This includes warnings and unknown controls. |
+| `critical`                  | 503         | `ok: false`                                     | Page the service owner. The same condition remains until real evidence clears it.                                  |
+| Unavailable or read failure | 503         | `{ "ok": false, "error": "trust-unavailable" }` | Treat as an unresolved monitoring failure, not healthy.                                                            |
+
+The application makes **no outbound paging call** and sends **no email or WhatsApp**. The external monitor owns delivery, retries, escalation and on-call contact details. A monitoring secret alone does not prove the external route, paging rotation or runbook ownership is configured. The current deployment does not set this optional secret; automated tests exercise the handler without any external request.
 
 ## Emergency pause of company reminders
 
