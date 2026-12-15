@@ -173,10 +173,12 @@ export default {
       // Public deployment identity: which commit is live and in which data mode.
       // Used by the post-deploy smoke job and by anyone answering "what is live?".
       if (request.method === "GET" && pathname === "/api/version") {
-        const [{ buildDeploymentVersion }, { currentDataMode }] = await Promise.all([
-          import("./server/version"),
-          import("./features/runtime/data-mode"),
-        ]);
+        const [{ buildDeploymentVersion }, { currentDataMode }, { embeddedBuildAttestation }] =
+          await Promise.all([
+            import("./server/version"),
+            import("./features/runtime/data-mode"),
+            import("./server/embedded-build"),
+          ]);
         const runtimeEnv = env && typeof env === "object" ? (env as Record<string, unknown>) : {};
         const merged = { ...process.env, ...runtimeEnv };
         const version = buildDeploymentVersion({
@@ -186,6 +188,7 @@ export default {
             ),
           ),
           dataMode: currentDataMode(),
+          buildAttestation: embeddedBuildAttestation,
         });
         return new Response(JSON.stringify(version), {
           headers: {

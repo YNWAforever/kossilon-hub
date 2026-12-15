@@ -127,6 +127,44 @@ describe("runtime capabilities", () => {
     ]);
   });
 
+  it("separates configured bindings from the controls allowed by an email-first pilot", () => {
+    const report = runtimeCapabilities({
+      ...FULLY_PROVISIONED,
+      KOSSILON_OPERATING_PROFILE: "email-first-pilot",
+    });
+    // Bindings may all exist in a sandbox. Effective pilot permissions come
+    // from the explicit profile and never from their mere presence.
+    expect(report.capabilities.every((item) => item.configured)).toBe(true);
+    expect(report.operatingProfile).toEqual({
+      id: "email-first-pilot",
+      valid: true,
+      allows: {
+        outboundClientChannels: ["email"],
+        automaticReminderSweeps: false,
+        documentUploadIntake: "quarantine-only",
+        documentScanRelease: false,
+      },
+    });
+  });
+
+  it("fails closed on an invalid operating profile and never reflects its value", () => {
+    const report = runtimeCapabilities({
+      ...FULLY_PROVISIONED,
+      KOSSILON_OPERATING_PROFILE: "email-first-pilot;private-looking-value",
+    });
+    expect(report.operatingProfile).toEqual({
+      id: "locked",
+      valid: false,
+      allows: {
+        outboundClientChannels: [],
+        automaticReminderSweeps: false,
+        documentUploadIntake: "disabled",
+        documentScanRelease: false,
+      },
+    });
+    expect(JSON.stringify(report)).not.toContain("private-looking-value");
+  });
+
   it("is served from the worker entry", () => {
     const server = readFileSync(new URL("../server.ts", import.meta.url), "utf8");
     expect(server).toContain('pathname === "/api/capabilities"');

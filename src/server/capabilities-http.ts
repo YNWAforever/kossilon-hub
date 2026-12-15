@@ -1,5 +1,6 @@
 import { authMethodsFor, type AuthMethods } from "../features/auth/auth-methods";
 import { resolveDocumentScannerEndpoint } from "../features/documents/scanner-endpoint";
+import { resolveOperatingProfile } from "@/features/runtime/operating-profile";
 import { resolveSecurityHeaderMode } from "./security-headers";
 
 export type SecurityPosture = {
@@ -56,6 +57,7 @@ function status(
 export function runtimeCapabilities(env: Env): {
   capabilities: CapabilityStatus[];
   security: SecurityPosture;
+  operatingProfile: ReturnType<typeof resolveOperatingProfile>;
 } {
   const documents =
     present(env, "DOCUMENTS_BUCKET") ||
@@ -81,6 +83,7 @@ export function runtimeCapabilities(env: Env): {
   if (!present(env, "CRON_SECRET")) schedulerMissing.push("CRON_SECRET");
 
   return {
+    operatingProfile: resolveOperatingProfile(env.KOSSILON_OPERATING_PROFILE),
     security: {
       cspMode: resolveSecurityHeaderMode(env.SECURITY_HEADERS),
       authMethods: authMethodsFor(env.VITE_AUTH_METHODS),

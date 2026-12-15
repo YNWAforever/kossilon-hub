@@ -23,9 +23,12 @@ import {
   type NotificationOutboxRecord,
   type NotificationOutboxRepository,
   type NotificationTransport,
+  type NotificationChannel,
 } from "./types";
 
 export type NotificationDispatcherOptions = {
+  /** When supplied, rows on other channels stay pending and are never claimed. */
+  allowedChannels?: readonly NotificationChannel[];
   whatsAppRepository?: Pick<WhatsAppRepository, "attachProviderMessageId">;
   /**
    * Supplied only in live provider mode (see runtime-dispatch.ts). Its absence
@@ -139,7 +142,11 @@ export function createNotificationDispatcher(
         now,
         staleNotificationCutoff(now),
       )) ?? { superseded: 0 };
-      const due = await repository.claimDue(now, limit);
+      const due = await repository.claimDue(
+        now,
+        limit,
+        options.allowedChannels ? { channels: options.allowedChannels } : undefined,
+      );
       const summary: DispatchSummary = {
         claimed: due.length,
         sent: 0,

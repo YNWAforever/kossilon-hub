@@ -10,8 +10,14 @@ import { loadEnv, normalizePath, type ConfigEnv, type Plugin, type PluginOption 
 import { defaultExclude } from "vitest/config";
 
 import { DB_INTEGRATION_TEST_FILES } from "./src/test/db-integration-files";
+import { resolveBuildAttestation } from "./src/server/build-attestation";
 
 const createConfig = defineConfig({
+  vite: {
+    define: {
+      __KOSSILON_BUILD_ATTESTATION__: JSON.stringify(resolveBuildAttestation(process.env)),
+    },
+  },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this

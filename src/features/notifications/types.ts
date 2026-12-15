@@ -169,7 +169,11 @@ export type NotificationOutboxRepository = {
    */
   supersedeStaleNotifications?(now: string, olderThan: string): Promise<{ superseded: number }>;
   enqueue(input: EnqueueNotificationInput): Promise<NotificationOutboxRecord>;
-  claimDue(now: string, limit: number): Promise<NotificationOutboxRecord[]>;
+  claimDue(
+    now: string,
+    limit: number,
+    options?: { channels?: readonly NotificationChannel[] },
+  ): Promise<NotificationOutboxRecord[]>;
   /**
    * Records that a transport call is about to be made, BEFORE it is made.
    *

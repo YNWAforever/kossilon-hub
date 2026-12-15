@@ -3,6 +3,10 @@ import { describe, expect, it, vi, type Mock } from "vitest";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { WhatsAppRepository } from "@/features/whatsapp/repository";
 import type { NotificationOutboxRecord, NotificationOutboxRepository } from "./types";
+import {
+  EMAIL_FIRST_PILOT_PROFILE,
+  LOCKED_OPERATING_PROFILE,
+} from "@/features/runtime/operating-profile";
 import { createSimulatedNotificationTransport } from "./simulated-transport";
 import {
   assertSecureWhatsAppEndpoint,
@@ -614,6 +618,7 @@ describe("runtime dispatch wiring", () => {
     expect(liveConfigWiring).toContain("getWhatsAppProviderConfig");
     expect(liveConfigWiring).toContain("assertSecureWhatsAppEndpoint");
     expect(liveConfigWiring).not.toMatch(/\bgetFirmRuntimeEnv\s*\(/);
+    expect(serverWiring).toContain("operatingProfile: profileModule.currentOperatingProfile");
   });
 
   it("rechecks a claimed scheduled reminder and releases the recheck repository", async () => {
@@ -661,5 +666,40 @@ describe("runtime dispatch wiring", () => {
 
     expect(summary.sent).toBe(1);
     expect(summary.cancelledNoLongerApplicable).toBeUndefined();
+  });
+
+  it("claims only email under the email-first pilot and skips WhatsApp channel setup", async () => {
+    const emailRow = { ...row, channel: "email" as const, recipient: "client@example.invalid" };
+    const repo = repository([emailRow]);
+    const createWhatsAppRepository = vi.fn();
+    const summary = await dispatchDueNotificationsWithDependencies(
+      { now: "2026-07-14T09:00:00.000Z", limit: 10 },
+      {
+        currentProviderMode: () => "local",
+        operatingProfile: () => EMAIL_FIRST_PILOT_PROFILE,
+        createRepository: () => repo,
+        createWhatsAppRepository,
+      },
+    );
+    expect(repo.claimDue).toHaveBeenCalledWith("2026-07-14T09:00:00.000Z", 10, {
+      channels: ["email"],
+    });
+    expect(createWhatsAppRepository).not.toHaveBeenCalled();
+    expect(summary.sent).toBe(1);
+  });
+
+  it("refuses dispatch before opening a repository when the profile is invalid", async () => {
+    const createRepository = vi.fn(() => repository([row]));
+    await expect(
+      dispatchDueNotificationsWithDependencies(
+        { now: "2026-07-14T09:00:00.000Z" },
+        {
+          currentProviderMode: () => "local",
+          operatingProfile: () => LOCKED_OPERATING_PROFILE,
+          createRepository,
+        },
+      ),
+    ).rejects.toThrow(/operating profile/i);
+    expect(createRepository).not.toHaveBeenCalled();
   });
 });

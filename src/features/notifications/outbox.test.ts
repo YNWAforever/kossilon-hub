@@ -3,6 +3,12 @@ import { describe, expect, it } from "vitest";
 import { nextRetryAt, notificationIdempotencyKey, processingReclaimCutoff } from "./outbox";
 
 describe("notification outbox contracts", () => {
+  it("filters the claim SQL by the profile's explicit outbound channels", () => {
+    const source = readFileSync(new URL("./outbox.ts", import.meta.url), "utf8");
+    expect(source).toContain("options?.channels");
+    expect(source).toContain("channel = any(");
+  });
+
   it("builds stable identity keys", () => {
     const input = {
       companyId: "company-1",

@@ -21,14 +21,46 @@ npm.cmd run assess:pilot-release -- path/to/evidence.json
 
 The command exits `0` only when every check passes and `1` for blocked gates. Its sections are:
 
-- `commit`: `expectedSha`, `deployedSha`, `ciHeadSha` and `ciConclusion`.
+- `commit`: `expectedSha`, `deployedSha`, `deployedAttestation`, `ciHeadSha` and `ciConclusion`. `deployedAttestation` is copied from the target's `/api/version`. Only `vercel-git`, `build-embedded` and `vercel-git-and-build` satisfy the gate. `missing` and `conflict` block release.
 - `schema`: `requiredMigration` equal to `0089_tenant_trust.sql`, `applied` and `isolatedRehearsalPassed`.
 - `recovery`: current and passed values for capture, database restore and storage restore.
-- `providers`: approved/verified email, approved pager destination/credential/rota, document upload state and scanner state. When uploads remain disabled, `quarantinedUntilScannerApproved` must be true.
+- `providers`: approved/verified email, approved pager destination/credential/rota, document upload state and scanner state. When uploads remain disabled, `quarantinedUntilScannerApproved` must be true. `documentUploadsEnabled` must agree with the operating profile's `allows.documentScanRelease`.
 - `policy`: approved retention, recovery targets, data processing and a named incident owner.
 - `operations`: zero active company reminders and zero queued customer reminders.
+- `operatingProfile`: the `operatingProfile` object returned by `/api/capabilities`.
 
 The evidence file is an operator assertion. The evaluator never supplies its own values. A missing or malformed section blocks the release.
+
+### Runtime commit attestation
+
+`/api/version` reports how it established the commit in `attestation`.
+
+- Vercel Git builds use the platform-provided `VERCEL_GIT_COMMIT_SHA`.
+- Other trusted release jobs supply the full reviewed commit as a **build-time** value. The build rejects a malformed value or one that conflicts with the platform commit, and embeds the verified value into the server artifact:
+
+```powershell
+$env:KOSSILON_BUILD_COMMIT_SHA=(git rev-parse HEAD)
+npm.cmd run build
+```
+
+- The runtime never reads `KOSSILON_BUILD_COMMIT_SHA` from its environment. Changing a runtime variable cannot rewrite the embedded value.
+- If both platform and embedded values exist and disagree, `/api/version` reports `sha: "unknown"` and `attestation: "conflict"`. If neither exists it reports `unknown` / `missing`. Both block F1.
+
+The build process still has to be trusted to set the variable only after checking out the reviewed commit. Embedding the value prevents a later runtime environment typo or override from changing the reported identity. It does not replace source review or deployment authorization.
+
+### Operating profile
+
+`KOSSILON_OPERATING_PROFILE` is an explicit deployment policy read from the server environment. `/api/capabilities` reports it as `operatingProfile`. Unset or blank preserves the existing `standard` behaviour. A present value must be `standard` or `email-first-pilot`; any other value returns `id: "locked"`, `valid: false` and never reflects the supplied value.
+
+Set `KOSSILON_OPERATING_PROFILE=email-first-pilot` for the initial design-partner pilot. This profile is enforced in the application runtime, not only in evidence:
+
+- Only the `email` channel may enter or leave the customer notification outbox. WhatsApp and in-app rows are refused, and the dispatcher claims only email. WhatsApp navigation treats the channel as unavailable even if its bindings happen to exist.
+- Automatic annual-return and service-subscription reminder sweeps are skipped and automatic reminder rows are refused before a database write. Manual follow-up types remain distinguishable. The database activation state and F1 operations counts still apply independently.
+- New document upload intents and finalized bytes may enter **quarantine only**. Staff scans and scheduled document-pipeline scans are refused, so this profile cannot release newly uploaded bytes. Existing verified documents are governed by their recorded scan lineage. A separate future approved profile is required before scanner release can be enabled.
+
+The pilot profile is an email-only scope with automation paused and new documents held in quarantine. It does not assert that a provider is approved or reachable, and it does not replace the provider evidence fields above. An invalid profile locks the controls listed here instead of falling back to standard.
+
+F1 accepts only `id: "email-first-pilot"`, `valid: true` with email as the sole outbound channel, automatic sweeps disabled, document intake set to `quarantine-only`, and scan release disabled. Evidence that claims uploads are enabled while the profile forbids release is blocked as a conflict.
 
 After a backup job has produced real evidence for an enrolled workspace, prepare a receipt without submitting it:
 

@@ -2,6 +2,21 @@ import { z } from "zod";
 
 const hash = z.string().regex(/^[a-f0-9]{40}$/);
 const positiveCount = z.int().nonnegative();
+const trustedAttestations = new Set(["vercel-git", "build-embedded", "vercel-git-and-build"]);
+const operatingProfile = z
+  .strictObject({
+    id: z.enum(["standard", "email-first-pilot", "locked"]),
+    valid: z.boolean(),
+    allows: z
+      .strictObject({
+        outboundClientChannels: z.array(z.enum(["email", "whatsapp", "in_app"])),
+        automaticReminderSweeps: z.boolean(),
+        documentUploadIntake: z.enum(["allowed", "quarantine-only", "disabled"]),
+        documentScanRelease: z.boolean(),
+      })
+      .strict(),
+  })
+  .strict();
 
 export const pilotReleaseEvidenceSchema = z
   .strictObject({
@@ -9,6 +24,13 @@ export const pilotReleaseEvidenceSchema = z
       .strictObject({
         expectedSha: hash,
         deployedSha: z.string().max(40),
+        deployedAttestation: z.enum([
+          "vercel-git",
+          "build-embedded",
+          "vercel-git-and-build",
+          "conflict",
+          "missing",
+        ]),
         ciHeadSha: z.string().max(40),
         ciConclusion: z.enum(["success", "pending", "failure", "cancelled", "unknown"]),
       })
@@ -57,6 +79,7 @@ export const pilotReleaseEvidenceSchema = z
         scheduledCustomerReminders: positiveCount,
       })
       .strict(),
+    operatingProfile,
   })
   .strict();
 
@@ -105,12 +128,15 @@ export function assessPilotRelease(value: unknown): PilotReleaseAssessment {
   }
   const evidence = parsed.data;
   const blockers: ReleaseBlocker[] = [];
-  if (evidence.commit.deployedSha !== evidence.commit.expectedSha)
+  if (
+    evidence.commit.deployedSha !== evidence.commit.expectedSha ||
+    !trustedAttestations.has(evidence.commit.deployedAttestation)
+  )
     block(
       blockers,
       "deployment-commit",
       "deployment",
-      "The target does not serve the reviewed commit.",
+      "The target does not serve the reviewed commit with a trusted runtime attestation.",
     );
   if (evidence.commit.ciHeadSha !== evidence.commit.expectedSha)
     block(blockers, "ci-head", "deployment", "The CI evidence belongs to a different commit.");
@@ -130,6 +156,38 @@ export function assessPilotRelease(value: unknown): PilotReleaseAssessment {
       "schema",
       "The migration has not passed isolated rehearsal.",
     );
+
+  const profile = evidence.operatingProfile;
+  if (!profile.valid || profile.id !== "email-first-pilot") {
+    block(
+      blockers,
+      "operating-profile",
+      "policy",
+      "The target does not run the explicit email-first pilot operating profile.",
+    );
+  }
+  const emailOnly = [...profile.allows.outboundClientChannels].sort().join(",") === "email";
+  if (
+    !emailOnly ||
+    profile.allows.automaticReminderSweeps ||
+    profile.allows.documentUploadIntake !== "quarantine-only" ||
+    profile.allows.documentScanRelease
+  ) {
+    block(
+      blockers,
+      "operating-profile-controls",
+      "policy",
+      "The pilot profile allows a channel, automation or document release outside the approved email-only scope.",
+    );
+  }
+  if (evidence.providers.documentUploadsEnabled !== profile.allows.documentScanRelease) {
+    block(
+      blockers,
+      "profile-document-conflict",
+      "policy",
+      "The provider upload evidence conflicts with the document release control reported by the operating profile.",
+    );
+  }
 
   const recovery = evidence.recovery;
   if (!recovery.captureFresh)

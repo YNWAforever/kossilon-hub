@@ -12,6 +12,10 @@ import type {
   NotificationDelivery,
   NotificationOutboxRecord,
 } from "./types";
+import {
+  currentOperatingProfile,
+  isAutomaticReminderNotification,
+} from "@/features/runtime/operating-profile";
 
 type QueryClient = SqlClient | postgres.TransactionSql;
 
@@ -130,6 +134,16 @@ export async function enqueueNotification(
   client: QueryClient,
   input: EnqueueNotificationInput,
 ): Promise<EnqueuedNotification> {
+  const profile = currentOperatingProfile();
+  if (!profile.allows.outboundClientChannels.includes(input.channel)) {
+    throw new Error("Operating profile does not allow outbound client messaging on this channel.");
+  }
+  if (
+    !profile.allows.automaticReminderSweeps &&
+    isAutomaticReminderNotification(input.notificationType)
+  ) {
+    throw new Error("Operating profile does not allow automatic reminder queueing.");
+  }
   const idempotencyKey =
     input.idempotencyKey ??
     notificationIdempotencyKey({
@@ -175,7 +189,11 @@ function withTransaction<T>(
 
 export type NotificationOutboxRepository = {
   enqueue(input: EnqueueNotificationInput): Promise<NotificationOutboxRecord>;
-  claimDue(now: string, limit: number): Promise<NotificationOutboxRecord[]>;
+  claimDue(
+    now: string,
+    limit: number,
+    options?: { channels?: readonly NotificationOutboxRecord["channel"][] },
+  ): Promise<NotificationOutboxRecord[]>;
   /**
    * Cancels queued notifications belonging to fixture-origin companies, so a
    * fixture replay cannot message a real recipient. Called before every claim.
@@ -281,9 +299,11 @@ export function createNotificationOutboxRepository(
 
   return {
     enqueue: (input) => enqueueNotification(sql, input),
-    async claimDue(now, limit) {
+    async claimDue(now, limit, options) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 500)
         throw new Error("Outbox limit must be between 1 and 500.");
+      const channels = options?.channels ? [...options.channels] : null;
+      if (channels?.length === 0) return [];
       return withTransaction(sql, async (tx) => {
         const rows = await tx<NotificationRow[]>`
           select * from notification_outbox
@@ -303,6 +323,7 @@ export function createNotificationOutboxRepository(
             -- companies on every cron tick. companies.id is the primary key, so
             -- the subquery yields no nulls and NOT IN cannot collapse to unknown.
             and company_id not in (select id from companies where data_origin <> 'client')
+            and (${channels}::text[] is null or channel = any(${channels}::text[]))
           and ${reminderAllowed(tx)}
             and not exists(select 1 from annual_return_cases h where h.company_id=notification_outbox.company_id and h.import_origin='historical' and (h.id::text=notification_outbox.payload->>'caseId' or exists(select 1 from work_items hw where hw.id=notification_outbox.work_item_id and hw.annual_return_case_id=h.id)))
             -- A marker means a transport call was BEGUN for this row and no

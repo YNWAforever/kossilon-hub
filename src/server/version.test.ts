@@ -20,6 +20,7 @@ describe("buildDeploymentVersion", () => {
       environment: "production",
       dataMode: "production",
       host: "kossilon-26u2bxfws-ynwaforevers-projects.vercel.app",
+      attestation: "vercel-git",
     });
   });
 
@@ -29,7 +30,52 @@ describe("buildDeploymentVersion", () => {
       environment: "unknown",
       dataMode: "demo",
       host: null,
+      attestation: "missing",
     });
+  });
+
+  it("reports a commit embedded by the trusted build pipeline without a runtime Git variable", () => {
+    const sha = "51fa2e3f5b59b7a95893065c9f66ee9d4e613770";
+    expect(
+      buildDeploymentVersion({
+        env: { VERCEL_ENV: "preview", VERCEL_URL: "staging.example.invalid" },
+        dataMode: "production",
+        buildAttestation: { sha },
+      }),
+    ).toEqual({
+      sha,
+      environment: "preview",
+      dataMode: "production",
+      host: "staging.example.invalid",
+      attestation: "build-embedded",
+    });
+    expect(
+      buildDeploymentVersion({
+        env: { VERCEL_GIT_COMMIT_SHA: sha, VERCEL_ENV: "production" },
+        dataMode: "production",
+        buildAttestation: { sha },
+      }).attestation,
+    ).toBe("vercel-git-and-build");
+  });
+
+  it("fails closed when platform and embedded commits disagree or are malformed", () => {
+    const sha = "51fa2e3f5b59b7a95893065c9f66ee9d4e613770";
+    expect(
+      buildDeploymentVersion({
+        env: { VERCEL_GIT_COMMIT_SHA: "a".repeat(40) },
+        dataMode: "production",
+        buildAttestation: { sha },
+      }),
+    ).toMatchObject({ sha: "unknown", attestation: "conflict" });
+    for (const env of [
+      { VERCEL_GIT_COMMIT_SHA: "abc123" },
+      { VERCEL_GIT_COMMIT_SHA: "g".repeat(40) },
+    ]) {
+      expect(buildDeploymentVersion({ env, dataMode: "production" })).toMatchObject({
+        sha: "unknown",
+        attestation: "missing",
+      });
+    }
   });
 
   it("is served from the worker entry with no-store caching", () => {
@@ -37,6 +83,7 @@ describe("buildDeploymentVersion", () => {
 
     expect(server).toContain('pathname === "/api/version"');
     expect(server).toContain("buildDeploymentVersion");
+    expect(server).toContain("embeddedBuildAttestation");
     expect(server).toContain('"cache-control": "no-store"');
   });
 

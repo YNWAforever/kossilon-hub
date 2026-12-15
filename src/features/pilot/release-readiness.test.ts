@@ -7,6 +7,7 @@ function evidence(overrides: Partial<PilotReleaseEvidence> = {}): PilotReleaseEv
     commit: {
       expectedSha: SHA,
       deployedSha: SHA,
+      deployedAttestation: "build-embedded",
       ciHeadSha: SHA,
       ciConclusion: "success",
     },
@@ -44,6 +45,16 @@ function evidence(overrides: Partial<PilotReleaseEvidence> = {}): PilotReleaseEv
       activeCompanyReminders: 0,
       scheduledCustomerReminders: 0,
     },
+    operatingProfile: {
+      id: "email-first-pilot",
+      valid: true,
+      allows: {
+        outboundClientChannels: ["email"],
+        automaticReminderSweeps: false,
+        documentUploadIntake: "quarantine-only",
+        documentScanRelease: false,
+      },
+    },
     ...overrides,
   };
 }
@@ -61,6 +72,7 @@ describe("pilot release readiness", () => {
           commit: {
             expectedSha: SHA,
             deployedSha: "b".repeat(40),
+            deployedAttestation: "vercel-git",
             ciHeadSha: SHA,
             ciConclusion: "success",
           },
@@ -73,12 +85,44 @@ describe("pilot release readiness", () => {
           commit: {
             expectedSha: SHA,
             deployedSha: SHA,
+            deployedAttestation: "vercel-git-and-build",
             ciHeadSha: "b".repeat(40),
             ciConclusion: "pending",
           },
         }),
       ).blockers.map((item) => item.id),
     ).toEqual(expect.arrayContaining(["ci-conclusion", "ci-head"]));
+  });
+
+  it("requires a trusted runtime attestation even when the reported SHA matches", () => {
+    for (const deployedAttestation of ["missing", "conflict"] as const) {
+      expect(
+        assessPilotRelease(
+          evidence({
+            commit: {
+              ...evidence().commit,
+              deployedAttestation,
+            },
+          }),
+        ).blockers.map((item) => item.id),
+      ).toContain("deployment-commit");
+    }
+    for (const deployedAttestation of [
+      "vercel-git",
+      "build-embedded",
+      "vercel-git-and-build",
+    ] as const) {
+      expect(
+        assessPilotRelease(
+          evidence({
+            commit: {
+              ...evidence().commit,
+              deployedAttestation,
+            },
+          }),
+        ).ready,
+      ).toBe(true);
+    }
   });
 
   it("does not accept a migration digest or local fixture as the isolated rehearsal", () => {
@@ -165,6 +209,65 @@ describe("pilot release readiness", () => {
     );
     expect(unsafe.blockers.map((item) => item.id)).toEqual(
       expect.arrayContaining(["scanner-approved", "scanner-verified"]),
+    );
+  });
+
+  it("requires the explicit email-first pilot profile and rejects broader runtime permissions", () => {
+    const invalidProfiles: PilotReleaseEvidence["operatingProfile"][] = [
+      {
+        id: "standard",
+        valid: true,
+        allows: {
+          outboundClientChannels: ["email", "whatsapp", "in_app"],
+          automaticReminderSweeps: true,
+          documentUploadIntake: "allowed",
+          documentScanRelease: true,
+        },
+      },
+      {
+        id: "locked",
+        valid: false,
+        allows: {
+          outboundClientChannels: [],
+          automaticReminderSweeps: false,
+          documentUploadIntake: "disabled",
+          documentScanRelease: false,
+        },
+      },
+    ];
+    for (const operatingProfile of invalidProfiles) {
+      expect(
+        assessPilotRelease(evidence({ operatingProfile })).blockers.map((item) => item.id),
+      ).toContain("operating-profile");
+    }
+    const widened = evidence({
+      providers: { ...evidence().providers, documentUploadsEnabled: true },
+      operatingProfile: {
+        ...evidence().operatingProfile,
+        allows: {
+          ...evidence().operatingProfile.allows,
+          outboundClientChannels: ["email", "whatsapp"],
+          automaticReminderSweeps: true,
+          documentUploadIntake: "allowed",
+          documentScanRelease: true,
+        },
+      },
+    });
+    expect(assessPilotRelease(widened).blockers.map((item) => item.id)).toEqual(
+      expect.arrayContaining([
+        "operating-profile-controls",
+        "scanner-approved",
+        "scanner-verified",
+      ]),
+    );
+    const conflictingProfile = evidence({
+      operatingProfile: {
+        ...evidence().operatingProfile,
+        allows: { ...evidence().operatingProfile.allows, documentScanRelease: true },
+      },
+    });
+    expect(assessPilotRelease(conflictingProfile).blockers.map((item) => item.id)).toEqual(
+      expect.arrayContaining(["operating-profile-controls", "profile-document-conflict"]),
     );
   });
 

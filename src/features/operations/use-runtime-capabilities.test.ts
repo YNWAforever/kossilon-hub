@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   hiddenNavPaths,
   isWhatsAppCapabilityUnavailable,
+  parseOperatingProfile,
   WHATSAPP_NAV_PATHS,
 } from "./use-runtime-capabilities";
 
@@ -45,5 +46,37 @@ describe("capability-aware navigation and WhatsApp gate", () => {
         configured: { whatsapp: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("runtime operating profile parsing", () => {
+  const pilot = {
+    id: "email-first-pilot",
+    valid: true,
+    allows: {
+      outboundClientChannels: ["email"],
+      automaticReminderSweeps: false,
+      documentUploadIntake: "quarantine-only",
+      documentScanRelease: false,
+    },
+  };
+
+  it("accepts the complete known email-first profile", () => {
+    expect(parseOperatingProfile(pilot)).toEqual(pilot);
+  });
+
+  it("fails closed in the UI when the report is partial or malformed", () => {
+    expect(parseOperatingProfile(undefined)).toBeNull();
+    expect(parseOperatingProfile({ ...pilot, id: "standard" })).toBeNull();
+    expect(parseOperatingProfile({ ...pilot, valid: "true" })).toBeNull();
+    expect(
+      parseOperatingProfile({
+        ...pilot,
+        allows: { ...pilot.allows, outboundClientChannels: ["email", "sms"] },
+      }),
+    ).toBeNull();
+    expect(
+      parseOperatingProfile({ ...pilot, allows: { ...pilot.allows, automaticReminderSweeps: 0 } }),
+    ).toBeNull();
   });
 });

@@ -21,6 +21,91 @@ export type CapabilitySecurity = {
   authMethods: CapabilityAuthMethods | null;
 };
 
+export type RuntimeOperatingProfile = {
+  id: "standard" | "email-first-pilot" | "locked";
+  valid: boolean;
+  allows: {
+    outboundClientChannels: readonly ("email" | "whatsapp" | "in_app")[];
+    automaticReminderSweeps: boolean;
+    documentUploadIntake: "allowed" | "quarantine-only" | "disabled";
+    documentScanRelease: boolean;
+  };
+};
+
+const KNOWN_OPERATING_PROFILES: readonly RuntimeOperatingProfile[] = [
+  {
+    id: "standard",
+    valid: true,
+    allows: {
+      outboundClientChannels: ["email", "whatsapp", "in_app"],
+      automaticReminderSweeps: true,
+      documentUploadIntake: "allowed",
+      documentScanRelease: true,
+    },
+  },
+  {
+    id: "email-first-pilot",
+    valid: true,
+    allows: {
+      outboundClientChannels: ["email"],
+      automaticReminderSweeps: false,
+      documentUploadIntake: "quarantine-only",
+      documentScanRelease: false,
+    },
+  },
+  {
+    id: "locked",
+    valid: false,
+    allows: {
+      outboundClientChannels: [],
+      automaticReminderSweeps: false,
+      documentUploadIntake: "disabled",
+      documentScanRelease: false,
+    },
+  },
+];
+
+/**
+ * Parses only a complete report matching one of the server's known profiles.
+ * A partial or drifted response is shown as unknown, never upgraded in the UI.
+ */
+export function parseOperatingProfile(value: unknown): RuntimeOperatingProfile | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const allows = raw.allows;
+  if (!allows || typeof allows !== "object") return null;
+  const a = allows as Record<string, unknown>;
+  const rawChannels = a.outboundClientChannels;
+  if (typeof raw.valid !== "boolean" || !Array.isArray(rawChannels)) return null;
+  if (!rawChannels.every((channel): channel is string => typeof channel === "string")) {
+    return null;
+  }
+  if (
+    typeof a.automaticReminderSweeps !== "boolean" ||
+    typeof a.documentScanRelease !== "boolean" ||
+    typeof a.documentUploadIntake !== "string"
+  ) {
+    return null;
+  }
+  const candidate = KNOWN_OPERATING_PROFILES.find(
+    (profile) =>
+      profile.id === raw.id &&
+      profile.valid === raw.valid &&
+      profile.allows.automaticReminderSweeps === a.automaticReminderSweeps &&
+      profile.allows.documentUploadIntake === a.documentUploadIntake &&
+      profile.allows.documentScanRelease === a.documentScanRelease &&
+      profile.allows.outboundClientChannels.join(",") === rawChannels.join(","),
+  );
+  if (!candidate) return null;
+  return {
+    ...candidate,
+    allows: {
+      ...candidate.allows,
+      outboundClientChannels: [...candidate.allows.outboundClientChannels],
+    },
+  };
+}
+
 export const WHATSAPP_NAV_PATHS = ["/whatsapp", "/whatsapp/automation"] as const;
 
 /**
@@ -50,12 +135,14 @@ let capabilityPromise: Promise<{
   configured: Capabilities;
   rows: CapabilityRow[];
   security: CapabilitySecurity | null;
+  operatingProfile: RuntimeOperatingProfile | null;
 }> | null = null;
 
 async function loadCapabilities(): Promise<{
   configured: Capabilities;
   rows: CapabilityRow[];
   security: CapabilitySecurity | null;
+  operatingProfile: RuntimeOperatingProfile | null;
 }> {
   const response = await fetch("/api/capabilities", {
     headers: { accept: "application/json" },
@@ -65,6 +152,7 @@ async function loadCapabilities(): Promise<{
   const body = (await response.json()) as {
     capabilities?: { id?: string; configured?: boolean; missing?: unknown }[];
     security?: { cspMode?: unknown; authMethods?: unknown };
+    operatingProfile?: unknown;
   };
   const rows = (body.capabilities ?? []).flatMap((capability) =>
     capability.id
@@ -93,11 +181,14 @@ async function loadCapabilities(): Promise<{
     mode === "enforce" || mode === "report-only" || mode === "off"
       ? { cspMode: mode, authMethods }
       : null;
-  return {
-    configured: Object.fromEntries(rows.map((row) => [row.id, row.configured])),
-    rows,
-    security,
-  };
+  const operatingProfile = parseOperatingProfile(body.operatingProfile);
+  const configured = Object.fromEntries(rows.map((row) => [row.id, row.configured]));
+  // Navigation reports what this deployment may use, not merely which secret
+  // exists. Rows above stay raw so the setup panel can still show bound names.
+  if (operatingProfile && !operatingProfile.allows.outboundClientChannels.includes("whatsapp")) {
+    configured.whatsapp = false;
+  }
+  return { configured, rows, security, operatingProfile };
 }
 
 /**
@@ -109,6 +200,7 @@ export function useRuntimeCapabilities(): {
   configured: Capabilities;
   rows: CapabilityRow[];
   security: CapabilitySecurity | null;
+  operatingProfile: RuntimeOperatingProfile | null;
   dataMode: DataMode;
   refresh: () => void;
 } {
@@ -119,29 +211,31 @@ export function useRuntimeCapabilities(): {
     configured: Capabilities;
     rows: CapabilityRow[];
     security: CapabilitySecurity | null;
+    operatingProfile: RuntimeOperatingProfile | null;
   }>({
     loaded: dataMode !== "production",
     configured: {},
     rows: [],
     security: null,
+    operatingProfile: null,
   });
 
   const refresh = useCallback(() => {
     capabilityPromise = null;
-    setState({ loaded: false, configured: {}, rows: [], security: null });
+    setState({ loaded: false, configured: {}, rows: [], security: null, operatingProfile: null });
     setReloadToken((token) => token + 1);
   }, []);
 
   useEffect(() => {
     if (dataMode !== "production") {
-      setState({ loaded: true, configured: {}, rows: [], security: null });
+      setState({ loaded: true, configured: {}, rows: [], security: null, operatingProfile: null });
       return;
     }
     let cancelled = false;
     capabilityPromise ??= loadCapabilities().catch(() => {
       // Allow a later mount to retry after a transient failure.
       capabilityPromise = null;
-      return { configured: {}, rows: [], security: null };
+      return { configured: {}, rows: [], security: null, operatingProfile: null };
     });
     void capabilityPromise.then((report) => {
       if (!cancelled) setState({ loaded: true, ...report });
