@@ -77,8 +77,7 @@ export const INTEGRATION_SETUP: readonly IntegrationSetup[] = [
     label: "文件掃描",
     required: ["DOCUMENT_SCANNER_URL", "DOCUMENT_SCANNER_API_KEY"],
     secrets: ["DOCUMENT_SCANNER_API_KEY"],
-    action:
-      "選擇掃描供應商後設定兩個 DOCUMENT_SCANNER_* 變數；未設定時文件維持隔離，不會被標記為安全。",
+    action: "批核掃描供應商後，設定 HTTPS 掃描網址及 API 金鑰。設定無效時，文件會維持隔離。",
   },
   {
     id: "scheduler",

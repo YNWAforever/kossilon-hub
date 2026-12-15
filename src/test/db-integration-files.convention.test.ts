@@ -29,7 +29,7 @@ const isTestFile = (name: string) => name.endsWith(".test.ts") || name.endsWith(
 function testSourcesUnder(dir: URL): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) return [];
+      if (SKIP_DIRS.has(entry.name) || (dir === repoRoot && entry.name === "logs")) return [];
       return testSourcesUnder(new URL(`${entry.name}/`, dir));
     }
     if (!isTestFile(entry.name)) return [];

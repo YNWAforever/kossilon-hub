@@ -144,7 +144,7 @@ describe.skipIf(!databaseUrl)("document safety through the scan queue", () => {
         server.listen(0, "127.0.0.1", resolve);
       });
       try {
-        const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/scan`;
+        const loopback = `http://127.0.0.1:${(server.address() as AddressInfo).port}/scan`;
         const rollback = Error("document safety fixture rollback");
         await expect(
           sqlForTests().begin(async (tx) => {
@@ -152,7 +152,12 @@ describe.skipIf(!databaseUrl)("document safety through the scan queue", () => {
             const jobs = createDocumentScanJobRepository({ sql: tx });
             const storage = createDocumentStorage(createMemoryR2Bucket());
             const scanner = createLiveDocumentScanner({
-              config: { endpoint, apiKey: "fictional-local-scanner" },
+              config: {
+                endpoint: "https://scanner.example.test/scan",
+                apiKey: "fictional-local-scanner",
+              },
+              // Only this test transport can use HTTP. Keep the adapter's actual redirect policy.
+              fetchImpl: (_url, init) => fetch(loopback, init),
               storage,
               timeoutMs: scenario === "timeout" ? 1_000 : 85_000,
             });

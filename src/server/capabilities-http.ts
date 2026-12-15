@@ -1,4 +1,5 @@
 import { authMethodsFor, type AuthMethods } from "../features/auth/auth-methods";
+import { resolveDocumentScannerEndpoint } from "../features/documents/scanner-endpoint";
 import { resolveSecurityHeaderMode } from "./security-headers";
 
 export type SecurityPosture = {
@@ -110,10 +111,15 @@ export function runtimeCapabilities(env: Env): {
         "WOZTELL_CHANNEL_ID",
         "WOZTELL_WEBHOOK_SECRET",
       ]),
-      status("document-scanner", "Document scanner", env, [
-        "DOCUMENT_SCANNER_URL",
-        "DOCUMENT_SCANNER_API_KEY",
-      ]),
+      status(
+        "document-scanner",
+        "Document scanner",
+        {
+          DOCUMENT_SCANNER_URL: resolveDocumentScannerEndpoint(env.DOCUMENT_SCANNER_URL),
+          DOCUMENT_SCANNER_API_KEY: env.DOCUMENT_SCANNER_API_KEY,
+        },
+        ["DOCUMENT_SCANNER_URL", "DOCUMENT_SCANNER_API_KEY"],
+      ),
       {
         id: "scheduler",
         label: "Maintenance scheduler",

@@ -63,6 +63,19 @@ describe("runtime capabilities", () => {
     expect(capabilities.every((capability) => capability.missing.length === 0)).toBe(true);
   });
 
+  it("flags an insecure scanner endpoint without disclosing the address or key", () => {
+    const { capabilities } = runtimeCapabilities({
+      ...FULLY_PROVISIONED,
+      DOCUMENT_SCANNER_URL: "http://scanner.example.test/scan",
+    });
+    expect(capabilities.find((item) => item.id === "document-scanner")).toMatchObject({
+      configured: false,
+      missing: ["DOCUMENT_SCANNER_URL"],
+    });
+    expect(JSON.stringify(capabilities)).not.toMatch(/scanner\.example|must-not-appear/);
+    expect(capabilities.filter((item) => !item.configured)).toHaveLength(1);
+  });
+
   it("names missing bindings without leaking values", () => {
     const { capabilities } = runtimeCapabilities({
       FIRM_ID: "kossilon",

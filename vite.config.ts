@@ -52,6 +52,9 @@ const createConfig = defineConfig({
  * this directory; the test runner was the one place that did not.
  */
 export const WORKTREE_EXCLUDE = "**/.worktrees/**";
+// Hosted rehearsals store copies of the app under logs/. Their DB tests would
+// otherwise run as parallel unit tests against the active checkout's fixtures.
+const REHEARSAL_EXCLUDE = "logs/**";
 
 export async function flattenPlugins(plugins: PluginOption[]): Promise<Plugin[]> {
   const groups = await Promise.all(
@@ -150,6 +153,7 @@ export default async function config(env: ConfigEnv) {
             exclude: [
               ...defaultExclude,
               WORKTREE_EXCLUDE,
+              REHEARSAL_EXCLUDE,
               "**/e2e/**",
               ...DB_INTEGRATION_TEST_FILES,
             ],
@@ -164,7 +168,7 @@ export default async function config(env: ConfigEnv) {
             // paths a worktree copy cannot match — but stated anyway so the
             // property is owned by this project rather than being a side effect
             // of how `include` happens to be spelled.
-            exclude: [...defaultExclude, WORKTREE_EXCLUDE],
+            exclude: [...defaultExclude, WORKTREE_EXCLUDE, REHEARSAL_EXCLUDE],
             fileParallelism: !testDatabaseUrl,
             // fileParallelism alone only serializes these while the root config
             // keeps `isolate: true` and groupOrder 0. Pinning this project to a

@@ -41,6 +41,20 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 describe("createLiveDocumentScanner", () => {
+  it("refuses an insecure scanner endpoint before reading or sending file bytes", () => {
+    const store = storage();
+    const fetchImpl = vi.fn();
+    expect(() =>
+      createLiveDocumentScanner({
+        config: { ...config, endpoint: "http://scanner.example.test/scan" },
+        storage: store,
+        fetchImpl,
+      }),
+    ).toThrow(/HTTPS/);
+    expect(store.get).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("identifies its verdicts as coming from a real provider", () => {
     expect(createLiveDocumentScanner({ config, storage: storage() }).verdictSource).toBe(
       "provider",

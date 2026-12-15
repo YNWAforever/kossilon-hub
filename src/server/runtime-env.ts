@@ -3,6 +3,7 @@ import type { R2Bucket } from "@cloudflare/workers-types";
 // Explicit .ts extension: scripts/validate-firm-runtime.ts loads this module under raw
 // Node ESM, which does not resolve extensionless relative specifiers.
 import { createR2S3Bucket } from "./r2-s3-bucket.ts";
+import { resolveDocumentScannerEndpoint } from "../features/documents/scanner-endpoint.ts";
 
 export type R2BucketLike = Pick<R2Bucket, "delete" | "get" | "head" | "put">;
 
@@ -229,10 +230,10 @@ export type DocumentScannerConfig = { endpoint: string; apiKey: string };
 export function getDocumentScannerConfig(
   env: Record<string, unknown> = defaultRuntimeSource(),
 ): DocumentScannerConfig | null {
-  const endpoint = env.DOCUMENT_SCANNER_URL;
+  const endpoint = resolveDocumentScannerEndpoint(env.DOCUMENT_SCANNER_URL);
   const apiKey = env.DOCUMENT_SCANNER_API_KEY;
-  if (!hasText(endpoint) || !hasText(apiKey)) return null;
-  return { endpoint: endpoint.trim(), apiKey: apiKey.trim() };
+  if (!endpoint || !hasText(apiKey)) return null;
+  return { endpoint, apiKey: apiKey.trim() };
 }
 
 export type DocumentAiConfig = { endpoint: string; apiKey: string };
