@@ -159,8 +159,10 @@ jobs:
           npm run test:admin
           npm run test:admin:browser
 
-      - name: Check guarded hosted rehearsal contracts offline
-        run: npm run test:hosted-rehearsal
+      - name: Check guarded hosted rehearsal and scanner contracts offline
+        run: |
+          npm run test:hosted-rehearsal
+          npm run test:hosted-scanner
 
       # The scheduled handler only reaches the Worker through a nitro plugin, and
       # nothing but a real build proves the hook actually lands in the output.

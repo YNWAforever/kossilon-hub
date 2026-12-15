@@ -12,6 +12,7 @@
     "test:admin:postgres": "node --experimental-strip-types --test tools/firm-admin/postgres.check.ts && node --experimental-strip-types tools/firm-admin/browser.check.ts --postgres",
     "test:admin:backup-postgres": "node --experimental-strip-types --test tools/firm-admin/backup-postgres.check.ts",
     "test:hosted-rehearsal": "tsc --noEmit -p tools/hosted-rehearsal/tsconfig.json && tsc --noEmit -p tools/hosted-rehearsal/e6/tsconfig.json && node --experimental-strip-types --test tools/hosted-rehearsal/hosted-rehearsal.check.ts tools/hosted-rehearsal/providers-cli.check.ts tools/hosted-rehearsal/lease.check.ts tools/hosted-rehearsal/e5f/contracts.check.ts tools/hosted-rehearsal/e6/workflow.check.ts",
+    "test:hosted-scanner": "tsc --noEmit -p tools/hosted-scanner/tsconfig.json && node --experimental-strip-types --test tools/hosted-scanner/handler.check.ts",
     "build": "vite build",
     "build:demo": "node --experimental-strip-types scripts/verify-demo-build.ts && vite build",
     "build:dev": "vite build --mode development",
