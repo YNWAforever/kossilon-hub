@@ -49,6 +49,12 @@ async function withFixture(
           '2026-12-16T00:00:00Z'::timestamptz + (${hours} * interval '1 hour'),'Chan','confirmed'
         )`;
       }
+      // CI reuses a seeded database. Neutralize pre-existing fixture backlog
+      // inside this rolled-back transaction so the score starts from a clean
+      // safety baseline.
+      await tx`update annual_return_cases
+        set current_status='Completed',completed_at=clock_timestamp()
+        where filing_due_date < '2026-12-16' and completed_at is null`;
       await run({
         tx,
         admin: {
