@@ -26,28 +26,34 @@ const branch = "br-trust-89";
 function digest(data: string) {
   return createHash("sha256").update(data).digest("hex");
 }
-async function fixture(run: (tx: postgres.TransactionSql, scope: string) => Promise<void>) {
+async function fixture(
+  run: (tx: postgres.TransactionSql, scope: string, branchName: string) => Promise<void>,
+) {
   const discard = new Error("rollback trust test");
   try {
     await sql!.begin(async (tx) => {
       const [row] =
         await tx`select current_database() as name,to_regclass('public.trust_workspace') is not null as installed`;
       expect(row.installed).toBe(true);
-      await tx`select set_config('neon.branch_id',${branch},true)`;
+      const [origin] = await tx`select current_setting('neon.branch_id',true) as branch`;
+      // Real Neon branches expose a read-only identity. Only local PostgreSQL
+      // needs a transaction-local stand-in for that setting.
+      const branchName = origin.branch || branch;
+      if (!origin.branch) await tx`select set_config('neon.branch_id',${branchName},true)`;
       const scope = digest(
         JSON.stringify([
           runtime.id,
           runtime.environment,
           runtime.firm,
           row.name,
-          branch,
+          branchName,
           runtime.account,
           runtime.bucket,
           runtime.issuer,
         ]),
       );
       await tx`insert into trust_workspace(id,scope_sha256,capture_hours,restore_hours) values(${runtime.id},${scope},12,72)`;
-      await run(tx, scope);
+      await run(tx, scope, branchName);
       throw discard;
     });
   } catch (error) {
@@ -56,7 +62,7 @@ async function fixture(run: (tx: postgres.TransactionSql, scope: string) => Prom
 }
 describe.skipIf(!sql)("isolated workspace controls", () => {
   it("refuses missing, foreign and replayed evidence and keeps both restore results bound to one capture", async () => {
-    await fixture(async (tx, scope) => {
+    await fixture(async (tx, scope, branchName) => {
       const { storeRecovery, readRecovery } = await import("./recovery-repository");
       const now = Date.now();
       const time = (seconds: number) => new Date(now + seconds * 1000).toISOString();
@@ -87,6 +93,24 @@ describe.skipIf(!sql)("isolated workspace controls", () => {
         storageSha256: capture.storageSha256,
         objects: 4,
       } as const;
+      const wrongEndpoint = "https://br-other.storage.c-5.ap-southeast-1.aws.neon.tech";
+      const [database] = await tx`select current_database() as name`;
+      const wrongScope = digest(
+        JSON.stringify([
+          runtime.id,
+          runtime.environment,
+          runtime.firm,
+          database.name,
+          branchName,
+          wrongEndpoint,
+          runtime.bucket,
+          runtime.issuer,
+        ]),
+      );
+      const { boundWorkspace } = await import("./workspace");
+      await tx`update trust_workspace set scope_sha256=${wrongScope}`;
+      expect(await boundWorkspace(tx, { ...runtime, account: wrongEndpoint }, false)).toBeNull();
+      await tx`update trust_workspace set scope_sha256=${scope}`;
       expect(await readRecovery(tx, runtime)).toEqual({
         capture: null,
         restore: null,
@@ -192,9 +216,11 @@ describe.skipIf(!sql)("isolated workspace controls", () => {
           await storeRecovery(tx, other, { ...capture, id: randomUUID(), observedAt: time(-1) }),
         ).toBe(false);
       }
-      await tx`select set_config('neon.branch_id','br-other',true)`;
-      expect(await readRecovery(tx, runtime)).toBeNull();
-      await tx`select set_config('neon.branch_id',${branch},true)`;
+      if (branchName === branch) {
+        await tx`select set_config('neon.branch_id','br-other',true)`;
+        expect(await readRecovery(tx, runtime)).toBeNull();
+        await tx`select set_config('neon.branch_id',${branch},true)`;
+      }
       await tx`delete from schema_migrations where id='0089_tenant_trust.sql'`;
       expect(await readRecovery(tx, runtime)).toBeNull();
     });
@@ -334,10 +360,10 @@ describe.skipIf(!sql)("isolated workspace controls", () => {
     });
   });
   it("rejects even an enrolled Neon storage endpoint that belongs to another branch", async () => {
-    await fixture(async (tx) => {
+    await fixture(async (tx, _scope, branchName) => {
       const { boundWorkspace } = await import("./workspace");
       const [row] = await tx`select current_database() as name`;
-      for (const selected of ["br-other", branch]) {
+      for (const selected of ["br-other", branchName]) {
         const account = `https://${selected}.storage.c-5.ap-southeast-1.aws.neon.tech`;
         const scope = digest(
           JSON.stringify([
@@ -345,7 +371,7 @@ describe.skipIf(!sql)("isolated workspace controls", () => {
             runtime.environment,
             runtime.firm,
             row.name,
-            branch,
+            branchName,
             account,
             runtime.bucket,
             runtime.issuer,
@@ -353,7 +379,7 @@ describe.skipIf(!sql)("isolated workspace controls", () => {
         );
         await tx`update trust_workspace set scope_sha256=${scope}`;
         const bound = await boundWorkspace(tx, { ...runtime, account }, false);
-        expect(bound?.scope ?? null).toBe(selected === branch ? scope : null);
+        expect(bound?.scope ?? null).toBe(selected === branchName ? scope : null);
       }
     });
   });
