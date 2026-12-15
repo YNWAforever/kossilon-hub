@@ -28,7 +28,10 @@ export function systemRunner(): CommandRunner {
     const npmRoot = join(process.env.APPDATA ?? "", "npm", "node_modules");
     if (command === "vercel")
       return {
-        executable: process.execPath,
+        executable:
+          process.release.name === "node" && !("bun" in process.versions)
+            ? process.execPath
+            : "node",
         args: [join(npmRoot, "vercel", "dist", "vc.js"), ...args],
       };
     if (command === "neonctl")
