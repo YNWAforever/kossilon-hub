@@ -1074,10 +1074,11 @@ export function createDocumentRepository(
           {
             id: string;
             declared_checksum_sha256: string | null;
+            declared_byte_size: string | number | null;
             verified_checksum_sha256: string | null;
           }[]
         >`
-          select id,declared_checksum_sha256,verified_checksum_sha256 from document_versions
+          select id,declared_checksum_sha256,declared_byte_size,verified_checksum_sha256 from document_versions
           where intent_id=${intentId} and document_id=${identity.document_id} and superseded_by_version_id is null for update`;
         if (!version || (options.expectedVersionId && options.expectedVersionId !== version.id))
           throw new DocumentVersionConflictError("Document version changed or was superseded.");
@@ -1107,9 +1108,14 @@ export function createDocumentRepository(
         const bound =
           result.status === "clean" &&
           options.verdictSource === "provider" &&
+          result.documentVersionId === version.id &&
+          result.providerReference.trim().length > 0 &&
           result.verifiedChecksum === intent.checksum_sha256 &&
           result.verifiedByteSize === Number(intent.expected_size_bytes) &&
+          result.verifiedByteSize === Number(version.declared_byte_size) &&
           Number(intent.expected_size_bytes) > 0;
+        if (result.status === "clean" && options.verdictSource === "provider" && !bound)
+          throw new Error("Provider clean verdict must identify the exact version and bytes.");
         // A verdict is only about the content it was computed over. If the intent
         // now carries a different checksum, this result is a late answer about
         // superseded bytes: it stays as job history and is never applied as the

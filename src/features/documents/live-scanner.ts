@@ -153,6 +153,7 @@ export function createLiveDocumentScanner(
         try {
           response = await fetchImpl(options.config.endpoint, {
             method: "POST",
+            redirect: "error",
             headers: {
               authorization: `Bearer ${options.config.apiKey}`,
               "content-type": "application/octet-stream",

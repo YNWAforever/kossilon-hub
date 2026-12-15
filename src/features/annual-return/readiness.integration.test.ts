@@ -65,6 +65,7 @@ describe.skipIf(!url)("actual Postgres current readiness gates", () => {
               providerReference: "synthetic-local",
               verifiedChecksum: "a".repeat(64),
               verifiedByteSize: 4,
+              documentVersionId: document.currentVersionId!,
             },
             { verdictSource: "provider" },
           );

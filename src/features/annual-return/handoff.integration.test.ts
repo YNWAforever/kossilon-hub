@@ -65,6 +65,7 @@ async function seedFixture(tx: import("postgres").TransactionSql) {
         providerReference: "synthetic-local-only",
         verifiedChecksum: "a".repeat(64),
         verifiedByteSize: 4,
+        documentVersionId: doc.currentVersionId!,
       },
       { verdictSource: "provider" },
     );

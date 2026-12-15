@@ -38,3 +38,15 @@ Keep additive columns, identities and history. Pause claims/uploads that depend 
 ## Pre-pilot blocker
 
 Malware-scanner readiness remains blocked until the separately approved provider validation flow is available. Local deterministic scanning and private-storage behavior can be verified offline; the dry-run verifier does not upload documents, call a scanner, or mutate R2.
+
+## Automated document-safety rehearsal
+
+On disposable migrated and seeded PostgreSQL, run:
+
+```powershell
+npm run test -- --project db src/features/documents/repository.integration.test.ts -t "document safety through the scan queue"
+```
+
+The suite uses generated PNG fixtures, an in-memory private store and a loopback scanner endpoint. It exercises the real scan worker, database transitions and the staff download guard. It checks that timeouts, unavailable or malformed responses and redirects leave uploads quarantined, a rejection retains the object while denying downloads, and a clean result enables only the verified version with unchanged bytes. The repository also requires provider-clean evidence to name the version and match its declared checksum and byte count. The scanner request refuses redirects before forwarding bytes.
+
+CI uses a deterministic verifier behind the loopback endpoint. For a separate local rehearsal with ClamAV, set `KOSSILON_TEST_CLAMAV_IMAGE` to the SHA-256 image ID of a locally reviewed official ClamAV image with bundled signatures. The optional runner starts that image with networking disabled and sends only generated fixture bytes over standard input. A custom test signature matches an inert marker, so the detection path exercises the engine without actual malware. Record the image ID and engine version with the result. Hosted service approval and deployed provider validation remain pending.

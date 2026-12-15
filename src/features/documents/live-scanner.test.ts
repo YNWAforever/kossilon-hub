@@ -67,7 +67,21 @@ describe("createLiveDocumentScanner", () => {
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(config.endpoint);
     expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("error");
     expect(new Uint8Array(init.body as ArrayBuffer)).toEqual(CONTENT);
+  });
+
+  it("refuses a redirect response from the configured scanner", async () => {
+    const scanner = createLiveDocumentScanner({
+      config,
+      storage: storage(),
+      fetchImpl: vi.fn(async () => Response.redirect("https://other.example/scan", 307)),
+    });
+    await expect(scanner.scan(input)).resolves.toEqual({
+      status: "failed",
+      retryable: false,
+      errorCode: "http-307",
+    });
   });
 
   it("refuses a scan without an exact document version", async () => {
