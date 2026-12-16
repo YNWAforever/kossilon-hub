@@ -20,9 +20,9 @@ const key = "re_fixture_staging_send_only_key_1234567890";
 const env = {
   KOSSILON_LIVE_EMAIL_STAGE: "internal",
   KOSSILON_LIVE_EMAIL_API_KEY: key,
-  KOSSILON_LIVE_EMAIL_FROM: "noreply@fimmick.com",
-  KOSSILON_LIVE_EMAIL_RECIPIENTS: " Internal.One@fimmick.com,internal.two@fimmick.com ",
-  KOSSILON_LIVE_EMAIL_REPLY_TO: "internal.one@fimmick.com",
+  KOSSILON_LIVE_EMAIL_FROM: "noreply@example.test",
+  KOSSILON_LIVE_EMAIL_RECIPIENTS: " Internal.One@example.test,internal.two@example.test ",
+  KOSSILON_LIVE_EMAIL_REPLY_TO: "internal.one@example.test",
 };
 
 describe("private internal live-email configuration", () => {
@@ -50,29 +50,32 @@ describe("private internal live-email configuration", () => {
     if (!parsed.configured) throw new Error("Expected configured provider");
     expect(parsed.config).toMatchObject({
       provider: "resend",
-      fromAddress: "noreply@fimmick.com",
-      replyTo: "internal.one@fimmick.com",
-      recipients: ["internal.one@fimmick.com", "internal.two@fimmick.com"],
+      fromAddress: "noreply@example.test",
+      replyTo: "internal.one@example.test",
+      recipients: ["internal.one@example.test", "internal.two@example.test"],
     });
     expect(liveEmailFingerprint(parsed.config)).toMatch(/^[a-f0-9]{64}$/);
     expect(liveEmailFingerprint({ ...parsed.config, apiKey: `${key}_other` })).not.toBe(
       liveEmailFingerprint(parsed.config),
     );
-    expect(liveEmailFingerprint({ ...parsed.config, fromAddress: "ops@fimmick.com" })).not.toBe(
+    expect(liveEmailFingerprint({ ...parsed.config, fromAddress: "ops@example.test" })).not.toBe(
       liveEmailFingerprint(parsed.config),
     );
+    expect(
+      liveEmailFingerprint({ ...parsed.config, replyTo: "internal.two@example.test" }),
+    ).not.toBe(parsed.config.fingerprint);
   });
 
   it("refuses mock recipients, real-address ambiguity, excess recipients and external reply-to", () => {
     for (const invalid of [
       { KOSSILON_LIVE_EMAIL_RECIPIENTS: "person@example.invalid" },
       { KOSSILON_LIVE_EMAIL_RECIPIENTS: "not-an-address" },
-      { KOSSILON_LIVE_EMAIL_FROM: "Kossilon <noreply@fimmick.com>" },
-      { KOSSILON_LIVE_EMAIL_REPLY_TO: "replies@fimmick.com" },
+      { KOSSILON_LIVE_EMAIL_FROM: "Kossilon <noreply@example.test>" },
+      { KOSSILON_LIVE_EMAIL_REPLY_TO: "replies@example.test" },
       {
         KOSSILON_LIVE_EMAIL_RECIPIENTS: Array.from(
           { length: 6 },
-          (_, i) => `p${i}@fimmick.com`,
+          (_, i) => `p${i}@example.test`,
         ).join(","),
       },
     ]) {
@@ -96,9 +99,9 @@ describe("private internal live-email configuration", () => {
     expect(readiness).toMatchObject({
       configured: true,
       provider: "resend",
-      fromAddress: "noreply@fimmick.com",
-      replyTo: "internal.one@fimmick.com",
-      recipients: ["internal.one@fimmick.com", "internal.two@fimmick.com"],
+      fromAddress: "noreply@example.test",
+      replyTo: "internal.one@example.test",
+      recipients: ["internal.one@example.test", "internal.two@example.test"],
     });
     expect(JSON.stringify(readiness)).not.toContain(key);
   });
@@ -106,9 +109,9 @@ describe("private internal live-email configuration", () => {
   it("treats the existing messaging emergency pause as disabling the live lane", () => {
     vi.stubEnv("KOSSILON_LIVE_EMAIL_STAGE", "internal");
     vi.stubEnv("KOSSILON_LIVE_EMAIL_API_KEY", key);
-    vi.stubEnv("KOSSILON_LIVE_EMAIL_FROM", "noreply@fimmick.com");
-    vi.stubEnv("KOSSILON_LIVE_EMAIL_RECIPIENTS", "internal.one@fimmick.com");
-    vi.stubEnv("KOSSILON_LIVE_EMAIL_REPLY_TO", "internal.one@fimmick.com");
+    vi.stubEnv("KOSSILON_LIVE_EMAIL_FROM", "noreply@example.test");
+    vi.stubEnv("KOSSILON_LIVE_EMAIL_RECIPIENTS", "internal.one@example.test");
+    vi.stubEnv("KOSSILON_LIVE_EMAIL_REPLY_TO", "internal.one@example.test");
     vi.stubEnv("KOSSILON_OPERATING_PROFILE", "email-first-pilot");
     vi.stubEnv("KOSSILON_PAUSE_CLIENT_MESSAGING", "1");
     try {
@@ -139,7 +142,7 @@ describe("internal readiness email contract", () => {
       {
         messageId: "10000000-0000-4000-8000-000000000001",
         approvalId: "20000000-0000-4000-8000-000000000002",
-        recipient: "internal.two@fimmick.com",
+        recipient: "internal.two@example.test",
         idempotencyKey: "pilot-live-readiness/v1:20000000-0000-4000-8000-000000000002",
       },
       fetcher as unknown as typeof fetch,
@@ -149,6 +152,7 @@ describe("internal readiness email contract", () => {
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.resend.com/emails");
     expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("error");
     const headers = new Headers(init.headers);
     expect(headers.get("authorization")).toBe(`Bearer ${key}`);
     expect(headers.get("idempotency-key")).toBe(
@@ -156,17 +160,41 @@ describe("internal readiness email contract", () => {
     );
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(body).toMatchObject({
-      from: "noreply@fimmick.com",
-      to: ["internal.two@fimmick.com"],
-      reply_to: "internal.one@fimmick.com",
+      from: "noreply@example.test",
+      to: ["internal.two@example.test"],
+      reply_to: "internal.one@example.test",
       subject: `[${PRODUCT_NAME}] Internal live-email readiness check`,
     });
     expect(body).not.toHaveProperty("cc");
     expect(body).not.toHaveProperty("bcc");
     expect(body).not.toHaveProperty("attachments");
     expect(String(body.text)).toContain("10000000-0000-4000-8000-000000000001");
-    expect(String(body.text)).not.toContain("internal.two@fimmick.com");
+    expect(String(body.text)).not.toContain("internal.two@example.test");
     expect(JSON.stringify(result)).not.toContain(key);
+  });
+
+  it("refuses an unlisted destination at the transport boundary without contacting Resend", async () => {
+    const parsed = parseLiveEmailProvider(env);
+    if (!parsed.configured) throw new Error("Expected configured provider");
+    const fetcher = vi.fn(async () => Response.json({ id: "unexpected" }));
+    const message = {
+      messageId: "message-1",
+      approvalId: "approval-1",
+      recipient: "outside@example.test",
+      idempotencyKey: "pilot-live-readiness/v1:approval-1",
+    };
+    for (const [config, destination] of [
+      [parsed.config, message.recipient],
+      [{ ...parsed.config, replyTo: message.recipient }, parsed.config.recipients[0]],
+    ] as const) {
+      expect(
+        await sendLiveReadinessEmail(config, { ...message, recipient: destination }, fetcher),
+      ).toMatchObject({
+        kind: "rejected",
+        code: "address_not_approved",
+      });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("returns safe uncertain or failed outcomes without retry or raw provider output", async () => {
@@ -175,7 +203,7 @@ describe("internal readiness email contract", () => {
     const message = {
       messageId: "message-1",
       approvalId: "approval-1",
-      recipient: "internal.one@fimmick.com",
+      recipient: "internal.one@example.test",
       idempotencyKey: "pilot-live-readiness/v1:approval-1",
     };
     const timeout = vi.fn(async () => {
@@ -200,6 +228,17 @@ describe("internal readiness email contract", () => {
     expect(
       await sendLiveReadinessEmail(parsed.config, message, malformed as unknown as typeof fetch),
     ).toEqual({ kind: "uncertain", code: "missing_provider_id" });
+    for (const response of [
+      Response.json({ id: "x".repeat(201) }),
+      Response.json({ id: ".." }),
+      new Response(null, { status: 503 }),
+    ]) {
+      const fetcher = vi.fn(async () => response);
+      expect(await sendLiveReadinessEmail(parsed.config, message, fetcher)).toMatchObject({
+        kind: "uncertain",
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
   });
 });
 
@@ -233,8 +272,23 @@ describe("provider delivery reconciliation", () => {
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.resend.com/emails/email%2Fprovider%20id");
     expect(init.method).toBe("GET");
+    expect(init.redirect).toBe("error");
     expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${key}`);
   });
+
+  it.each([undefined, "another-id"])(
+    "ignores a status for a missing or mismatched receipt %s",
+    async (id) => {
+      const parsed = parseLiveEmailProvider(env);
+      if (!parsed.configured) throw new Error("Expected configured provider");
+      const fetcher = vi.fn(async () => Response.json({ id, last_event: "bounced" }));
+      expect(await fetchLiveEmailProviderStatus(parsed.config, "expected-id", fetcher)).toEqual({
+        kind: "unavailable",
+        code: "provider_id_mismatch",
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("fails closed on provider error, timeout or unknown provider state", async () => {
     const parsed = parseLiveEmailProvider(env);

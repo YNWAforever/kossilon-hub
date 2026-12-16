@@ -188,7 +188,7 @@ export function PilotLiveEmailPanel() {
         <div className="rounded-md border p-3">
           <dt className="text-xs text-muted-foreground">回覆處理</dt>
           <dd className="font-medium break-all">
-            {ready ? `${readiness.replyTo}（外部內部信箱，不匯入系統）` : "未綁定"}
+            {ready ? `${readiness.replyTo}（回覆只送到內部信箱）` : "未綁定"}
           </dd>
         </div>
         <div className="rounded-md border p-3">
@@ -209,6 +209,23 @@ export function PilotLiveEmailPanel() {
           供應商金鑰與內部地址只由受保護的部署設定提供，請勿在此頁或聊天貼上。
         </p>
       )}
+
+      {owners.length === 0 ? (
+        <p className="rounded-md bg-muted p-3 text-xs leading-5">
+          批准內部測試需要另一名有效職員擔任負責人。目前沒有符合條件的職員。
+        </p>
+      ) : null}
+
+      {!ready && approval && !approval.revokedAt && !approval.consumedAt ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={pending}
+          onClick={() => void run({ action: "revoke", id: approval.id })}
+        >
+          撤銷內部批准
+        </Button>
+      ) : null}
 
       {message ? (
         <p
@@ -280,47 +297,49 @@ export function PilotLiveEmailPanel() {
             ) : (
               <p className="text-muted-foreground">尚未有內部測試批准。</p>
             )}
-            <form
-              className="space-y-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void approve(event.currentTarget);
-              }}
-            >
-              <label className="block">
-                內部收件人
-                <Select name="recipient" required defaultValue="">
-                  <option value="" disabled>
-                    選擇已核准內部地址
-                  </option>
-                  {readiness.recipients.map((recipient) => (
-                    <option key={recipient} value={recipient}>
-                      {recipient}
+            {owners.length > 0 ? (
+              <form
+                className="space-y-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void approve(event.currentTarget);
+                }}
+              >
+                <label className="block">
+                  內部收件人
+                  <Select name="recipient" required defaultValue="">
+                    <option value="" disabled>
+                      選擇已核准內部地址
                     </option>
-                  ))}
-                </Select>
-              </label>
-              <label className="block">
-                負責職員
-                <Select name="owner" required defaultValue="">
-                  <option value="" disabled>
-                    選擇另一名有效職員
-                  </option>
-                  {owners.map((person) => (
-                    <option key={person.id} value={person.id}>
-                      {person.name}
+                    {readiness.recipients.map((recipient) => (
+                      <option key={recipient} value={recipient}>
+                        {recipient}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                <label className="block">
+                  負責職員
+                  <Select name="owner" required defaultValue="">
+                    <option value="" disabled>
+                      選擇另一名有效職員
                     </option>
-                  ))}
-                </Select>
-              </label>
-              <label className="block">
-                有效時數
-                <Input name="hours" type="number" min={1} max={24} defaultValue={1} required />
-              </label>
-              <Button type="submit" size="sm" variant="outline" disabled={pending}>
-                {approval && !approval.revokedAt ? "撤銷舊批准並批准內部測試" : "批准內部測試"}
-              </Button>
-            </form>
+                    {owners.map((person) => (
+                      <option key={person.id} value={person.id}>
+                        {person.name}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                <label className="block">
+                  有效時數
+                  <Input name="hours" type="number" min={1} max={24} defaultValue={1} required />
+                </label>
+                <Button type="submit" size="sm" variant="outline" disabled={pending}>
+                  {approval && !approval.revokedAt ? "撤銷舊批准並批准內部測試" : "批准內部測試"}
+                </Button>
+              </form>
+            ) : null}
           </div>
 
           <div className="space-y-3">

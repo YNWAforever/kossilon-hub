@@ -11,14 +11,14 @@ afterEach(() => {
   cleanup();
   vi.resetAllMocks();
 });
-const recipients = ["internal.one@fimmick.com", "internal.two@fimmick.com"];
+const recipients = ["internal.one@example.test", "internal.two@example.test"];
 const baseState = {
   readiness: {
     configured: true,
     reason: "approved-internal-only",
     provider: "resend",
     stage: "internal",
-    fromAddress: "noreply@fimmick.com",
+    fromAddress: "noreply@example.test",
     replyTo: recipients[0],
     recipients,
     fingerprint: "a".repeat(64),
@@ -63,7 +63,9 @@ describe("internal live-email panel", () => {
   it("approves only a selected deployment-allowlisted recipient and another staff owner", async () => {
     panel();
     await screen.findByRole("region", { name: "內部實郵準備" });
-    expect(screen.getByText(/internal\.one@fimmick\.com、internal\.two@fimmick\.com/)).toBeTruthy();
+    expect(
+      screen.getByText(/internal\.one@example\.test、internal\.two@example\.test/),
+    ).toBeTruthy();
     fireEvent.change(screen.getByLabelText("內部收件人"), { target: { value: recipients[1] } });
     fireEvent.change(screen.getByLabelText("負責職員"), {
       target: { value: baseState.owners[0].id },
@@ -81,6 +83,30 @@ describe("internal live-email panel", () => {
       },
     });
   });
+  it("explains the missing second owner before approval even with the provider disabled", async () => {
+    panel({ ...baseState, owners: [], readiness: { configured: false, reason: "disabled" } });
+    expect(await screen.findByText(/需要另一名有效職員/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /批准內部測試|發送內部測試/ })).toBeNull();
+  });
+  it("hides the approval form until a second eligible owner exists", async () => {
+    panel({ ...baseState, owners: [] });
+    expect(await screen.findByText(/需要另一名有效職員/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /批准內部測試/ })).toBeNull();
+    expect(screen.queryByLabelText("負責職員")).toBeNull();
+  });
+  it("lets an admin revoke a pending approval while messaging is paused", async () => {
+    panel({
+      ...baseState,
+      readiness: { configured: false, reason: "profile-locked" },
+      approval: { id: "still-open", revokedAt: null, consumedAt: null, canSend: false },
+    });
+    api.changePilotLiveEmail.mockResolvedValue({ ok: true, outcome: "revoked" });
+    fireEvent.click(await screen.findByRole("button", { name: "撤銷內部批准" }));
+    expect(api.changePilotLiveEmail).toHaveBeenCalledWith({
+      data: { action: "revoke", id: "still-open" },
+    });
+    expect(screen.queryByRole("button", { name: /批准內部測試|發送內部測試/ })).toBeNull();
+  });
   it("sends only an approved one-use internal test and reconciles the provider receipt", async () => {
     const state = {
       ...baseState,
@@ -88,7 +114,7 @@ describe("internal live-email panel", () => {
         id: "22222222-2222-4222-8222-222222222222",
         recipient: recipients[1],
         provider: "resend",
-        fromAddress: "noreply@fimmick.com",
+        fromAddress: "noreply@example.test",
         owner: "Example Owner",
         approver: "Example Admin",
         approvedAt: "2026-12-16T12:00:00.000Z",
@@ -122,7 +148,7 @@ describe("internal live-email panel", () => {
         id: "a",
         recipient: recipients[1],
         provider: "resend",
-        fromAddress: "noreply@fimmick.com",
+        fromAddress: "noreply@example.test",
         owner: "Example Owner",
         approver: "Example Admin",
         approvedAt: "2026-12-16T12:00:00.000Z",
@@ -168,7 +194,7 @@ describe("internal live-email panel", () => {
         id: "a",
         recipient: recipients[1],
         provider: "resend",
-        fromAddress: "noreply@fimmick.com",
+        fromAddress: "noreply@example.test",
         owner: "Example Owner",
         approver: "Example Admin",
         approvedAt: "2026-12-16T12:00:00.000Z",

@@ -20,9 +20,9 @@ afterEach(() => {
 
 const providerKey = "re_g2_integration_fixture_key_1234567890";
 const recipients = [
-  "internal.one@fimmick.com",
-  "internal.two@fimmick.com",
-  "internal.three@fimmick.com",
+  "internal.one@example.test",
+  "internal.two@example.test",
+  "internal.three@example.test",
 ];
 
 type Fixture = { tx: TransactionSql; admin: AuthenticatedActor; ownerId: string; teamId: string };
@@ -79,7 +79,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
         KOSSILON_OPERATING_PROFILE: "email-first-pilot",
         KOSSILON_LIVE_EMAIL_STAGE: "internal",
         KOSSILON_LIVE_EMAIL_API_KEY: providerKey,
-        KOSSILON_LIVE_EMAIL_FROM: "noreply@fimmick.com",
+        KOSSILON_LIVE_EMAIL_FROM: "noreply@example.test",
         KOSSILON_LIVE_EMAIL_RECIPIENTS: recipients.join(","),
         KOSSILON_LIVE_EMAIL_REPLY_TO: recipients[0],
         DOCUMENTS_BUCKET: undefined,
@@ -125,7 +125,7 @@ function providerFetch(statusById: Map<string, string>) {
       expect(body.to).toHaveLength(1);
       expect(recipients).toContain(body.to[0]);
       expect(body.reply_to).toBe(recipients[0]);
-      expect(body.from).toBe("noreply@fimmick.com");
+      expect(body.from).toBe("noreply@example.test");
       const id = `resend_internal_${posts}`;
       statusById.set(id, "sent");
       return Response.json({ id });
@@ -151,7 +151,7 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
       expect(initial.readiness).toMatchObject({
         configured: true,
         provider: "resend",
-        fromAddress: "noreply@fimmick.com",
+        fromAddress: "noreply@example.test",
         replyTo: recipients[0],
         recipients,
       });
@@ -168,7 +168,7 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
       });
 
       for (const invalid of [
-        { ownerUserId: ownerId, recipient: "stranger@fimmick.com", expiresInHours: 1 },
+        { ownerUserId: ownerId, recipient: "stranger@example.test", expiresInHours: 1 },
         { ownerUserId: ownerId, recipient: "client@example.invalid", expiresInHours: 1 },
         { ownerUserId: admin.userId!, recipient: recipients[1], expiresInHours: 1 },
         { ownerUserId: ownerId, recipient: recipients[1], expiresInHours: 25 },
@@ -216,6 +216,19 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
         }),
       ]);
       expect(accepted.quota).toMatchObject({ used: 1, remaining: LIVE_EMAIL_MAX_PER_24_HOURS - 1 });
+
+      const mismatch = createPilotLiveEmailRepository({
+        sql: tx,
+        fetchImpl: vi.fn(async () => Response.json({ id: "another-id", last_event: "bounced" })),
+      });
+      expect(await mismatch.reconcile(admin, accepted.messages[0].id)).toMatchObject({
+        outcome: "unavailable",
+        errorCode: "provider_id_mismatch",
+        changed: false,
+      });
+      const unchanged = await repo.status(admin);
+      expect(unchanged.messages[0].status).toBe("accepted");
+      expect(unchanged.suppressions).toEqual([]);
 
       providerStatus.set("resend_internal_1", "delivered");
       expect(await repo.reconcile(admin, accepted.messages[0].id)).toMatchObject({
@@ -384,7 +397,7 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
     });
   });
 
-  it("invalidates approvals on owner revision or provider key drift before any provider call", async () => {
+  it("invalidates approvals on owner revision, reply-to or provider key drift before any provider call", async () => {
     await withFixture(async ({ tx, admin, ownerId }) => {
       const fetcher = vi.fn(async () =>
         Response.json({ id: "must-not-be-called" }),
@@ -405,6 +418,14 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
       expect(fetcher).not.toHaveBeenCalled();
 
       await tx`update staff_profiles set access_revision=access_revision-1 where user_id=${ownerId}`;
+      vi.stubEnv("KOSSILON_LIVE_EMAIL_REPLY_TO", recipients[2]);
+      expect((await repo.status(admin)).approval).toMatchObject({
+        state: "inactive",
+        canSend: false,
+      });
+      await expect(repo.send(admin, approval.id)).rejects.toThrow();
+      expect(fetcher).not.toHaveBeenCalled();
+      vi.stubEnv("KOSSILON_LIVE_EMAIL_REPLY_TO", recipients[0]);
       vi.stubEnv("KOSSILON_LIVE_EMAIL_API_KEY", "re_g2_rotated_key_1234567890abcdef");
       expect((await repo.status(admin)).approval).toMatchObject({
         state: "inactive",

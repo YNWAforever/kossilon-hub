@@ -66,9 +66,20 @@ function parsedAddress(value: string | undefined): LiveEmailAddress | null {
   return parsed.success ? parsed.data : null;
 }
 
-export function liveEmailFingerprint(input: { apiKey: string; fromAddress: string }): string {
+export function liveEmailFingerprint(input: {
+  apiKey: string;
+  fromAddress: string;
+  replyTo: string;
+}): string {
   return createHash("sha256")
-    .update(`pilot-live-email:resend:${input.fromAddress.trim().toLowerCase()}:${input.apiKey}`)
+    .update(
+      JSON.stringify([
+        "pilot-live-email:resend:v2",
+        input.fromAddress.trim().toLowerCase(),
+        input.replyTo.trim().toLowerCase(),
+        input.apiKey,
+      ]),
+    )
     .digest("hex");
 }
 
@@ -108,7 +119,7 @@ export function parseLiveEmailProvider(
       fromAddress,
       replyTo,
       recipients,
-      fingerprint: liveEmailFingerprint({ apiKey, fromAddress }),
+      fingerprint: liveEmailFingerprint({ apiKey, fromAddress, replyTo }),
     },
   };
 }
