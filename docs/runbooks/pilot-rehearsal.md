@@ -1,5 +1,7 @@
 # F4B protected rehearsal
 
+For the separate G2 internal live-email readiness lane, see [pilot-live-email.md](./pilot-live-email.md). G2 does not widen F4B simulation or customer notification delivery.
+
 Use a protected, cron-free preview, preverified fictional staff identities and `.invalid` addresses. Omit live delivery credentials. Keep all automatic reminders paused. Leave production and client contacts untouched.
 
 The server requires `VERCEL_ENV=preview`, `KOSSILON_OPERATING_PROFILE=email-first-pilot` and a workspace enrolled under [workspace controls](./workspace-controls.md). It checks the database, branch, firm, authentication issuer and storage scope. A missing or mismatched binding or missing migration `0093_pilot_activation_controls.sql` blocks the new controls.

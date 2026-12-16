@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/page-header";
 import { ClientRequestPanel } from "@/features/pilot/client-request-panel";
 import { PilotScorecardPanel } from "@/features/pilot/scorecard-panel";
 import { PilotControlsPanel } from "@/features/pilot/controls-panel";
+import { PilotLiveEmailPanel } from "@/features/pilot/live-email-panel";
 import { pageTitle } from "@/lib/page-title";
 
 export const Route = createFileRoute("/pilot")({
@@ -39,6 +40,7 @@ function PilotRoute() {
             </p>
           </section>
           <PilotControlsPanel />
+          <PilotLiveEmailPanel />
           <PilotScorecardPanel />
           <ClientRequestPanel />
         </>
