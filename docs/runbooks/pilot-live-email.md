@@ -72,3 +72,43 @@ A real staging-only Resend credential and the operator's approved internal addre
 7. post-run revocation, secret removal if temporary, and restored protection
 
 Do not claim the live-delivery step from mocked tests alone.
+
+## G2B controlled internal delivery
+
+G2B is one supervised internal delivery exercise. It is not the first client reminder. Keep `EMAIL_FIRST_PILOT_PROFILE` and `KOSSILON_PAUSE_AUTOMATIC_REMINDERS=1` throughout. Never set `KOSSILON_OPERATING_PROFILE=standard`, create a company contact, activate a company reminder or point the exercise at production.
+
+The **G2B 準備檢查** box in `/pilot` lists blockers without showing the API key. Once the five settings parse, the protected Admin can see the sender, reply-to and allowlisted internal recipients there for review. `preflight.unresolvedSends` counts `sending` and `uncertain` rows. While either exists, the repository refuses new approvals and new provider attempts. A repeated request for the same approval returns its existing record without contacting Resend.
+
+### Before arming the lane
+
+1. Keep Alpha and production separate. The approved rehearsal target is the existing protected Alpha preview only. No production binding, production contact or real client mailbox enters this exercise.
+2. Arrange operator-owned inputs outside this repository: a dedicated staging Resend key allowed to send and read delivery status, a verified sender domain with SPF, DKIM and DMARC evidence, one explicitly approved internal recipient, a reply-to in that same allowlist, and a separate active staff owner. Never paste any of these values into chat, commits, screenshots or evidence. Do not reactivate the offboarded G1 test account to create an owner.
+3. Confirm the remaining budget (`quota.remaining` greater than zero) and that the chosen recipient is absent from `suppressions`. Do not exercise with an address that has previously bounced or complained.
+4. Configure only the five `KOSSILON_LIVE_EMAIL_*` variables in Alpha's `e5f-staging` sensitive settings. Set `KOSSILON_LIVE_EMAIL_STAGE=internal` while keeping `KOSSILON_PAUSE_CLIENT_MESSAGING=1` and `KOSSILON_PAUSE_AUTOMATIC_REMINDERS=1` during this configuration review. The lane stays locked while the messaging pause is on.
+5. Deploy or verify the reviewed draft head in the protected preview with no cron, alias or production target. Check `/api/version` matches that revision and anonymous requests still redirect to Vercel sign-in. Confirm `/api/capabilities` reports no `email` or `whatsapp` capability unless another approved pilot capability explicitly exists.
+6. As the staging Admin, open `/pilot`. With messaging still paused, confirm the sender, reply-to and internal allowlist parse and match the approved inputs, with no send action offered. Remaining blockers must be only the expected messaging pause or an operator-fixable eligibility item such as the second owner, an unresolved send or quota. If the addresses are wrong or any unexpected blocker remains, stop before arming.
+7. Clear only `KOSSILON_PAUSE_CLIENT_MESSAGING` for the exercise window and keep `KOSSILON_PAUSE_AUTOMATIC_REMINDERS=1`. The email-first pilot still prevents customer outbox dispatch, app magic-link sends and automatic reminders, and the G2 lane remains the only live provider path. Refresh `/pilot`; the G2B box must say the preflight passed. Restore the messaging pause immediately after the run.
+
+### One-run acceptance
+
+1. Record the pre-state counts for the four G2 tables, `company_contacts`, `notification_outbox` and companies with an active reminder.
+2. Approve one allowlisted internal recipient for no more than one hour, naming a distinct active staff owner. Record only the approval UUID in the evidence.
+3. Send once. Record the internal message UUID, one provider message ID, the accepted event and any sanitized provider status. Do not record the API key or message body in logs.
+4. Ask the approved internal mailbox holder to confirm receipt if feasible, and click **核對送達** until the receipt is `delivered`. A repeat send or a paused/revoked approval must make no additional provider call. A redirect, missing/mismatched provider ID, timeout or uncertain outcome stops the exercise: do not retry it in the app.
+5. Confirm client contacts, customer outbox rows and active company reminders are unchanged (zero in the current Alpha staging fixtures). A successful run may add only rows in the four G2 tables and its maintenance evidence.
+6. Shut down immediately: set `KOSSILON_LIVE_EMAIL_STAGE=disabled`, restore `KOSSILON_PAUSE_CLIENT_MESSAGING=1` and `KOSSILON_PAUSE_AUTOMATIC_REMINDERS=1`, revoke any open approval and remove a temporary key from Vercel. Confirm `/pilot` returns to **未啟用**, with no approval or send controls.
+
+### Evidence to retain
+
+| Item                         | Required evidence                                                                            |
+| ---------------------------- | -------------------------------------------------------------------------------------------- |
+| Revision and target          | Draft PR head, protected deployment ID, `/api/version` SHA and custom environment ID         |
+| Secret-free capability check | Profile, both pauses, no `email`/`whatsapp` capability or widened channel scope              |
+| G2B preflight                | Passed check with blockers empty before arming                                               |
+| Approval                     | Approval UUID, allowlisted recipient membership, distinct active owner and expiry            |
+| Provider outcome             | Exactly one provider message ID, accepted/delivered status and reconciliation result         |
+| Negative checks              | Duplicate-send refusal, pause stop, revocation stop, unresolved-send block                   |
+| Safety counts                | Four G2 tables plus contacts, customer outbox and active reminders before and after          |
+| Shutdown                     | Disabled stage, restored pauses, cleared temporary key, revoked access, anonymous protection |
+
+The current Alpha staging state is intentionally disabled and lacks the approved staging credential, sender/recipient allowlist and second active staff owner. It is prepared for G2B but not authorized to send until an operator supplies those inputs and reviews the blocked preflight.

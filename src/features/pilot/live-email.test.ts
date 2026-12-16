@@ -27,10 +27,21 @@ const env = {
 
 describe("private internal live-email configuration", () => {
   it("stays disabled unless the explicit internal stage and every binding are valid", () => {
-    expect(parseLiveEmailProvider({})).toEqual({ configured: false, reason: "disabled" });
+    expect(parseLiveEmailProvider({})).toEqual({
+      configured: false,
+      reason: "disabled",
+      blockers: [
+        "stage-disabled",
+        "api-key-missing",
+        "from-missing",
+        "recipients-missing",
+        "reply-to-missing",
+      ],
+    });
     expect(parseLiveEmailProvider({ ...env, KOSSILON_LIVE_EMAIL_STAGE: "client" })).toEqual({
       configured: false,
       reason: "disabled",
+      blockers: ["stage-disabled"],
     });
     for (const missing of [
       "KOSSILON_LIVE_EMAIL_API_KEY",
@@ -42,6 +53,59 @@ describe("private internal live-email configuration", () => {
         configured: false,
       });
     }
+  });
+
+  it("names G2B configuration blockers without echoing values", () => {
+    const missing = parseLiveEmailProvider({
+      KOSSILON_LIVE_EMAIL_STAGE: "internal",
+      KOSSILON_LIVE_EMAIL_API_KEY: "short",
+      KOSSILON_LIVE_EMAIL_FROM: "not-an-address",
+      KOSSILON_LIVE_EMAIL_RECIPIENTS: "internal.one@example.test,not-an-address",
+      KOSSILON_LIVE_EMAIL_REPLY_TO: "outside@example.test",
+    });
+    expect(missing).toMatchObject({
+      configured: false,
+      reason: "invalid-config",
+      blockers: ["api-key-invalid", "from-invalid", "recipients-invalid", "reply-to-not-approved"],
+    });
+    expect(JSON.stringify(missing)).not.toContain("short");
+    expect(JSON.stringify(missing)).not.toContain("outside@example.test");
+    expect(
+      parseLiveEmailProvider({ ...env, KOSSILON_LIVE_EMAIL_REPLY_TO: "not-an-address" }),
+    ).toMatchObject({ configured: false, blockers: ["reply-to-invalid"] });
+
+    const paused = publicLiveEmailReadiness(parseLiveEmailProvider(env), {
+      ...EMAIL_FIRST_PILOT_PROFILE,
+      allows: { ...EMAIL_FIRST_PILOT_PROFILE.allows, outboundClientChannels: [] },
+    });
+    expect(paused).toMatchObject({
+      configured: false,
+      reason: "profile-locked",
+      fromAddress: "noreply@example.test",
+      replyTo: "internal.one@example.test",
+      recipients: ["internal.one@example.test", "internal.two@example.test"],
+      fingerprint: null,
+      blockers: ["messaging-paused"],
+    });
+    expect(JSON.stringify(paused)).not.toContain(key);
+  });
+
+  it("reports multiple profile constraints before enabling G2B", () => {
+    expect(
+      publicLiveEmailReadiness(parseLiveEmailProvider(env), {
+        ...EMAIL_FIRST_PILOT_PROFILE,
+        allows: {
+          outboundClientChannels: ["email", "whatsapp"],
+          automaticReminderSweeps: true,
+          documentUploadIntake: "quarantine-only",
+          documentScanRelease: true,
+        },
+      }),
+    ).toMatchObject({
+      configured: false,
+      reason: "profile-locked",
+      blockers: ["channels-widened", "automatic-sweeps-enabled", "scan-release-enabled"],
+    });
   });
 
   it("normalises only explicitly allowlisted internal recipients and binds the key to sender", () => {

@@ -94,6 +94,18 @@ export type LiveEmailStatus = {
     createdAt: string;
   }[];
   quota: { used: number; limit: number; remaining: number };
+  preflight: LiveEmailPreflight;
+};
+
+export type LiveEmailOperationalBlocker =
+  | "no-second-owner"
+  | "unresolved-sends"
+  | "quota-exhausted";
+
+export type LiveEmailPreflight = {
+  readyForApproval: boolean;
+  blockers: LiveEmailOperationalBlocker[];
+  unresolvedSends: number;
 };
 
 type Tx = postgres.TransactionSql;
@@ -260,6 +272,14 @@ async function quotaUsed(tx: Tx, ctx: PilotAdmin): Promise<number> {
   return row.used;
 }
 
+async function unresolvedSendCount(tx: Tx, ctx: PilotAdmin): Promise<number> {
+  const [row] = await tx<{ count: number }[]>`
+    select count(*)::int as count from pilot_live_email_messages
+    where workspace_id=${ctx.workspaceId} and scope_sha256=${ctx.scope}
+      and status in ('sending','uncertain')`;
+  return row.count;
+}
+
 function latestApprovalSql(tx: Tx, ctx: PilotAdmin, id?: string, lock = false) {
   const filter = id ? tx`and a.id=${id}` : tx``;
   const lockClause = lock ? tx`for update of a` : tx``;
@@ -339,6 +359,11 @@ export function createPilotLiveEmailRepository(options: RepositoryOptions = {}) 
         const used = await quotaUsed(ctx.tx, ctx);
         const parsedProvider = provider();
         const publicReadiness = readiness();
+        const unresolvedSends = await unresolvedSendCount(ctx.tx, ctx);
+        const preflightBlockers: LiveEmailOperationalBlocker[] = [];
+        if (owners.length === 0) preflightBlockers.push("no-second-owner");
+        if (unresolvedSends > 0) preflightBlockers.push("unresolved-sends");
+        if (used >= LIVE_EMAIL_MAX_PER_24_HOURS) preflightBlockers.push("quota-exhausted");
         return {
           readiness: publicReadiness,
           owners: [...owners],
@@ -355,6 +380,11 @@ export function createPilotLiveEmailRepository(options: RepositoryOptions = {}) 
             used,
             limit: LIVE_EMAIL_MAX_PER_24_HOURS,
             remaining: Math.max(0, LIVE_EMAIL_MAX_PER_24_HOURS - used),
+          },
+          preflight: {
+            readyForApproval: publicReadiness.configured && preflightBlockers.length === 0,
+            blockers: preflightBlockers,
+            unresolvedSends,
           },
         };
       });
@@ -382,6 +412,8 @@ export function createPilotLiveEmailRepository(options: RepositoryOptions = {}) 
           throw new Error("Recipient is suppressed");
         if ((await quotaUsed(ctx.tx, ctx)) >= LIVE_EMAIL_MAX_PER_24_HOURS)
           throw new Error("Live email quota reached");
+        if ((await unresolvedSendCount(ctx.tx, ctx)) > 0)
+          throw new Error("Unresolved live email sends require investigation");
         await ctx.tx`update pilot_live_email_approvals
           set revoked_at=clock_timestamp(),revoked_by=${ctx.adminId},revoke_reason='superseded'
           where workspace_id=${ctx.workspaceId} and revoked_at is null`;
@@ -427,6 +459,8 @@ export function createPilotLiveEmailRepository(options: RepositoryOptions = {}) 
           from pilot_live_email_messages m join pilot_live_email_approvals a on a.id=m.approval_id
           where m.approval_id=${approval.id} and m.workspace_id=${ctx.workspaceId} and m.scope_sha256=${ctx.scope} for update of m`;
           if (existing) return { reserved: false, existing };
+          if ((await unresolvedSendCount(ctx.tx, ctx)) > 0)
+            throw new Error("Unresolved live email sends require investigation");
           const suppressed = await isSuppressed(ctx.tx, ctx, approval.recipient);
           const view = approvalView(
             approval,

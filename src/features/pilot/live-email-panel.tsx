@@ -8,7 +8,7 @@ import {
   type LiveEmailActionResult,
 } from "./live-email-server";
 import type { LiveEmailApprovalView, LiveEmailMessageStatus } from "./live-email-repository";
-import type { LiveEmailReadiness } from "./live-email";
+import type { LiveEmailBlocker, LiveEmailReadiness } from "./live-email";
 
 const messageStatusLabels: Record<LiveEmailMessageStatus, string> = {
   sending: "送出中／待核對",
@@ -41,6 +41,31 @@ const readinessMessages: Record<
   "invalid-config": "供應商憑證、寄件人、內部收件人或回覆地址未完整配置，內部實郵保持停用。",
   "profile-locked": "目前運作設定或緊急暫停不允許內部實郵。",
 };
+const blockerLabels: Record<LiveEmailBlocker, string> = {
+  "stage-disabled": "KOSSILON_LIVE_EMAIL_STAGE 尚未設為 internal。",
+  "api-key-missing": "未提供 KOSSILON_LIVE_EMAIL_API_KEY。",
+  "api-key-invalid": "KOSSILON_LIVE_EMAIL_API_KEY 格式不符合最低長度要求。",
+  "from-missing": "未提供 KOSSILON_LIVE_EMAIL_FROM。",
+  "from-invalid": "KOSSILON_LIVE_EMAIL_FROM 不是可用的寄件人地址。",
+  "recipients-missing": "未提供任何 KOSSILON_LIVE_EMAIL_RECIPIENTS。",
+  "recipients-invalid": "KOSSILON_LIVE_EMAIL_RECIPIENTS 必須是一至五個有效、非 .invalid 地址。",
+  "reply-to-missing": "未提供 KOSSILON_LIVE_EMAIL_REPLY_TO。",
+  "reply-to-invalid": "KOSSILON_LIVE_EMAIL_REPLY_TO 不是有效的內部回覆地址。",
+  "reply-to-not-approved": "KOSSILON_LIVE_EMAIL_REPLY_TO 不在已核准內部收件人名單內。",
+  "profile-invalid": "運作設定無效，內部實郵保持鎖定。",
+  "profile-not-pilot": "未使用 email-first-pilot 運作設定。",
+  "messaging-paused":
+    "KOSSILON_PAUSE_CLIENT_MESSAGING 目前暫停訊息；營運人員只在核准的預覽練習期間解除。",
+  "automatic-sweeps-enabled": "自動提醒掃描未暫停；完成暫停前不可進行內部實郵練習。",
+  "scan-release-enabled": "文件掃描釋放未停用；內部實郵練習不可繼續。",
+  "channels-widened": "對外渠道超出 email 範圍，內部實郵保持鎖定。",
+};
+const operationalBlockerLabels = {
+  "no-second-owner": "批准內部測試需要另一名有效職員擔任負責人。",
+  "unresolved-sends":
+    "有送出中或結果未確定的內部紀錄；請先向供應商查明，暫時不可建立新批准或再次送出。",
+  "quota-exhausted": "24 小時內已達五次供應商嘗試上限，暫不可建立新批准。",
+} as const;
 
 function clock(value: string) {
   return new Date(value).toLocaleString("zh-HK", {
@@ -127,7 +152,17 @@ export function PilotLiveEmailPanel() {
   }
   const { state } = query.data;
   const { readiness, approval, messages, suppressions, quota, owners } = state;
+  const preflight = state.preflight ?? {
+    readyForApproval: readiness.configured && owners.length > 0 && quota.remaining > 0,
+    blockers: [],
+    unresolvedSends: 0,
+  };
   const ready = readiness.configured;
+  const effectiveBlockers = new Set(preflight.blockers);
+  if (owners.length === 0) effectiveBlockers.add("no-second-owner");
+  if (quota.remaining <= 0) effectiveBlockers.add("quota-exhausted");
+  if (preflight.unresolvedSends > 0) effectiveBlockers.add("unresolved-sends");
+  const readyForApproval = ready && effectiveBlockers.size === 0;
 
   async function run(data: Parameters<typeof changePilotLiveEmail>[0]["data"]) {
     if (pending) return;
@@ -167,12 +202,12 @@ export function PilotLiveEmailPanel() {
         </div>
         <span
           className={
-            ready
+            readyForApproval
               ? "rounded-full bg-status-yellow-soft px-2 py-0.5 text-xs text-status-yellow-text"
               : "rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
           }
         >
-          {ready ? "保護預覽 · 只限內部" : "未啟用"}
+          {readyForApproval ? "保護預覽 · 只限內部" : ready ? "待處理" : "未啟用"}
         </span>
       </header>
 
@@ -183,12 +218,12 @@ export function PilotLiveEmailPanel() {
         </div>
         <div className="rounded-md border p-3">
           <dt className="text-xs text-muted-foreground">寄件人</dt>
-          <dd className="font-medium break-all">{ready ? readiness.fromAddress : "未綁定"}</dd>
+          <dd className="font-medium break-all">{readiness.fromAddress ?? "未綁定"}</dd>
         </div>
         <div className="rounded-md border p-3">
           <dt className="text-xs text-muted-foreground">回覆處理</dt>
           <dd className="font-medium break-all">
-            {ready ? `${readiness.replyTo}（回覆只送到內部信箱）` : "未綁定"}
+            {readiness.replyTo ? `${readiness.replyTo}（回覆只送到內部信箱）` : "未綁定"}
           </dd>
         </div>
         <div className="rounded-md border p-3">
@@ -199,22 +234,40 @@ export function PilotLiveEmailPanel() {
         </div>
       </dl>
 
-      {ready ? (
+      {readiness.recipients.length > 0 ? (
         <p className="text-xs leading-5 text-muted-foreground">
           內部收件人：{readiness.recipients.join("、")}
         </p>
-      ) : (
+      ) : null}
+      {!ready ? (
         <p className="rounded-md bg-muted p-3 text-xs leading-5">
           {readinessMessages[readiness.reason]}
           供應商金鑰與內部地址只由受保護的部署設定提供，請勿在此頁或聊天貼上。
         </p>
-      )}
-
-      {owners.length === 0 ? (
-        <p className="rounded-md bg-muted p-3 text-xs leading-5">
-          批准內部測試需要另一名有效職員擔任負責人。目前沒有符合條件的職員。
-        </p>
       ) : null}
+
+      <div className="rounded-md border p-3 text-xs leading-5" aria-label="G2B 準備檢查">
+        <h3 className="text-sm font-semibold">G2B 準備檢查</h3>
+        {readyForApproval ? (
+          <p role="status" className="mt-1 text-status-green-text">
+            預檢通過。仍須由管理員逐次批准所選內部地址，並由另一名有效職員負責。
+          </p>
+        ) : (
+          <>
+            <p className="mt-1 text-muted-foreground">
+              以下項目未完成前，不會提供新的批准或送出操作：
+            </p>
+            <ul role="list" className="mt-1 list-disc pl-4">
+              {readiness.blockers.map((blocker) => (
+                <li key={blocker}>{blockerLabels[blocker]}</li>
+              ))}
+              {[...effectiveBlockers].map((blocker) => (
+                <li key={blocker}>{operationalBlockerLabels[blocker]}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
 
       {!ready && approval && !approval.revokedAt && !approval.consumedAt ? (
         <Button
@@ -273,7 +326,7 @@ export function PilotLiveEmailPanel() {
                   </p>
                 ) : null}
                 <div className="flex flex-wrap gap-2">
-                  {approval.canSend ? (
+                  {approval.canSend && readyForApproval ? (
                     <Button
                       size="sm"
                       disabled={pending}
@@ -297,7 +350,7 @@ export function PilotLiveEmailPanel() {
             ) : (
               <p className="text-muted-foreground">尚未有內部測試批准。</p>
             )}
-            {owners.length > 0 ? (
+            {readyForApproval ? (
               <form
                 className="space-y-2"
                 onSubmit={(event) => {

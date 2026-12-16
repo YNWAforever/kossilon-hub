@@ -166,6 +166,11 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
         limit: LIVE_EMAIL_MAX_PER_24_HOURS,
         remaining: LIVE_EMAIL_MAX_PER_24_HOURS,
       });
+      expect(initial.preflight).toEqual({
+        readyForApproval: true,
+        blockers: [],
+        unresolvedSends: 0,
+      });
 
       for (const invalid of [
         { ownerUserId: ownerId, recipient: "stranger@example.test", expiresInHours: 1 },
@@ -316,7 +321,7 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
     });
   });
 
-  it("persists uncertain outcomes without retry and respects emergency pause and revocation", async () => {
+  it("persists uncertain outcomes without retry and blocks further approvals or sends", async () => {
     await withFixture(async ({ tx, admin, ownerId }) => {
       const timeoutFetch = vi.fn(async () => {
         throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
@@ -344,6 +349,45 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
         repo.reconcile(admin, (await repo.status(admin)).messages[0].id),
       ).rejects.toThrow();
 
+      const blocked = await repo.status(admin);
+      expect(blocked.preflight).toMatchObject({
+        readyForApproval: false,
+        blockers: ["unresolved-sends"],
+        unresolvedSends: 1,
+      });
+      await expect(
+        repo.approve(admin, {
+          ownerUserId: ownerId,
+          recipient: recipients[2],
+          expiresInHours: 1,
+        }),
+      ).rejects.toThrow(/unresolved/i);
+      expect(timeoutFetch).toHaveBeenCalledTimes(1);
+
+      const [openApproval] = await tx<{ id: string }[]>`
+        insert into pilot_live_email_approvals(
+          workspace_id,scope_sha256,provider,environment,from_address,provider_fingerprint,recipient,
+          approved_by,owner_user_id,approver_revision,owner_revision,expires_at
+        )
+        select workspace_id,scope_sha256,provider,environment,from_address,provider_fingerprint,recipient,
+          approved_by,owner_user_id,approver_revision,owner_revision,clock_timestamp()+interval '1 hour'
+        from pilot_live_email_approvals where id=${uncertainApproval.id} returning id`;
+      await expect(repo.send(admin, openApproval.id)).rejects.toThrow(/unresolved/i);
+      expect(timeoutFetch).toHaveBeenCalledTimes(1);
+      expect((await repo.status(admin)).approval).toMatchObject({
+        id: openApproval.id,
+        state: "open",
+        canSend: true,
+      });
+    });
+  });
+
+  it("respects emergency pause and revocation without a provider call", async () => {
+    await withFixture(async ({ tx, admin, ownerId }) => {
+      const fetcher = vi.fn(async () =>
+        Response.json({ id: "must-not-be-called" }),
+      ) as unknown as typeof fetch;
+      const repo = createPilotLiveEmailRepository({ sql: tx, fetchImpl: fetcher });
       const pausedApproval = await repo.approve(admin, {
         ownerUserId: ownerId,
         recipient: recipients[2],
@@ -353,21 +397,27 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
       expect((await repo.status(admin)).readiness).toMatchObject({
         configured: false,
         reason: "profile-locked",
+        blockers: ["messaging-paused"],
+      });
+      expect((await repo.status(admin)).preflight).toMatchObject({
+        readyForApproval: false,
+        unresolvedSends: 0,
       });
       await expect(repo.send(admin, pausedApproval.id)).rejects.toThrow(/not active/i);
-      expect(timeoutFetch).toHaveBeenCalledTimes(1);
       vi.stubEnv("KOSSILON_PAUSE_CLIENT_MESSAGING", undefined);
       expect((await repo.status(admin)).approval).toMatchObject({
         id: pausedApproval.id,
         state: "open",
         canSend: true,
       });
+      expect((await repo.status(admin)).preflight.readyForApproval).toBe(true);
       expect(await repo.revoke(admin, pausedApproval.id)).toBe(true);
       expect((await repo.status(admin)).approval).toMatchObject({
         state: "revoked",
         canSend: false,
       });
       await expect(repo.send(admin, pausedApproval.id)).rejects.toThrow();
+      expect(fetcher).not.toHaveBeenCalled();
     });
   });
 
@@ -391,9 +441,31 @@ describe.skipIf(!database)("G2 approved internal live-email repository", () => {
       }
       expect(rejectedFetch).toHaveBeenCalledTimes(LIVE_EMAIL_MAX_PER_24_HOURS);
       expect((await repo.status(admin)).quota).toEqual({ used: 5, limit: 5, remaining: 0 });
+      expect((await repo.status(admin)).preflight).toMatchObject({
+        readyForApproval: false,
+        blockers: ["quota-exhausted"],
+        unresolvedSends: 0,
+      });
       await expect(
         repo.approve(admin, { ownerUserId: ownerId, recipient: recipients[2], expiresInHours: 2 }),
       ).rejects.toThrow(/quota/i);
+    });
+  });
+
+  it("reports a missing second active owner before approval", async () => {
+    await withFixture(async ({ tx, admin, ownerId }) => {
+      const repo = createPilotLiveEmailRepository({ sql: tx });
+      await tx`update users set active=false where id<>${admin.userId!}`;
+      const state = await repo.status(admin);
+      expect(state.owners).toEqual([]);
+      expect(state.preflight).toEqual({
+        readyForApproval: false,
+        blockers: ["no-second-owner"],
+        unresolvedSends: 0,
+      });
+      await expect(
+        repo.approve(admin, { ownerUserId: ownerId, recipient: recipients[1], expiresInHours: 1 }),
+      ).rejects.toThrow(/Active owner/);
     });
   });
 

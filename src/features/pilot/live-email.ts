@@ -24,10 +24,37 @@ export const liveEmailApprovalInput = z.strictObject({
 });
 export type RecordLiveEmailApprovalInput = z.input<typeof liveEmailApprovalInput>;
 
+export type LiveEmailConfigBlocker =
+  | "stage-disabled"
+  | "api-key-missing"
+  | "api-key-invalid"
+  | "from-missing"
+  | "from-invalid"
+  | "recipients-missing"
+  | "recipients-invalid"
+  | "reply-to-missing"
+  | "reply-to-invalid"
+  | "reply-to-not-approved";
+
+export type LiveEmailProfileBlocker =
+  | "profile-invalid"
+  | "profile-not-pilot"
+  | "messaging-paused"
+  | "automatic-sweeps-enabled"
+  | "scan-release-enabled"
+  | "channels-widened";
+
+export type LiveEmailBlocker = LiveEmailConfigBlocker | LiveEmailProfileBlocker;
+
 export type ParsedLiveEmailProvider =
-  | { configured: false; reason: "disabled" | "invalid-config" }
+  | {
+      configured: false;
+      reason: "disabled" | "invalid-config";
+      blockers: readonly LiveEmailConfigBlocker[];
+    }
   | {
       configured: true;
+      blockers: readonly [];
       config: {
         provider: typeof LIVE_EMAIL_PROVIDER;
         apiKey: string;
@@ -48,6 +75,7 @@ export type LiveEmailReadiness =
       replyTo: string | null;
       recipients: readonly string[];
       fingerprint: string | null;
+      blockers: readonly LiveEmailBlocker[];
     }
   | {
       configured: true;
@@ -58,6 +86,7 @@ export type LiveEmailReadiness =
       replyTo: LiveEmailAddress;
       recipients: readonly LiveEmailAddress[];
       fingerprint: string;
+      blockers: readonly [];
     };
 
 function parsedAddress(value: string | undefined): LiveEmailAddress | null {
@@ -83,6 +112,44 @@ export function liveEmailFingerprint(input: {
     .digest("hex");
 }
 
+function configBlockers(env: Record<string, string | undefined>): LiveEmailConfigBlocker[] {
+  const blockers: LiveEmailConfigBlocker[] = [];
+  if (env.KOSSILON_LIVE_EMAIL_STAGE?.trim().toLowerCase() !== LIVE_INTERNAL_STAGE)
+    blockers.push("stage-disabled");
+  const apiKey = env.KOSSILON_LIVE_EMAIL_API_KEY?.trim() ?? "";
+  if (!apiKey) blockers.push("api-key-missing");
+  else if (apiKey.length < 16) blockers.push("api-key-invalid");
+  const rawFrom = env.KOSSILON_LIVE_EMAIL_FROM?.trim() ?? "";
+  if (!rawFrom) blockers.push("from-missing");
+  else if (!parsedAddress(rawFrom)) blockers.push("from-invalid");
+  const rawRecipients = (env.KOSSILON_LIVE_EMAIL_RECIPIENTS ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const parsedRecipients = rawRecipients.map((item) => parsedAddress(item));
+  if (rawRecipients.length === 0) blockers.push("recipients-missing");
+  else if (rawRecipients.length > 5 || parsedRecipients.some((item) => item === null))
+    blockers.push("recipients-invalid");
+  const rawReplyTo = env.KOSSILON_LIVE_EMAIL_REPLY_TO?.trim() ?? "";
+  const replyTo = parsedAddress(rawReplyTo);
+  if (!rawReplyTo) blockers.push("reply-to-missing");
+  else if (!replyTo) blockers.push("reply-to-invalid");
+  else if (!parsedRecipients.includes(replyTo)) blockers.push("reply-to-not-approved");
+  return blockers;
+}
+
+export function liveEmailProfileBlockers(profile: OperatingProfile): LiveEmailProfileBlocker[] {
+  if (!profile.valid) return ["profile-invalid"];
+  if (profile.id !== "email-first-pilot") return ["profile-not-pilot"];
+  const blockers: LiveEmailProfileBlocker[] = [];
+  if (!profile.allows.outboundClientChannels.includes("email")) blockers.push("messaging-paused");
+  if (profile.allows.outboundClientChannels.some((channel) => channel !== "email"))
+    blockers.push("channels-widened");
+  if (profile.allows.automaticReminderSweeps) blockers.push("automatic-sweeps-enabled");
+  if (profile.allows.documentScanRelease) blockers.push("scan-release-enabled");
+  return blockers;
+}
+
 /**
  * An explicit separate lane for approved internal readiness mail. It deliberately
  * does not read RESEND_API_KEY/EMAIL_FROM used by customer notification paths.
@@ -90,29 +157,27 @@ export function liveEmailFingerprint(input: {
 export function parseLiveEmailProvider(
   env: Record<string, string | undefined>,
 ): ParsedLiveEmailProvider {
-  if (env.KOSSILON_LIVE_EMAIL_STAGE?.trim().toLowerCase() !== LIVE_INTERNAL_STAGE) {
-    return { configured: false, reason: "disabled" };
-  }
+  const blockers = configBlockers(env);
+  if (blockers.length > 0)
+    return {
+      configured: false,
+      reason: blockers.includes("stage-disabled") ? "disabled" : "invalid-config",
+      blockers,
+    };
   const apiKey = env.KOSSILON_LIVE_EMAIL_API_KEY?.trim() ?? "";
-  const fromAddress = parsedAddress(env.KOSSILON_LIVE_EMAIL_FROM);
-  const replyTo = parsedAddress(env.KOSSILON_LIVE_EMAIL_REPLY_TO);
-  const rawRecipients = env.KOSSILON_LIVE_EMAIL_RECIPIENTS?.split(",") ?? [];
-  const parsedRecipients = rawRecipients.map((item) => parsedAddress(item));
-  if (!apiKey || apiKey.length < 16 || !fromAddress) {
-    return { configured: false, reason: "invalid-config" };
-  }
-  if (
-    rawRecipients.length < 1 ||
-    rawRecipients.length > 5 ||
-    parsedRecipients.some((item) => item === null) ||
-    !replyTo
-  ) {
-    return { configured: false, reason: "invalid-config" };
-  }
-  const recipients = [...new Set(parsedRecipients as LiveEmailAddress[])];
-  if (!recipients.includes(replyTo)) return { configured: false, reason: "invalid-config" };
+  const fromAddress = parsedAddress(env.KOSSILON_LIVE_EMAIL_FROM)!;
+  const replyTo = parsedAddress(env.KOSSILON_LIVE_EMAIL_REPLY_TO)!;
+  const recipients = [
+    ...new Set(
+      env
+        .KOSSILON_LIVE_EMAIL_RECIPIENTS!.split(",")
+        .map((item) => parsedAddress(item))
+        .filter((item): item is LiveEmailAddress => item !== null),
+    ),
+  ];
   return {
     configured: true,
+    blockers: [],
     config: {
       provider: LIVE_EMAIL_PROVIDER,
       apiKey,
@@ -138,25 +203,22 @@ export function publicLiveEmailReadiness(
       replyTo: null,
       recipients: [],
       fingerprint: null,
+      blockers: [...provider.blockers, ...liveEmailProfileBlockers(profile)],
     };
   }
   const { config } = provider;
-  const pilotProfileReady =
-    profile.valid &&
-    profile.id === "email-first-pilot" &&
-    profile.allows.outboundClientChannels.includes("email") &&
-    !profile.allows.automaticReminderSweeps &&
-    !profile.allows.documentScanRelease;
-  if (!pilotProfileReady) {
+  const profileBlockers = liveEmailProfileBlockers(profile);
+  if (profileBlockers.length > 0) {
     return {
       configured: false,
       reason: "profile-locked",
       provider: LIVE_EMAIL_PROVIDER,
       stage: "disabled",
-      fromAddress: null,
-      replyTo: null,
-      recipients: [],
+      fromAddress: config.fromAddress,
+      replyTo: config.replyTo,
+      recipients: [...config.recipients],
       fingerprint: null,
+      blockers: profileBlockers,
     };
   }
   return {
@@ -168,6 +230,7 @@ export function publicLiveEmailReadiness(
     replyTo: config.replyTo,
     recipients: [...config.recipients],
     fingerprint: config.fingerprint,
+    blockers: [],
   };
 }
 
