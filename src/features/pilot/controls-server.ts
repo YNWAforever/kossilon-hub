@@ -42,7 +42,26 @@ const context = createServerOnlyFn(async () => {
 export const getPilotControls = createServerFn({ method: "GET" }).handler(async () => {
   try {
     const { actor, activation, invitations } = await context();
-    return { ...(await activation.status(actor)), invitations: await invitations.list(actor) };
+    const state = await activation.status(actor);
+    const [{ embeddedBuildAttestation }, { buildDeploymentVersion }, { currentDataMode }] =
+      await Promise.all([
+        import("@/server/embedded-build"),
+        import("@/server/version"),
+        import("@/features/runtime/data-mode"),
+      ]);
+    return {
+      ...state,
+      invitations: await invitations.list(actor),
+      release: {
+        migration: { id: "0093_pilot_activation_controls.sql", installed: true },
+        deployment: buildDeploymentVersion({
+          env: process.env,
+          dataMode: currentDataMode(),
+          buildAttestation: embeddedBuildAttestation,
+        }),
+        safety: state.safety,
+      },
+    };
   } catch {
     return null;
   }

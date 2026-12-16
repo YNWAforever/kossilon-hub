@@ -5,6 +5,7 @@ import { Input, Select } from "@/components/ui/field";
 import { REHEARSAL_STAGES, type EmailDeliveryStage, type RehearsalStage } from "./email-activation";
 import { changePilotControls, getPilotControls, type PilotCommand } from "./controls-server";
 import type { EmergencyPauseId } from "@/features/runtime/operating-profile";
+import { PilotReleaseStatusPanel } from "./release-status-panel";
 
 const stages: Record<EmailDeliveryStage, string> = {
   disabled: "停用",
@@ -83,7 +84,8 @@ export function PilotControlsPanel() {
     }
   }
   return (
-    <section className="space-y-4 rounded-lg border bg-card p-4 text-sm" aria-label="試行模擬">
+    <div className="space-y-4">
+      {state.release ? <PilotReleaseStatusPanel state={state} /> : null}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold">試行模擬</h2>
@@ -316,6 +318,6 @@ export function PilotControlsPanel() {
           </ul>
         </div>
       </div>
-    </section>
+    </div>
   );
 }

@@ -17,6 +17,17 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 const state = {
+  release: {
+    migration: { id: "0093_pilot_activation_controls.sql", installed: true },
+    deployment: {
+      sha: "776cda2bcd8a84c45c984ed8ab996bf6441a10bd",
+      environment: "preview",
+      dataMode: "production",
+      host: "alpha-preview.example.invalid",
+      attestation: "build-embedded",
+    },
+    safety: { activeCompanyReminders: 0, outboxRows: 0 },
+  },
   pauses: {
     client_messaging: true,
     client_links: false,
@@ -53,6 +64,43 @@ function panel() {
   return client;
 }
 describe("pilot controls", () => {
+  it("shows deployed controls, safety counters and pending operator approvals", async () => {
+    api.getPilotControls.mockResolvedValue({
+      ...state,
+      activation: { stage: "simulated", approvalId: "a" },
+    });
+    panel();
+    const release = await screen.findByRole("region", { name: "發布狀態" });
+    expect(release.textContent).toContain("預覽版本 776cda2b");
+    expect(release.textContent).toContain("遷移 0093 已部署");
+    expect(release.textContent).toContain("單筆模擬（只限模擬）");
+    expect(release.textContent).toContain("6 項控制已部署");
+    expect(release.textContent).toContain("公司提醒 0");
+    expect(release.textContent).toContain("外寄佇列 0");
+    expect(release.textContent).toContain("真實電郵發送");
+    expect(release.textContent).toContain("待營運批准");
+    expect(release.textContent).toContain("正式環境部署");
+    expect(release.textContent).toContain("文件掃描釋放");
+  });
+  it("flags reminder or outbox rows and paused emergency controls instead of claiming safety", async () => {
+    api.getPilotControls.mockResolvedValue({
+      ...state,
+      pauses: { ...state.pauses, client_messaging: true },
+      release: {
+        ...state.release,
+        deployment: { ...state.release.deployment, sha: "unknown", attestation: "missing" },
+        safety: { activeCompanyReminders: 1, outboxRows: 2 },
+      },
+    });
+    panel();
+    const release = await screen.findByRole("region", { name: "發布狀態" });
+    expect(release.textContent).toContain("版本未核實");
+    expect(release.textContent).toContain("需要檢查");
+    expect(release.textContent).toContain("公司提醒 1");
+    expect(release.textContent).toContain("外寄佇列 2");
+    expect(release.textContent).toContain("暫停 1 項");
+    expect(release.textContent).toContain("待另行批准");
+  });
   it("simulates the current approval by ID only and reports zero actual sends", async () => {
     api.getPilotControls.mockResolvedValue({
       ...state,

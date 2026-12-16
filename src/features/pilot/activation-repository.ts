@@ -130,12 +130,20 @@ export function createPilotActivationRepository(sql: PilotSql = getSqlClient()) 
         const teams = await tx<
           { id: string; name: string }[]
         >`select id,name from teams where active order by name,id`;
+        const [safety] = await tx<
+          { active_reminders: number; outbox_rows: number }[]
+        >`select (select count(*)::int from companies where reminder_activation_id is not null) as active_reminders,
+          (select count(*)::int from notification_outbox) as outbox_rows`;
         return {
           ...state,
           owners: [...owners],
           teams: [...teams],
           senderConfigured: !!currentSender(),
           pauses: resolveEmergencyPauses(process.env),
+          safety: {
+            activeCompanyReminders: safety.active_reminders,
+            outboxRows: safety.outbox_rows,
+          },
           history: history.map((row) => ({ ...row, at: row.at.toISOString() })),
         };
       });

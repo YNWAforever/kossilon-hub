@@ -45,6 +45,12 @@ Use `1` to pause. Unset, blank, `0`, `false`, `off` or `no` clears that individu
 
 Environment changes take effect when the running instance receives them. An immutable preview may require replacement. Pausing preserves pending records and cannot recall an operation already in flight. To stop individual approvals, invitations or links immediately, use their revocation actions. These remain available during a pause. The Operations emergency pause handles company reminders.
 
+## Release status
+
+The `/pilot` page renders a release-status panel above the simulation controls. It reads the running deployment's attested version, the installed migration record, the effective simulation stage, emergency-control state and live counts of active company reminders and customer outbox rows. Unknown or conflicting versions and non-zero safety counters are displayed as items requiring attention.
+
+The operator-gate section always distinguishes the F4B simulation scope from real email delivery, production rollout and document scan release. Those three capabilities remain outside this preview authorization and require separate approval. The panel reports runtime state. It does not replace the external hosted-acceptance evidence, migration rehearsal or F1 release assessment.
+
 ## Automated checks
 
 Use a migrated and seeded disposable loopback PostgreSQL database. The tests use transaction-local fictional workspace bindings and roll back their fixtures.
