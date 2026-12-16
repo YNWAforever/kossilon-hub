@@ -11,7 +11,7 @@ import {
   type ApplicationSchemaSql,
 } from "@/server/application-schema";
 
-type NeonSession = { user: VerifiedAuthUser };
+type NeonSession = { user: VerifiedAuthUser; session?: { createdAt?: string; userId?: string } };
 
 export type NeonSessionAdapter = {
   getSession(request: Request): Promise<NeonSession | null>;
@@ -20,6 +20,7 @@ export type NeonSessionAdapter = {
 
 type StaffProfileRow = {
   user_id: string;
+  session_after?: Date | null;
   role: string;
   team_id: string | null;
   active: boolean;
@@ -67,6 +68,8 @@ export function createNeonSessionAdapter(
     async getSession(request) {
       const response = await fetcher(`${url}/get-session`, {
         method: "GET",
+        redirect: "error",
+        cache: "no-store",
         headers: requestHeaders(request),
       });
 
@@ -82,7 +85,14 @@ export function createNeonSessionAdapter(
         return null;
       }
 
-      return { user: value.user };
+      if (value.session?.userId !== undefined && value.session.userId !== value.user.id)
+        return null;
+      return {
+        user: value.user,
+        ...(value.session
+          ? { session: { createdAt: value.session.createdAt, userId: value.session.userId } }
+          : {}),
+      };
     },
 
     signOut(request) {
@@ -123,6 +133,9 @@ export async function requireActor(
 
   const staffRows = await sql<StaffProfileRow[]>`
     select sp.user_id, sp.role, sp.team_id,
+      (select max(e.created_at) from staff_access_events e where e.target_user_id=sp.user_id
+        and (e.event_type='disabled' or (e.event_type='access_changed'
+          and e.metadata#>>'{before,active}'='false' and e.metadata#>>'{after,active}'='true'))) session_after,
       (sp.active and u.active and sp.role=u.role and sp.team_id is not distinct from u.team_id) active
     from staff_profiles sp join users u on u.id=sp.user_id
     where sp.auth_user_id = ${session.user.id}
@@ -133,6 +146,11 @@ export async function requireActor(
   if (staff) {
     if (!staff.active)
       throw new Error("Forbidden: staff account is inactive or access state is inconsistent.");
+    if (staff.session_after) {
+      const issued = session.session?.createdAt;
+      if (typeof issued !== "string" || !(Date.parse(issued) > staff.session_after.getTime()))
+        throw new Error("Forbidden: sign in again with a fresh staff session.");
+    }
     return admit({
       authUserId: session.user.id,
       userId: staff.user_id,

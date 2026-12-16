@@ -1,3 +1,4 @@
+import { currentOperatingProfile } from "@/features/runtime/operating-profile";
 import {
   createCipheriv,
   createDecipheriv,
@@ -436,6 +437,10 @@ export function createNeonMagicLinkWebhookHandler(options: WebhookHandlerOptions
     }
 
     try {
+      const profile = currentOperatingProfile();
+      if (profile.id !== "standard" || !profile.allows.outboundClientChannels.includes("email")) {
+        return new Response(null, { status: 503 });
+      }
       const payload = await verifyWebhook(request, options);
       if (payload) await sendMagicLinkEmail(payload, request, options);
       return new Response(null, { status: 204 });

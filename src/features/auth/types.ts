@@ -8,4 +8,9 @@ export type AuthenticatedActor = {
   active: boolean;
 };
 
-export type VerifiedAuthUser = { id: string; email: string; name?: string | null };
+export type VerifiedAuthUser = {
+  id: string;
+  email: string;
+  emailVerified?: boolean;
+  name?: string | null;
+};

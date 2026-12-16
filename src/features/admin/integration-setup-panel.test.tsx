@@ -53,7 +53,7 @@ describe("IntegrationSetupPanel", () => {
     expect(screen.getByText("enforce")).toBeTruthy();
     expect(screen.getByText(/密碼 · 登入連結 · Google/)).toBeTruthy();
     expect(screen.getByText("電郵優先試行")).toBeTruthy();
-    expect(screen.getByText(/外送渠道：電郵/)).toBeTruthy();
+    expect(screen.getByText(/外送渠道：電郵（只限模擬）/)).toBeTruthy();
     expect(screen.getByText(/自動提醒掃描：暫停/)).toBeTruthy();
     expect(screen.getByText(/文件接收：只進入隔離區/)).toBeTruthy();
     expect(screen.getByText(/文件掃描及釋放：停用/)).toBeTruthy();

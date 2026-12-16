@@ -33,6 +33,14 @@ function reminderAllowed(sql: QueryClient, fence = false) {
     ${fence ? sql`for share of policy` : sql``}
   ))`;
 }
+// Cover old pending rows and recheck immediately before a provider attempt.
+function dispatchAllowed(sql: QueryClient) {
+  const profile = currentOperatingProfile();
+  if (profile.id !== "standard" || profile.allows.outboundClientChannels.length === 0)
+    return sql`false`;
+  if (profile.allows.automaticReminderSweeps) return sql`true`;
+  return sql`(notification_type !~ '^(annual_return|service_subscription)_reminder_' or notification_type ~ '_manual$')`;
+}
 type NotificationSqlOptions = CreateSqlClientOptions & { sql?: QueryClient };
 type NotificationRow = {
   id: string;
@@ -135,7 +143,7 @@ export async function enqueueNotification(
   input: EnqueueNotificationInput,
 ): Promise<EnqueuedNotification> {
   const profile = currentOperatingProfile();
-  if (!profile.allows.outboundClientChannels.includes(input.channel)) {
+  if (profile.id !== "standard" || !profile.allows.outboundClientChannels.includes(input.channel)) {
     throw new Error("Operating profile does not allow outbound client messaging on this channel.");
   }
   if (
@@ -324,7 +332,7 @@ export function createNotificationOutboxRepository(
             -- the subquery yields no nulls and NOT IN cannot collapse to unknown.
             and company_id not in (select id from companies where data_origin <> 'client')
             and (${channels}::text[] is null or channel = any(${channels}::text[]))
-          and ${reminderAllowed(tx)}
+          and ${dispatchAllowed(tx)} and ${reminderAllowed(tx)}
             and not exists(select 1 from annual_return_cases h where h.company_id=notification_outbox.company_id and h.import_origin='historical' and (h.id::text=notification_outbox.payload->>'caseId' or exists(select 1 from work_items hw where hw.id=notification_outbox.work_item_id and hw.annual_return_case_id=h.id)))
             -- A marker means a transport call was BEGUN for this row and no
             -- outcome was ever recorded, so the provider may already have the
@@ -438,7 +446,7 @@ export function createNotificationOutboxRepository(
         set dispatch_started_attempt = ${input.attemptCount}, updated_at = now()
         where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}
           and company_id in (select id from companies where data_origin = 'client')
-          and ${reminderAllowed(sql, true)}
+          and ${dispatchAllowed(sql)} and ${reminderAllowed(sql, true)}
           and not exists(select 1 from annual_return_cases h where h.company_id=notification_outbox.company_id and h.import_origin='historical' and (h.id::text=notification_outbox.payload->>'caseId' or exists(select 1 from work_items hw where hw.id=notification_outbox.work_item_id and hw.annual_return_case_id=h.id)))
         returning id
       `;

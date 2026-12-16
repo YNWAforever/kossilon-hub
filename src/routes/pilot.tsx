@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { PageHeader } from "@/components/page-header";
 import { ClientRequestPanel } from "@/features/pilot/client-request-panel";
 import { PilotScorecardPanel } from "@/features/pilot/scorecard-panel";
+import { PilotControlsPanel } from "@/features/pilot/controls-panel";
 import { pageTitle } from "@/lib/page-title";
 
 export const Route = createFileRoute("/pilot")({
@@ -37,6 +38,7 @@ function PilotRoute() {
               ；真實電郵、掃描、備份、pager 及正式部署必須另行批准。
             </p>
           </section>
+          <PilotControlsPanel />
           <PilotScorecardPanel />
           <ClientRequestPanel />
         </>

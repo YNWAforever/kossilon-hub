@@ -140,6 +140,24 @@ describe("Neon magic-link confirmation", () => {
 });
 
 describe("Neon magic-link delivery webhook", () => {
+  it("does not call an email provider in the rehearsal profile", async () => {
+    vi.stubEnv("KOSSILON_OPERATING_PROFILE", "email-first-pilot");
+    const fetcher = vi.fn(async () => new Response(null, { status: 401 }));
+    try {
+      const handler = createNeonMagicLinkWebhookHandler({
+        cookieSecret: COOKIE_SECRET,
+        neonAuthUrl: AUTH_URL,
+        resendApiKey: "fixture",
+        resendFrom: "auth@example.invalid",
+        fetcher,
+        now: () => NOW,
+      });
+      expect((await handler(new Request(APP_ORIGIN, { method: "POST" }))).status).toBe(503);
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("verifies Neon, sends an idempotent Resend email, and hides the raw token", async () => {
     const payload = {
       event_id: "event-123",

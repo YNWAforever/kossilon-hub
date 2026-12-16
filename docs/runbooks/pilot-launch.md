@@ -54,7 +54,7 @@ The build process still has to be trusted to set the variable only after checkin
 
 Set `KOSSILON_OPERATING_PROFILE=email-first-pilot` for the initial design-partner pilot. This profile is enforced in the application runtime, not only in evidence:
 
-- Only the `email` channel may enter or leave the customer notification outbox. WhatsApp and in-app rows are refused, and the dispatcher claims only email. WhatsApp navigation treats the channel as unavailable even if its bindings happen to exist.
+- The `email` channel is the maximum scope. [F4B](./pilot-rehearsal.md) limits it to a separate simulator. The pilot refuses customer outbox inserts, claims and dispatch starts, including previously queued emails. Manual dispatch reports zero claims. The app's magic-link delivery webhook also refuses email. WhatsApp navigation stays hidden even with configured bindings.
 - Automatic annual-return and service-subscription reminder sweeps are skipped and automatic reminder rows are refused before a database write. Manual follow-up types remain distinguishable. The database activation state and F1 operations counts still apply independently.
 - New document upload intents and finalized bytes may enter **quarantine only**. Staff scans and scheduled document-pipeline scans are refused, so this profile cannot release newly uploaded bytes. Existing verified documents are governed by their recorded scan lineage. A separate future approved profile is required before scanner release can be enabled.
 

@@ -54,7 +54,7 @@ function operatingProfileDetail(profile: RuntimeOperatingProfile): string {
     profile.allows.outboundClientChannels.map((channel) => CHANNEL_LABELS[channel]).join("、") ||
     "無";
   return [
-    `外送渠道：${channels}`,
+    `外送渠道：${channels}${profile.id === "email-first-pilot" && profile.allows.outboundClientChannels.includes("email") ? "（只限模擬）" : ""}`,
     `自動提醒掃描：${profile.allows.automaticReminderSweeps ? "啟用" : "暫停"}`,
     `文件接收：${INTAKE_LABELS[profile.allows.documentUploadIntake]}`,
     `文件掃描及釋放：${profile.allows.documentScanRelease ? "啟用" : "停用"}`,

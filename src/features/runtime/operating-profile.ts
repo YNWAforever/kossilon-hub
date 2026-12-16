@@ -1,13 +1,21 @@
 export type OutboundClientChannel = "email" | "whatsapp" | "in_app";
 export type DocumentUploadIntake = "allowed" | "quarantine-only" | "disabled";
 export type OperatingProfileId = "standard" | "email-first-pilot" | "locked";
+export type EmergencyPauseId =
+  | "client_messaging"
+  | "client_links"
+  | "automatic_reminders"
+  | "document_intake"
+  | "staff_invitations"
+  | "document_scan_release";
+export type EmergencyPauses = Record<EmergencyPauseId, boolean>;
 
 export type OperatingProfile = {
   id: OperatingProfileId;
   /** False means the configuration was invalid and every sensitive control is locked. */
   valid: boolean;
   allows: {
-    /** Channels that may enter and leave the customer notification outbox. */
+    /** Maximum channel scope. The pilot permits only isolated simulations. */
     outboundClientChannels: readonly OutboundClientChannel[];
     /** Whether scheduled reminder sweeps may enqueue new automatic reminders. */
     automaticReminderSweeps: boolean;
@@ -41,7 +49,7 @@ export const STANDARD_OPERATING_PROFILE = defineProfile({
 
 /**
  * Initial email-first pilot. Bindings may exist, but they do not expand this
- * allowlist: only email outbox rows may be queued or claimed, automatic
+ * allowlist: only the separate email simulator is in scope, automatic
  * reminder sweeps stay paused, and uploaded bytes may enter quarantine only.
  */
 export const EMAIL_FIRST_PILOT_PROFILE = defineProfile({
@@ -72,24 +80,87 @@ export const LOCKED_OPERATING_PROFILE = defineProfile({
   },
 });
 
+const EMERGENCY_ENV: Record<EmergencyPauseId, string> = {
+  client_links: "KOSSILON_PAUSE_CLIENT_LINKS",
+  staff_invitations: "KOSSILON_PAUSE_STAFF_INVITATIONS",
+  client_messaging: "KOSSILON_PAUSE_CLIENT_MESSAGING",
+  automatic_reminders: "KOSSILON_PAUSE_AUTOMATIC_REMINDERS",
+  document_intake: "KOSSILON_PAUSE_DOCUMENT_INTAKE",
+  document_scan_release: "KOSSILON_PAUSE_DOCUMENT_SCAN_RELEASE",
+};
+
+/** Independent fail-closed emergency switches. Explicit true-like values pause. */
+export function resolveEmergencyPauses(env: Record<string, string | undefined>): EmergencyPauses {
+  const read = (id: EmergencyPauseId) => {
+    const raw = env[EMERGENCY_ENV[id]]?.trim().toLowerCase();
+    if (!raw || raw === "0" || raw === "false" || raw === "off" || raw === "no") return false;
+    return true;
+  };
+  return {
+    client_links: read("client_links"),
+    staff_invitations: read("staff_invitations"),
+    client_messaging: read("client_messaging"),
+    automatic_reminders: read("automatic_reminders"),
+    document_intake: read("document_intake"),
+    document_scan_release: read("document_scan_release"),
+  };
+}
+
+function applyEmergencyPauses(
+  profile: OperatingProfile,
+  env: Record<string, string | undefined>,
+): OperatingProfile {
+  const pauses = resolveEmergencyPauses(env);
+  if (!Object.values(pauses).some(Boolean)) return profile;
+  return defineProfile({
+    ...profile,
+    allows: {
+      ...profile.allows,
+      outboundClientChannels: pauses.client_messaging ? [] : profile.allows.outboundClientChannels,
+      automaticReminderSweeps: pauses.automatic_reminders
+        ? false
+        : profile.allows.automaticReminderSweeps,
+      documentUploadIntake: pauses.document_intake
+        ? "disabled"
+        : profile.allows.documentUploadIntake,
+      documentScanRelease: pauses.document_scan_release
+        ? false
+        : profile.allows.documentScanRelease,
+    },
+  });
+}
+
 /**
  * Absent or blank means the pre-existing standard behaviour. Any nonblank value
  * must match one of the two named profiles exactly after trimming and folding
  * case; there is deliberately no fuzzy or prefix matching.
  */
-export function resolveOperatingProfile(configured: unknown): OperatingProfile {
+export function resolveOperatingProfile(
+  configured: unknown,
+  env: Record<string, string | undefined> = {},
+): OperatingProfile {
+  let profile: OperatingProfile;
   if (typeof configured !== "string" || configured.trim() === "") {
-    return STANDARD_OPERATING_PROFILE;
+    profile = STANDARD_OPERATING_PROFILE;
+  } else {
+    const normalized = configured.trim().toLowerCase();
+    profile =
+      normalized === "standard"
+        ? STANDARD_OPERATING_PROFILE
+        : normalized === "email-first-pilot"
+          ? EMAIL_FIRST_PILOT_PROFILE
+          : LOCKED_OPERATING_PROFILE;
   }
-  const normalized = configured.trim().toLowerCase();
-  if (normalized === "standard") return STANDARD_OPERATING_PROFILE;
-  if (normalized === "email-first-pilot") return EMAIL_FIRST_PILOT_PROFILE;
-  return LOCKED_OPERATING_PROFILE;
+  // A misplaced rehearsal stage must never inherit standard live delivery.
+  if (env.KOSSILON_EMAIL_STAGE?.trim() && profile.id !== "email-first-pilot")
+    return LOCKED_OPERATING_PROFILE;
+  return applyEmergencyPauses(profile, env);
 }
 
 export function currentOperatingProfile(): OperatingProfile {
   return resolveOperatingProfile(
     typeof process === "undefined" ? undefined : process.env.KOSSILON_OPERATING_PROFILE,
+    typeof process === "undefined" ? {} : process.env,
   );
 }
 

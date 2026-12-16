@@ -11,6 +11,13 @@ import {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("operating profiles", () => {
+  it("never falls back to the standard dispatcher when a rehearsal stage is misplaced", () => {
+    for (const configured of [undefined, "standard", "pilot-typo"]) {
+      expect(
+        resolveOperatingProfile(configured, { KOSSILON_EMAIL_STAGE: "pilot_recipients" }),
+      ).toEqual(LOCKED_OPERATING_PROFILE);
+    }
+  });
   it("keeps the standard deployment behaviour when nothing is configured", () => {
     expect(resolveOperatingProfile(undefined)).toEqual(STANDARD_OPERATING_PROFILE);
     expect(resolveOperatingProfile("")).toEqual(STANDARD_OPERATING_PROFILE);

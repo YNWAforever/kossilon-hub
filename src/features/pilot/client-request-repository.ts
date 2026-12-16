@@ -4,6 +4,10 @@ import { assertApplicationWriteSchema } from "@/server/application-schema";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import { requireCurrentNarAdmin } from "@/features/nar-import/authorization";
 import {
+  currentOperatingProfile,
+  resolveEmergencyPauses,
+} from "@/features/runtime/operating-profile";
+import {
   createClientResponseRequestSchema,
   clientResponseTokenSchema,
   hashClientResponseToken,
@@ -20,6 +24,10 @@ import {
 
 type Tx = postgres.TransactionSql;
 type Query = SqlClient | Tx;
+
+function linksPaused() {
+  return !currentOperatingProfile().valid || resolveEmergencyPauses(process.env).client_links;
+}
 
 export type CreatedClientResponse = {
   id: string;
@@ -67,6 +75,7 @@ export function createClientResponseRepository(sql: Query = getSqlClient()) {
   return {
     create(actor: AuthenticatedActor, value: CreateClientResponseRequest) {
       return runAdmin<CreatedClientResponse | null>(actor, true, async (tx, userId) => {
+        if (linksPaused()) return null;
         if (!(await migrationAvailable(tx))) return null;
         const input = createClientResponseRequestSchema.parse(value);
         const [company] = await tx<
@@ -176,7 +185,7 @@ export function createClientResponseRepository(sql: Query = getSqlClient()) {
     },
 
     async getPublic(token: string, now: string) {
-      if (!clientResponseTokenSchema.safeParse(token).success)
+      if (linksPaused() || !clientResponseTokenSchema.safeParse(token).success)
         return { state: "unavailable" as const };
       if (!(await migrationAvailable(sql))) return { state: "unavailable" as const };
       const hash = await hashClientResponseToken(token);
@@ -208,6 +217,7 @@ export function createClientResponseRepository(sql: Query = getSqlClient()) {
     submit(token: string, input: unknown, now: string): Promise<boolean> {
       const execute = async (tx: Tx) => {
         if (
+          linksPaused() ||
           !clientResponseTokenSchema.safeParse(token).success ||
           !Number.isFinite(Date.parse(now))
         )

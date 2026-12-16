@@ -75,6 +75,18 @@ export async function dispatchDueNotificationsWithDependencies(
   if (allowedChannels.length === 0) {
     throw new Error("Operating profile does not allow outbound client messaging.");
   }
+  // Pilot simulations run in their own audit ledger, never against a queued client row.
+  if (profile.id === "email-first-pilot")
+    return {
+      claimed: 0,
+      sent: 0,
+      retried: 0,
+      permanentlyFailed: 0,
+      superseded: 0,
+      sentButUnrecorded: 0,
+      suppressedFixtureOrigin: 0,
+      staleSuperseded: 0,
+    };
   const allowWhatsApp = allowedChannels.includes("whatsapp");
   const repository = dependencies.createRepository();
   const whatsAppRepository = allowWhatsApp ? dependencies.createWhatsAppRepository?.() : undefined;

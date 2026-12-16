@@ -91,17 +91,27 @@ export function parseOperatingProfile(value: unknown): RuntimeOperatingProfile |
     (profile) =>
       profile.id === raw.id &&
       profile.valid === raw.valid &&
-      profile.allows.automaticReminderSweeps === a.automaticReminderSweeps &&
-      profile.allows.documentUploadIntake === a.documentUploadIntake &&
-      profile.allows.documentScanRelease === a.documentScanRelease &&
-      profile.allows.outboundClientChannels.join(",") === rawChannels.join(","),
+      (!a.automaticReminderSweeps || profile.allows.automaticReminderSweeps) &&
+      (a.documentUploadIntake === "disabled" ||
+        profile.allows.documentUploadIntake === a.documentUploadIntake) &&
+      (!a.documentScanRelease || profile.allows.documentScanRelease) &&
+      (rawChannels.length === 0 ||
+        (rawChannels.length === profile.allows.outboundClientChannels.length &&
+          rawChannels.every(
+            (channel, index) => channel === profile.allows.outboundClientChannels[index],
+          ))),
   );
   if (!candidate) return null;
   return {
     ...candidate,
     allows: {
-      ...candidate.allows,
-      outboundClientChannels: [...candidate.allows.outboundClientChannels],
+      automaticReminderSweeps: a.automaticReminderSweeps,
+      documentScanRelease: a.documentScanRelease,
+      documentUploadIntake:
+        a.documentUploadIntake === "disabled" ? "disabled" : candidate.allows.documentUploadIntake,
+      outboundClientChannels: rawChannels.length
+        ? [...candidate.allows.outboundClientChannels]
+        : [],
     },
   };
 }
@@ -185,7 +195,7 @@ async function loadCapabilities(): Promise<{
   const configured = Object.fromEntries(rows.map((row) => [row.id, row.configured]));
   // Navigation reports what this deployment may use, not merely which secret
   // exists. Rows above stay raw so the setup panel can still show bound names.
-  if (operatingProfile && !operatingProfile.allows.outboundClientChannels.includes("whatsapp")) {
+  if (!operatingProfile?.allows.outboundClientChannels.includes("whatsapp")) {
     configured.whatsapp = false;
   }
   return { configured, rows, security, operatingProfile };

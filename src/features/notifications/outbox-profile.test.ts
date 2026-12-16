@@ -9,6 +9,11 @@ describe("notification outbox under the pilot operating profile", () => {
     const queries = vi.fn();
     const blocked = [
       {
+        channel: "email" as const,
+        notificationType: "follow_up",
+        recipient: "preview@example.invalid",
+      },
+      {
         channel: "whatsapp" as const,
         notificationType: "follow_up",
         recipient: "+85290000000",

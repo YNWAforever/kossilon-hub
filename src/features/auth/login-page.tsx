@@ -16,6 +16,7 @@ import { StatusPill } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { administratorMailto } from "@/features/auth/administrator-contact";
+import { StaffInvitationEntry } from "@/features/identity/accept-staff-invitation";
 import { classifyAuthFailure, useAuth } from "@/features/auth/auth-context-neon";
 import { authMethodsFor } from "@/features/auth/auth-methods";
 import { DemoIdentityPicker } from "@/features/auth/demo-identity-picker";
@@ -558,6 +559,12 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
               </Button>
             </form>
 
+            {!demoAuth && authIssue?.kind === "unauthorized" && (
+              <StaffInvitationEntry
+                english={locale === "en"}
+                onAccepted={() => void retryLoginSession()}
+              />
+            )}
             {authIssue?.kind === "service" && (
               <Button
                 className="mt-3 w-full"

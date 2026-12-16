@@ -668,25 +668,33 @@ describe("runtime dispatch wiring", () => {
     expect(summary.cancelledNoLongerApplicable).toBeUndefined();
   });
 
-  it("claims only email under the email-first pilot and skips WhatsApp channel setup", async () => {
-    const emailRow = { ...row, channel: "email" as const, recipient: "client@example.invalid" };
-    const repo = repository([emailRow]);
-    const createWhatsAppRepository = vi.fn();
-    const summary = await dispatchDueNotificationsWithDependencies(
-      { now: "2026-07-14T09:00:00.000Z", limit: 10 },
-      {
-        currentProviderMode: () => "local",
-        operatingProfile: () => EMAIL_FIRST_PILOT_PROFILE,
-        createRepository: () => repo,
-        createWhatsAppRepository,
-      },
-    );
-    expect(repo.claimDue).toHaveBeenCalledWith("2026-07-14T09:00:00.000Z", 10, {
-      channels: ["email"],
-    });
-    expect(createWhatsAppRepository).not.toHaveBeenCalled();
-    expect(summary.sent).toBe(1);
-  });
+  it.each(["disabled", "simulated", "isolated_provider", "pilot_recipients"])(
+    "keeps the real queue and providers untouched in pilot stage %s",
+    async (stage) => {
+      vi.stubEnv("KOSSILON_EMAIL_STAGE", stage);
+      try {
+        const createRepository = vi.fn(() => repository([row]));
+        const getResendConfig = vi.fn();
+        const createTransport = vi.fn(() => ({ dispatch: vi.fn() }));
+        const summary = await dispatchDueNotificationsWithDependencies(
+          { now: "2026-07-14T09:00:00.000Z" },
+          {
+            currentProviderMode: () => "live",
+            operatingProfile: () => EMAIL_FIRST_PILOT_PROFILE,
+            createRepository,
+            createTransport,
+            getResendConfig,
+          },
+        );
+        expect(summary).toMatchObject({ claimed: 0, sent: 0 });
+        expect(createRepository).not.toHaveBeenCalled();
+        expect(createTransport).not.toHaveBeenCalled();
+        expect(getResendConfig).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it("refuses dispatch before opening a repository when the profile is invalid", async () => {
     const createRepository = vi.fn(() => repository([row]));
