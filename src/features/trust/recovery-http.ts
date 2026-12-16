@@ -1,4 +1,4 @@
-import { readLimited } from "@/server/read-limited";
+import { readLimited } from "../../server/read-limited.ts";
 import { z } from "zod";
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
