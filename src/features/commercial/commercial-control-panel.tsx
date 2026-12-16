@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, BarChart3, CheckCircle2, ReceiptText, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
+import { InvoiceCheckout, Reconciliation } from "./checkout-panel";
 import {
   changeCommercialCollection,
   changeCommercialSubscription,
@@ -112,13 +113,18 @@ function inDaysHkt(days: number): string {
   return shifted.toISOString().slice(0, 10);
 }
 
-type Mutator = (action: () => Promise<CommercialActionResult>, success: string) => Promise<boolean>;
+export type Mutator = (
+  action: () => Promise<CommercialActionResult>,
+  success: string,
+) => Promise<boolean>;
 
-export function CommercialControlPanel() {
+export function CommercialControlPanel({ actorScope }: { actorScope: string }) {
   const client = useQueryClient();
+  const queryKey = ["commercial", "control", actorScope] as const;
   const query = useQuery({
-    queryKey: ["commercial", "control"],
+    queryKey,
     queryFn: () => getCommercialStatus(),
+    gcTime: 0,
     retry: false,
     refetchInterval: 60_000,
   });
@@ -141,13 +147,15 @@ export function CommercialControlPanel() {
         });
         return false;
       }
-      setNotice({ text: success });
+      setNotice({
+        text: result.outcome === "mock-review" ? "模擬事件已列入對賬清單，賬單餘額不變。" : success,
+      });
       return true;
     } catch {
       setNotice({ text: "未能完成操作；沒有自動重試。", error: true });
       return false;
     } finally {
-      await client.invalidateQueries({ queryKey: ["commercial", "control"] });
+      await client.invalidateQueries({ queryKey });
       setPending(false);
     }
   }
@@ -181,7 +189,7 @@ export function CommercialControlPanel() {
             商業方案、賬單及用量
           </h2>
           <p className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">
-            觀察及記錄用途。方案限額只發出提醒，不會封鎖案件、聯絡人、文件或現有工作。所有收款為內部人工記錄，不會自動收費、發出真實賬單或發送電郵。
+            方案限額只供參考，不會封鎖現有工作。人工收款及模擬付款只供內部記錄，不會扣款、寄出賬單或發送電郵。
           </p>
         </div>
         <Button size="sm" variant="outline" disabled={pending} onClick={() => void query.refetch()}>
@@ -204,6 +212,9 @@ export function CommercialControlPanel() {
       ) : null}
 
       <SubscriptionOverview data={data} />
+      {data.checkout ? (
+        <Reconciliation checkout={data.checkout} pending={pending} mutate={mutate} />
+      ) : null}
       <SubscriptionActions data={data} pending={pending} mutate={mutate} />
       <InvoiceSection data={data} pending={pending} mutate={mutate} />
       <UsageSection
@@ -650,7 +661,13 @@ function InvoiceSection({
       ) : (
         <div className="space-y-3">
           {data.invoices.map((invoice) => (
-            <InvoiceCard key={invoice.id} invoice={invoice} pending={pending} mutate={mutate} />
+            <InvoiceCard
+              key={invoice.id}
+              invoice={invoice}
+              checkout={data.checkout}
+              pending={pending}
+              mutate={mutate}
+            />
           ))}
         </div>
       )}
@@ -721,10 +738,12 @@ function CreateInvoiceForm({ pending, mutate }: { pending: boolean; mutate: Muta
 
 function InvoiceCard({
   invoice,
+  checkout,
   pending,
   mutate,
 }: {
   invoice: CommercialInvoiceView;
+  checkout: CommercialStatus["checkout"];
   pending: boolean;
   mutate: Mutator;
 }) {
@@ -733,6 +752,7 @@ function InvoiceCard({
   const canVoid =
     invoice.voidedAt === null &&
     invoice.summary.approvedCents === 0 &&
+    invoice.summary.simulatedCents === 0 &&
     invoice.summary.pendingCents === 0 &&
     invoice.summary.creditedCents === 0;
   return (
@@ -748,10 +768,12 @@ function InvoiceCard({
           </p>
         </div>
         <span className="rounded-full bg-muted px-2 py-0.5 text-xs">
-          {invoiceStatusLabels[invoice.summary.status]}
+          {invoice.summary.simulatedCents > 0
+            ? "模擬結清"
+            : invoiceStatusLabels[invoice.summary.status]}
         </span>
       </div>
-      <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
         <div>
           <dt className="text-muted-foreground">總額</dt>
           <dd className="font-medium tabular-nums">{money.format(invoice.amountCents / 100)}</dd>
@@ -760,6 +782,12 @@ function InvoiceCard({
           <dt className="text-muted-foreground">已批准</dt>
           <dd className="font-medium tabular-nums">
             {money.format(invoice.summary.approvedCents / 100)}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">模擬入賬</dt>
+          <dd className="font-medium tabular-nums">
+            {money.format(invoice.summary.simulatedCents / 100)}
           </dd>
         </div>
         <div>
@@ -781,6 +809,9 @@ function InvoiceCard({
           </dd>
         </div>
       </dl>
+      {checkout ? (
+        <InvoiceCheckout invoice={invoice} checkout={checkout} pending={pending} mutate={mutate} />
+      ) : null}
       <details className="rounded-md border p-3">
         <summary className="cursor-pointer text-xs font-medium">收款憑證、審批及貸項</summary>
         <div className="mt-3 space-y-3">

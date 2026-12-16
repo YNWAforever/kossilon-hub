@@ -119,7 +119,7 @@ function ProductionAdminConsole() {
       <ProductionStaffAdmin actorScope={actorScope} />
       <RequestAccessQueue key={actorScope} actorScope={actorScope} />
       <IntegrationSetupPanel />
-      <CommercialControlPanel />
+      <CommercialControlPanel key={actorScope} actorScope={actorScope} />
     </div>
   );
 }

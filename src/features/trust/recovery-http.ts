@@ -1,3 +1,4 @@
+import { readLimited } from "@/server/read-limited";
 import { z } from "zod";
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -53,28 +54,6 @@ export function validReceipt(value: unknown, now: number) {
   return r;
 }
 
-async function readLimited(request: Request) {
-  if (Number(request.headers.get("content-length")) > limit) return null;
-  const reader = request.body?.getReader();
-  if (!reader) return new Uint8Array(0);
-  const buffer = new Uint8Array(limit);
-  let length = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) return buffer.slice(0, length);
-      if (length + value.length > limit) {
-        await reader.cancel();
-        return null;
-      }
-      buffer.set(value, length);
-      length += value.length;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
 function result(status: number) {
   return Response.json(
     { ok: status === 201 },
@@ -97,7 +76,7 @@ export function createRecoveryHttpHandler(input: {
     const signature = request.headers.get("x-kossilon-signature");
     if (!signature || !hash.safeParse(signature).success) return result(401);
     try {
-      const bytes = await readLimited(request);
+      const bytes = await readLimited(request, limit);
       if (!bytes) return result(413);
       const key = await crypto.subtle.importKey(
         "raw",

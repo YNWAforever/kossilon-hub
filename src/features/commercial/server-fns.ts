@@ -1,5 +1,5 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
-import { collectionCommand, subscriptionCommand } from "./commands";
+import { checkoutCommand, collectionCommand, subscriptionCommand } from "./commands";
 import type { CommercialActionResult, CommercialStatus } from "./repository";
 
 const context = createServerOnlyFn(async () => {
@@ -62,3 +62,14 @@ export const recordCommercialUsageSnapshot = createServerFn({ method: "POST" }).
     }
   },
 );
+
+export const changeCommercialCheckout = createServerFn({ method: "POST" })
+  .validator(checkoutCommand)
+  .handler(async ({ data }): Promise<CommercialActionResult> => {
+    try {
+      const { actor, repository } = await context();
+      return await repository.checkout(actor, data);
+    } catch {
+      return unavailable();
+    }
+  });

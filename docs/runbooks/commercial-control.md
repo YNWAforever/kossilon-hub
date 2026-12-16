@@ -1,11 +1,11 @@
 # Phase H commercial control plane
 
-This runbook covers the per-firm commercial records exposed on `/admin`: plan packaging, observe-only entitlement checks, internal HKD invoices, manual payment approval, and monthly usage/cost snapshots. It is deliberately separate from customer reminders, document release and outbound messaging.
+The commercial panel in `/admin` shows a firm's plan, limits, current usage, monthly snapshots, internal HKD invoices and payment history. H4A adds a preview-only mock checkout and a reconciliation list. These records have no effect on customer reminders, document release or outbound messaging.
 
 ## Safety boundary
 
-- The phase is **observe-only**. No table in migration `0095_commercial_control_plane.sql` can block companies, cases, contacts, documents, invitations or logins.
-- There is no payment-provider connection, card charge, automatic renewal, tax calculation, FX conversion, invoice PDF, email or customer portal. The operator records agreed terms and manual evidence; no message leaves the application.
+- Plan limits are **observe-only**. The commercial tables have no control over companies, cases, contacts, documents, invitations or logins.
+- Only active firm Admins with a verified staff identity can view billing, create a checkout or review exceptions. Client portal users have no access. The mock runs in the server process and accepts no card data, payment URL or browser redirect. It has no live provider connection.
 - A real deployment still needs the existing release approvals. A local or CI pass is not permission to contact a client or enable reminders.
 - Reminder and messaging flags remain as previously approved. Commercial records never change `KOSSILON_PAUSE_*`, company reminder activation or outbox rows.
 
@@ -55,7 +55,30 @@ The ledger is HKD-only and internal. It is not a tax invoice and does not send a
 
 Derived invoice states are `open`, `partial`, `paid` and `void`; past-due open/partial invoices flag `overdue`. Balances are derived from immutable invoice amount, approved payments, pending reservations and credits. Do not edit rows to force a state.
 
-The provider-neutral event contract in `src/features/commercial/collections.ts` normalizes bounded `mock`, `stripe` and `airwallex` events and separates identical replays, conflicting key reuse and invalid payloads. It is not connected to a route or webhook in H. Any future adapter must persist an idempotency receipt and reconcile against the ledger before changing payment state.
+## H4A mock checkout and reconciliation
+
+### Prepare an isolated preview
+
+1. Use a protected preview with a verified test workspace and synthetic invoices only. Deploy the compatible code before applying the migration. An existing 0095 database keeps its manual collection workflow while the new controls remain unavailable.
+2. Apply `0096_mock_checkout.sql` through the migration runner on the test database. It adds three private tables for attempts, verified receipts and exceptions, plus a unique workspace and invoice index. It has no backfill. The application role needs select, insert and update on sessions and exceptions, and select and insert on receipts. No grant to `PUBLIC` is needed.
+3. The server requires `VERCEL_ENV=preview`, a non-production target, `BILLING_CHECKOUT_MODE=mock` and a dedicated `BILLING_MOCK_SECRET` of at least 32 characters. Generate a random value in the preview secret store. Keep it separate from recovery, identity, storage, cron and messaging keys. Never expose the value through a public build variable or browser request. Production refuses activation.
+4. Leave the reminder, scheduler and live-email settings paused. No provider account, payment credentials or outbound request is needed. The mock account is `mock-` followed by the verified firm ID.
+
+### Run the exercise
+
+1. In the Admin commercial panel open an unpaid or partly paid invoice with no manual payments awaiting review. Select **開始模擬付款**. The server rechecks the displayed HKD balance. A session covers the entire remaining balance and expires in 30 minutes. A repeated request with the same key and inputs returns the same session.
+2. Choose **模擬付款成功** or **模擬付款失敗**. Success shows **模擬結清** and a separate simulated amount. Only the simulated balance changes. The manual approval total and subscription stay unchanged. A failed session leaves the balance available for another attempt.
+3. For a settled attempt, simulate a refund or chargeback. Check **模擬付款對賬** for the reason, amount, event and invoice reference. **標記已查閱** records the reviewer and time. It never reverses settlement or changes the invoice. The panel prioritizes unreviewed items and shows up to 100 exceptions and the latest 100 receipts.
+4. Try a manual payment, credit or void while a checkout is open. These actions permanently retire the existing checkout. Rejecting a manual reservation later still requires a new checkout. Both paths lock the same workspace and invoice before changing the available balance.
+5. Remove the two mock settings to close initiation, simulation and event ingestion. The Admin can still inspect history. Recorded mock settlements continue to count against their test invoices. Keep the database isolated and discard the test branch when its evidence is no longer needed.
+
+### Automated event checks
+
+`POST /api/billing/mock` accepts at most 8 KiB of JSON. The server verifies a lowercase hexadecimal HMAC-SHA256 in `x-mock-signature` over the decimal `x-mock-time` in Unix milliseconds, a literal dot and the original body bytes. The timestamp must be within the preceding five minutes. The strict event envelope in `src/features/commercial/mock-checkout.ts` binds the provider, event ID, account, workspace, session, invoice number, amount in cents, currency, event kind and occurrence time.
+
+The server persists normalized evidence and a digest without retaining the raw payload or signature. The first receipt for an event ID remains authoritative. The same bytes return `200` on retry. Conflicting reuse returns `409` and creates one exception per distinct payload. A recorded success or failure returns `201`. Signed discrepancies and reversal requests return `202` for review. Invalid signatures, including expired signatures, leave no receipt. A fresh signature cannot make an old or out-of-order settlement eligible.
+
+No live adapter is installed. Any real provider integration requires separate review and a new release decision.
 
 ## Actual usage and cost estimation
 

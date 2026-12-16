@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   getCommercialStatus: vi.fn(),
   changeCommercialSubscription: vi.fn(),
   changeCommercialCollection: vi.fn(),
+  changeCommercialCheckout: vi.fn(),
   recordCommercialUsageSnapshot: vi.fn(),
 }));
 vi.mock("./server-fns", () => api);
@@ -53,6 +54,7 @@ function configuredStatus(invoices: CommercialInvoiceView[] = []): CommercialSta
   const cost = estimateInfrastructureCost(usageCounts);
   const margin = estimateMargin(subscription.monthlyPriceCents, cost.totalCents);
   return {
+    checkout: null,
     subscription,
     entitlement,
     usage: {
@@ -77,6 +79,7 @@ function unconfiguredStatus(): CommercialStatus {
   const entitlement = assessEntitlements({ subscription: null, usage: usageCounts, now });
   const cost = estimateInfrastructureCost(usageCounts);
   return {
+    checkout: null,
     subscription: null,
     entitlement,
     usage: {
@@ -103,10 +106,145 @@ function renderPanel(status: CommercialStatus | null) {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <CommercialControlPanel />
+      <CommercialControlPanel actorScope="admin-one" />
     </QueryClientProvider>,
   );
 }
+
+const openInvoice: CommercialInvoiceView = {
+  id: "44444444-4444-4444-8444-444444444444",
+  invoiceNumber: "INV-20261216-A1B2C3D4",
+  planKey: "starter",
+  currency: "HKD",
+  amountCents: 8000,
+  description: "Test subscription",
+  dueDate: "2026-12-31",
+  periodStart: null,
+  periodEnd: null,
+  voidedAt: null,
+  voidReason: null,
+  createdBy: "Admin One",
+  createdAt: now.toISOString(),
+  payments: [],
+  credits: [],
+  summary: {
+    approvedCents: 0,
+    simulatedCents: 0,
+    pendingCents: 0,
+    creditedCents: 0,
+    outstandingCents: 8000,
+    availableToRecordCents: 8000,
+    status: "open",
+    overdue: false,
+  },
+};
+
+describe("Admin billing simulation", () => {
+  it("clears the previous Admin's billing data while another session is being verified", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (scope: string) => (
+      <QueryClientProvider client={client}>
+        <CommercialControlPanel key={scope} actorScope={scope} />
+      </QueryClientProvider>
+    );
+    api.getCommercialStatus
+      .mockResolvedValueOnce(configuredStatus([openInvoice]))
+      .mockResolvedValueOnce(null);
+    const { rerender } = render(view("admin-one"));
+    expect(await screen.findByText(/Test subscription/)).toBeTruthy();
+    rerender(view("other-session"));
+    expect(screen.queryByText(/Test subscription/)).toBeNull();
+    expect(await screen.findByText(/商業控制未部署/)).toBeTruthy();
+  });
+  it("shows a two-step mock action only on eligible balances and never collects card data", async () => {
+    const state = configuredStatus([openInvoice]);
+    state.checkout = { enabled: true, sessions: [], receipts: [], exceptions: [] };
+    renderPanel(state);
+    const start = await screen.findByRole("button", { name: "開始模擬付款" });
+    expect(screen.queryByLabelText(/卡號|card number/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "模擬付款成功" })).toBeNull();
+    api.changeCommercialCheckout.mockResolvedValue({ ok: true, outcome: "checkout-started" });
+    fireEvent.click(start);
+    await waitFor(() =>
+      expect(api.changeCommercialCheckout).toHaveBeenCalledWith({
+        data: {
+          action: "start",
+          invoiceId: openInvoice.id,
+          expectedCents: 8000,
+          idempotencyKey: expect.any(String),
+        },
+      }),
+    );
+  });
+  it("shows outstanding review evidence and submits only the session and chosen result", async () => {
+    const state = configuredStatus([openInvoice]);
+    const id = crypto.randomUUID();
+    state.checkout = {
+      enabled: true,
+      sessions: [
+        {
+          id,
+          invoiceId: openInvoice.id,
+          invoiceNumber: openInvoice.invoiceNumber,
+          amountCents: 8000,
+          status: "open",
+          createdAt: now.toISOString(),
+          expiresAt: new Date(+now + 1800000).toISOString(),
+          createdBy: "Admin One",
+        },
+      ],
+      receipts: [
+        {
+          id: crypto.randomUUID(),
+          eventId: "event_100",
+          kind: "payment.succeeded",
+          sessionId: id,
+          invoiceNumber: openInvoice.invoiceNumber,
+          currency: "HKD",
+          amountCents: 7900,
+          receivedAt: now.toISOString(),
+          disposition: "review",
+          actor: null,
+        },
+      ],
+      exceptions: [
+        {
+          id: crypto.randomUUID(),
+          reason: "amount",
+          kind: "payment.succeeded",
+          eventId: "event_100",
+          invoiceNumber: openInvoice.invoiceNumber,
+          currency: "HKD",
+          amountCents: 7900,
+          receivedAt: now.toISOString(),
+          acknowledgedAt: null,
+          acknowledgedBy: null,
+        },
+      ],
+    };
+    renderPanel(state);
+    expect(await screen.findByText(/金額不符/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "標記已查閱" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "開始模擬付款" })).toBeNull();
+    api.changeCommercialCheckout.mockResolvedValue({ ok: true, outcome: "mock-review" });
+    fireEvent.click(screen.getByRole("button", { name: "模擬付款成功" }));
+    expect(await screen.findByRole("status")).toBeTruthy();
+    await waitFor(() =>
+      expect(api.changeCommercialCheckout).toHaveBeenCalledWith({
+        data: { action: "simulate", sessionId: id, kind: "payment.succeeded" },
+      }),
+    );
+    expect(await screen.findByText(/已列入對賬清單/)).toBeTruthy();
+  });
+  it("retains mock evidence but suppresses checkout actions when the adapter is disabled", async () => {
+    const state = configuredStatus([openInvoice]);
+    state.checkout = { enabled: false, receipts: [], exceptions: [], sessions: [] };
+    renderPanel(state);
+    expect(await screen.findByText(/模擬付款已停用/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "開始模擬付款" })).toBeNull();
+    expect(screen.getByText("收款憑證、審批及貸項")).toBeTruthy();
+  });
+});
 
 describe("commercial control plane panel", () => {
   it("explains the unavailable state when migration 0095 or permission is absent", async () => {
@@ -201,6 +339,7 @@ describe("commercial control plane panel", () => {
       createdAt: "2026-12-16T03:30:00.000Z",
       summary: {
         approvedCents: 0,
+        simulatedCents: 0,
         pendingCents: 180_000,
         creditedCents: 0,
         outstandingCents: 180_000,

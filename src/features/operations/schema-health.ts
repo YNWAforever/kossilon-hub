@@ -88,6 +88,7 @@ export const EXPECTED_MIGRATIONS = [
   "0093_pilot_activation_controls.sql",
   "0094_pilot_live_email_readiness.sql",
   "0095_commercial_control_plane.sql",
+  "0096_mock_checkout.sql",
 ] as const;
 
 export const ONBOARDING_COMPLETION_MIGRATION = "0084_request_access_onboarding_completion.sql";
@@ -124,6 +125,7 @@ export const ROLLOUT_OPTIONAL_MIGRATIONS = [
   "0093_pilot_activation_controls.sql",
   "0094_pilot_live_email_readiness.sql",
   "0095_commercial_control_plane.sql",
+  "0096_mock_checkout.sql",
 ] as const;
 
 /** Intake completion and reminder-period history do not gate core writes. */

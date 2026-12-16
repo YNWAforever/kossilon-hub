@@ -15,6 +15,7 @@ export type PaymentStatus = "pending" | "approved" | "rejected";
 
 export type InvoiceSummary = {
   approvedCents: number;
+  simulatedCents: number;
   pendingCents: number;
   creditedCents: number;
   outstandingCents: number;
@@ -28,6 +29,7 @@ export function summarizeInvoice(
   payments: readonly { amountCents: number; status: PaymentStatus }[],
   credits: readonly { amountCents: number }[],
   today: string,
+  simulatedCents = 0,
 ): InvoiceSummary {
   const approvedCents = payments
     .filter((payment) => payment.status === "approved")
@@ -39,19 +41,18 @@ export function summarizeInvoice(
   const voided = invoice.voidedAt !== null;
   const outstandingCents = voided
     ? 0
-    : Math.max(0, invoice.amountCents - approvedCents - creditedCents);
-  const availableToRecordCents = voided
-    ? 0
-    : Math.max(0, invoice.amountCents - approvedCents - pendingCents - creditedCents);
+    : Math.max(0, invoice.amountCents - approvedCents - creditedCents - simulatedCents);
+  const availableToRecordCents = Math.max(0, outstandingCents - pendingCents);
   const status: InvoiceStatus = voided
     ? "void"
     : outstandingCents === 0
       ? "paid"
-      : approvedCents > 0 || creditedCents > 0
+      : approvedCents > 0 || creditedCents > 0 || simulatedCents > 0
         ? "partial"
         : "open";
   return {
     approvedCents,
+    simulatedCents,
     pendingCents,
     creditedCents,
     outstandingCents,

@@ -223,6 +223,11 @@ export default {
         })(request);
       }
 
+      if (pathname === "/api/billing/mock") {
+        const { handleCheckoutWebhook } = await import("./features/commercial/repository");
+        return handleCheckoutWebhook(request);
+      }
+
       if (pathname === "/api/trust/recovery") {
         const [{ createRecoveryHttpHandler }, { recoveryRuntime }] = await Promise.all([
           import("./features/trust/recovery-http"),

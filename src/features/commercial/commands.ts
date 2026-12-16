@@ -9,6 +9,22 @@ const expectedRevision = z.int().positive();
 const amountCents = z.int().positive().max(1_000_000_000_000);
 const isoDate = z.iso.date();
 
+export const checkoutCommand = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("start"),
+    invoiceId: z.uuid(),
+    idempotencyKey: z.uuid(),
+    expectedCents: amountCents,
+  }),
+  z.strictObject({
+    action: z.literal("simulate"),
+    sessionId: z.uuid(),
+    kind: z.enum(["payment.succeeded", "payment.failed", "refund.succeeded", "chargeback"]),
+  }),
+  z.strictObject({ action: z.literal("acknowledge"), exceptionId: z.uuid() }),
+]);
+export type CheckoutCommand = z.infer<typeof checkoutCommand>;
+
 export const limitOverridesInput = z
   .strictObject({
     activeCompanies: z.int().min(1).max(1_000_000).nullable().optional(),

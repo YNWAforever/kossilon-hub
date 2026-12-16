@@ -1,14 +1,18 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { TransactionSql } from "postgres";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createSqlClient } from "@/server/db/client";
 import type { AuthenticatedActor } from "@/features/auth/types";
-import { COMMERCIAL_MIGRATION_ID, createCommercialRepository } from "./repository";
+import {
+  COMMERCIAL_MIGRATION_ID,
+  createCommercialRepository,
+  handleCheckoutWebhook,
+} from "./repository";
 import type { UsageCounts } from "./entitlements";
 import { estimateInfrastructureCost, estimateMargin } from "./usage";
 
 const url = process.env.TEST_DATABASE_URL;
-const database = url ? createSqlClient(url) : null;
+const database = url ? createSqlClient(url, { max: 2 }) : null;
 afterAll(async () => {
   await database?.end();
 });
@@ -33,99 +37,96 @@ type Fixture = {
 
 async function withFixture(run: (fixture: Fixture) => Promise<void>) {
   const discard = new Error("discard fictional commercial fixture");
-  await expect(
-    database!.begin(async (tx) => {
-      const [server] = await tx`
+  try {
+    await database!.begin(async (tx) => {
+      await run(await prepareFixture(tx, true));
+      throw discard;
+    });
+  } catch (error) {
+    if (error !== discard) throw error;
+  }
+}
+
+async function prepareFixture(tx: TransactionSql, withUsage: boolean): Promise<Fixture> {
+  const [server] = await tx`
         select current_database() as db,current_setting('neon.branch_id',true) as branch
       `;
-      const branch = server.branch || "br-h-commercial";
-      if (!server.branch) await tx`select set_config('neon.branch_id',${branch},true)`;
-      const workspaceId = randomUUID();
-      const teamId = randomUUID();
-      const adminId = randomUUID();
-      const reviewerId = randomUUID();
-      const managerId = randomUUID();
-      const account = "c".repeat(32);
-      const bucket = "h-commercial-rehearsal";
-      const scope = createHash("sha256")
-        .update(
-          JSON.stringify([
-            workspaceId,
-            "preview",
-            firm,
-            server.db,
-            branch,
-            account,
-            bucket,
-            issuer,
-          ]),
-        )
-        .digest("hex");
-      await tx`
+  const branch = server.branch || "br-h-commercial";
+  if (!server.branch) await tx`select set_config('neon.branch_id',${branch},true)`;
+  const workspaceId = randomUUID();
+  const teamId = randomUUID();
+  const adminId = randomUUID();
+  const reviewerId = randomUUID();
+  const managerId = randomUUID();
+  const account = "c".repeat(32);
+  const bucket = "h-commercial-rehearsal";
+  const scope = createHash("sha256")
+    .update(
+      JSON.stringify([workspaceId, "preview", firm, server.db, branch, account, bucket, issuer]),
+    )
+    .digest("hex");
+  await tx`
         insert into trust_workspace(id,scope_sha256,capture_hours,restore_hours)
         values(${workspaceId},${scope},12,72)
       `;
-      const env: Record<string, string | undefined> = {
-        VERCEL_ENV: "preview",
-        FIRM_ID: firm,
-        TRUST_WORKSPACE_ID: workspaceId,
-        R2_ACCOUNT_ID: account,
-        R2_BUCKET_NAME: bucket,
-        NEON_AUTH_URL: issuer,
-        VITE_ENABLE_DEMO_AUTH: "false",
-        VITE_PROVIDER_MODE: "live",
-        DOCUMENTS_BUCKET: undefined,
-        R2_ENDPOINT: undefined,
-      };
-      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-      await tx`insert into teams(id,name) values(${teamId},${"Commercial " + teamId})`;
-      for (const [id, name, role] of [
-        [adminId, "Admin One", "Admin"],
-        [reviewerId, "Admin Reviewer", "Admin"],
-        [managerId, "Operations Manager", "Manager"],
-      ] as const) {
-        await tx`
+  const env: Record<string, string | undefined> = {
+    VERCEL_ENV: "preview",
+    FIRM_ID: firm,
+    TRUST_WORKSPACE_ID: workspaceId,
+    R2_ACCOUNT_ID: account,
+    R2_BUCKET_NAME: bucket,
+    NEON_AUTH_URL: issuer,
+    VITE_ENABLE_DEMO_AUTH: "false",
+    VITE_PROVIDER_MODE: "live",
+    DOCUMENTS_BUCKET: undefined,
+    R2_ENDPOINT: undefined,
+  };
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  await tx`insert into teams(id,name) values(${teamId},${"Commercial " + teamId})`;
+  for (const [id, name, role] of [
+    [adminId, "Admin One", "Admin"],
+    [reviewerId, "Admin Reviewer", "Admin"],
+    [managerId, "Operations Manager", "Manager"],
+  ] as const) {
+    await tx`
           insert into users(id,name,email,role,team_id,active)
           values(${id},${name},${id + "@example.invalid"},${role},${teamId},true)
         `;
-        await tx`
+    await tx`
           insert into staff_profiles(user_id,auth_user_id,role,team_id,active)
           values(${id},${"h:" + id},${role},${teamId},true)
         `;
-      }
-      const actor = (id: string, role: AuthenticatedActor["role"]): AuthenticatedActor => ({
-        authUserId: "h:" + id,
-        userId: id,
-        role,
-        teamId,
-        active: true,
-      });
-      const baselineState = await createCommercialRepository({ sql: tx, now: unitNow }).status(
-        actor(adminId, "Admin"),
-      );
-      const baseline: UsageCounts = {
-        activeCompanies: baselineState.usage.activeCompanies,
-        activeStaff: baselineState.usage.activeStaff,
-        storageBytes: baselineState.usage.storageBytes,
-        documentsScanned: baselineState.usage.documentsScanned,
-        outboundMessages: baselineState.usage.outboundMessages,
-      };
-      const [beforeSeed] = await tx<{ count: number }[]>`
+  }
+  const actor = (id: string, role: AuthenticatedActor["role"]): AuthenticatedActor => ({
+    authUserId: "h:" + id,
+    userId: id,
+    role,
+    teamId,
+    active: true,
+  });
+  const baselineState = await createCommercialRepository({ sql: tx, now: unitNow }).status(
+    actor(adminId, "Admin"),
+  );
+  const baseline: UsageCounts = {
+    activeCompanies: baselineState.usage.activeCompanies,
+    activeStaff: baselineState.usage.activeStaff,
+    storageBytes: baselineState.usage.storageBytes,
+    documentsScanned: baselineState.usage.documentsScanned,
+    outboundMessages: baselineState.usage.outboundMessages,
+  };
+  const [beforeSeed] = await tx<{ count: number }[]>`
         select count(*)::int as count from notification_outbox
       `;
-      await seedUsage(tx, { adminId, teamId, now });
-      await run({
-        tx,
-        admin: actor(adminId, "Admin"),
-        reviewer: actor(reviewerId, "Admin"),
-        manager: actor(managerId, "Manager"),
-        teamId,
-        baseline,
-        outboxRowsBefore: beforeSeed.count,
-      });
-      throw discard;
-    }),
-  ).rejects.toBe(discard);
+  if (withUsage) await seedUsage(tx, { adminId, teamId, now });
+  return {
+    tx,
+    admin: actor(adminId, "Admin"),
+    reviewer: actor(reviewerId, "Admin"),
+    manager: actor(managerId, "Manager"),
+    teamId,
+    baseline,
+    outboxRowsBefore: beforeSeed.count,
+  };
 }
 
 async function seedUsage(
@@ -183,6 +184,365 @@ async function seedUsage(
 function repo(tx: TransactionSql) {
   return createCommercialRepository({ sql: tx, now: unitNow });
 }
+
+const mockSecret = randomUUID();
+async function checkoutFixture(tx: TransactionSql, admin: AuthenticatedActor) {
+  vi.stubEnv("BILLING_CHECKOUT_MODE", "mock");
+  vi.stubEnv("BILLING_MOCK_SECRET", mockSecret);
+  vi.stubEnv("VERCEL_TARGET_ENV", "test-preview");
+  const repository = repo(tx);
+  await repository.applySubscription(admin, {
+    action: "initialize",
+    planKey: "starter",
+    status: "active",
+    monthlyPriceCents: 8000,
+    reason: "Simulated plan",
+  });
+  const invoice = await repository.applyCollection(admin, {
+    action: "create-invoice",
+    description: "Simulated invoice",
+    idempotencyKey: randomUUID(),
+    amountCents: 8000,
+    currency: "HKD",
+    dueDate: "2026-12-31",
+  });
+  const start = {
+    action: "start" as const,
+    invoiceId: invoice.id!,
+    expectedCents: 8000,
+    idempotencyKey: randomUUID(),
+  };
+  const state = await repository.status(admin);
+  const event = (sessionId: string) => ({
+    id: randomUUID(),
+    provider: "mock",
+    workspaceId: state.subscription!.workspaceId,
+    account: `mock-${firm}`,
+    sessionId,
+    invoiceNumber: state.invoices[0].invoiceNumber,
+    currency: "HKD",
+    amountCents: 8000,
+    occurredAt: now.toISOString(),
+    kind: "payment.succeeded",
+  });
+  const send = (data: object, at = now) => {
+    const body = JSON.stringify(data);
+    const signature = createHmac("sha256", mockSecret)
+      .update(`${at.getTime()}.${body}`)
+      .digest("hex");
+    return handleCheckoutWebhook(
+      new Request("https://example.invalid/api/billing/mock", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-mock-signature": signature,
+          "x-mock-time": String(at.getTime()),
+        },
+        body,
+      }),
+      { sql: tx, now: () => at },
+    ).then((response) => response.status);
+  };
+  const manual = {
+    action: "record-payment" as const,
+    invoiceId: start.invoiceId,
+    amountCents: 8000,
+    method: "fps" as const,
+    reference: "TEST-H4A",
+    receivedOn: "2026-12-16",
+  };
+  return { repository, start, event, send, manual };
+}
+
+describe.skipIf(!database)("H4A commercial checkout", () => {
+  it("serializes two PostgreSQL connections racing manual collection and mock settlement", async () => {
+    // Both connections must see the same test invoice before they begin.
+    const setup = await database!.begin(async (tx) => {
+      const { admin, teamId } = await prepareFixture(tx, false);
+      const { repository, start, manual } = await checkoutFixture(tx, admin);
+      const checkout = await repository.checkout(admin, start);
+      return {
+        admin,
+        teamId,
+        manual,
+        sessionId: checkout.id!,
+        workspaceId: process.env.TRUST_WORKSPACE_ID!,
+      };
+    });
+    const { admin, teamId, manual, sessionId, workspaceId } = setup;
+    try {
+      const pids = new Set<number>();
+      let ready!: () => void;
+      const barrier = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const attempt = (type: "manual" | "mock") =>
+        database!.begin(async (tx) => {
+          const [connection] =
+            await tx`select pg_backend_pid() as pid,current_setting('neon.branch_id',true) as branch`;
+          if (!connection.branch)
+            await tx`select set_config('neon.branch_id','br-h-commercial',true)`;
+          pids.add(connection.pid);
+          if (pids.size === 2) ready();
+          await barrier;
+          return type === "manual"
+            ? repo(tx).applyCollection(admin, manual)
+            : repo(tx).checkout(admin, {
+                action: "simulate",
+                sessionId,
+                kind: "payment.succeeded",
+              });
+        });
+      const [payment, checkout] = await Promise.allSettled([attempt("manual"), attempt("mock")]);
+      expect(pids.size).toBe(2);
+      const [totals] = await database!`select
+        (select sum(amount_cents)::int from commercial_payment_records where workspace_id=${workspaceId} and status='pending') as pending,
+        (select sum(amount_cents)::int from commercial_checkout_sessions where workspace_id=${workspaceId} and status='settled') as settled`;
+      if (payment.status === "fulfilled") {
+        expect(payment.value.ok).toBe(true);
+        expect(checkout).toMatchObject({ status: "fulfilled", value: { outcome: "mock-review" } });
+        expect(totals).toEqual({ pending: 8000, settled: null });
+      } else {
+        expect(payment.reason.message).toMatch(/balance/);
+        expect(checkout).toMatchObject({ status: "fulfilled", value: { outcome: "mock-settled" } });
+        expect(totals).toEqual({ pending: null, settled: 8000 });
+      }
+    } finally {
+      await database!.begin(async (tx) => {
+        for (const table of [
+          "commercial_checkout_exceptions",
+          "commercial_checkout_receipts",
+          "commercial_checkout_sessions",
+          "commercial_collection_events",
+          "commercial_payment_records",
+          "commercial_invoices",
+          "commercial_subscription_events",
+          "commercial_subscriptions",
+        ]) {
+          await tx`delete from ${tx(table)} where workspace_id=${workspaceId}`;
+        }
+        await tx`delete from trust_workspace where id=${workspaceId}`;
+        await tx`delete from staff_profiles where team_id=${teamId}`;
+        await tx`delete from users where team_id=${teamId}`;
+        await tx`delete from teams where id=${teamId}`;
+      });
+    }
+  });
+
+  it("requires the current verified Admin and correct workspace, and leaves 0095 manual actions usable", async () => {
+    await withFixture(async ({ tx, admin, manager }) => {
+      const { repository, start, manual } = await checkoutFixture(tx, admin);
+      for (const actor of [
+        manager,
+        { ...admin, role: "Client" as const },
+        { ...admin, active: false },
+        { ...admin, authUserId: "stale" },
+      ]) {
+        await expect(repository.checkout(actor, start)).rejects.toThrow(/Forbidden/);
+        await expect(repository.status(actor)).rejects.toThrow(/Forbidden/);
+      }
+      vi.stubEnv("FIRM_ID", "other-firm");
+      await expect(repository.checkout(admin, start)).rejects.toThrow(/workspace/i);
+      vi.stubEnv("FIRM_ID", firm);
+      vi.stubEnv("BILLING_CHECKOUT_MODE", undefined);
+      await expect(repository.checkout(admin, start)).rejects.toThrow(/unavailable/i);
+      vi.stubEnv("BILLING_CHECKOUT_MODE", "mock");
+      await tx`delete from schema_migrations where id='0096_mock_checkout.sql'`;
+      expect((await repository.status(admin)).checkout).toBeNull();
+      await expect(repository.checkout(admin, start)).rejects.toThrow(/unavailable/i);
+      expect((await repository.applyCollection(admin, manual)).ok).toBe(true);
+    });
+  });
+  it("settles once, keeps the original receipt and sends conflicting reuse to review", async () => {
+    await withFixture(async ({ tx, admin, reviewer, outboxRowsBefore }) => {
+      const { repository, start, event, send, manual } = await checkoutFixture(tx, admin);
+      const session = await repository.checkout(admin, start);
+      expect(await repository.checkout(admin, start)).toMatchObject({
+        id: session.id,
+        idempotent: true,
+      });
+      await expect(repository.checkout(admin, { ...start, expectedCents: 7000 })).rejects.toThrow();
+      await expect(
+        repository.checkout(reviewer, { ...start, idempotencyKey: randomUUID() }),
+      ).rejects.toThrow();
+      const payment = event(session.id!);
+      expect(await send(payment)).toBe(201);
+      expect(await send(payment)).toBe(200);
+      expect(await send({ ...payment, amountCents: 1 })).toBe(409);
+      expect(await send({ ...payment, amountCents: 1 })).toBe(409);
+      const state = await repository.status(admin);
+      expect(state.invoices[0]).toMatchObject({
+        payments: [],
+        summary: { status: "paid", simulatedCents: 8000, approvedCents: 0, outstandingCents: 0 },
+      });
+      expect(state.checkout?.sessions).toMatchObject([{ id: session.id, status: "settled" }]);
+      expect(state.checkout?.receipts).toHaveLength(2);
+      expect(state.checkout?.exceptions).toMatchObject([
+        { reason: "conflict", acknowledgedAt: null },
+      ]);
+      await repository.checkout(reviewer, {
+        action: "acknowledge",
+        exceptionId: state.checkout!.exceptions[0].id,
+      });
+      expect((await repository.status(admin)).checkout?.exceptions[0].acknowledgedBy).toBe(
+        "Admin Reviewer",
+      );
+      await expect(repository.applyCollection(admin, manual)).rejects.toThrow(/balance/);
+      await expect(
+        repository.applyCollection(admin, {
+          action: "issue-credit",
+          invoiceId: start.invoiceId,
+          idempotencyKey: randomUUID(),
+          amountCents: 1,
+          reason: "Test credit",
+        }),
+      ).rejects.toThrow(/balance/);
+      await expect(
+        repository.applyCollection(admin, {
+          action: "void-invoice",
+          invoiceId: start.invoiceId,
+          reason: "Test void",
+        }),
+      ).rejects.toThrow(/active payments/i);
+      await expect(
+        repository.checkout(admin, { ...start, idempotencyKey: randomUUID() }),
+      ).rejects.toThrow();
+      const [safety] = await tx`select (select count(*)::int from company_contacts) contacts,
+        (select count(*)::int from notification_outbox) outbox,
+        (select count(*)::int from companies where reminder_activation_id is not null) reminders`;
+      expect(safety).toEqual({ contacts: 0, outbox: outboxRowsBefore + 1, reminders: 0 });
+    });
+  });
+  it("retires an attempt on manual activity even if the reservation is later released", async () => {
+    await withFixture(async ({ tx, admin, reviewer }) => {
+      const { repository, start, manual, send, event } = await checkoutFixture(tx, admin);
+      const first = await repository.checkout(admin, start);
+      const pending = await repository.applyCollection(admin, { ...manual, amountCents: 3000 });
+      await expect(
+        repository.checkout(admin, { ...start, expectedCents: 5000, idempotencyKey: randomUUID() }),
+      ).rejects.toThrow(/balance/);
+      await repository.applyCollection(reviewer, {
+        action: "review-payment",
+        paymentId: pending.id!,
+        decision: "rejected",
+        reason: "Test rejected",
+      });
+      expect(await send(event(first.id!))).toBe(202);
+      expect((await repository.status(admin)).checkout?.sessions[0].status).toBe("superseded");
+      const replacement = await repository.checkout(admin, {
+        ...start,
+        idempotencyKey: randomUUID(),
+      });
+      await repository.applyCollection(admin, {
+        action: "issue-credit",
+        invoiceId: start.invoiceId,
+        idempotencyKey: randomUUID(),
+        amountCents: 2000,
+        reason: "Test allowance",
+      });
+      expect(await send(event(replacement.id!))).toBe(202);
+      const last = await repository.checkout(admin, {
+        ...start,
+        idempotencyKey: randomUUID(),
+        expectedCents: 6000,
+      });
+      expect(await send({ ...event(last.id!), amountCents: 6000 })).toBe(201);
+      vi.stubEnv("BILLING_CHECKOUT_MODE", undefined);
+      const state = await repository.status(admin);
+      expect(state.checkout?.enabled).toBe(false);
+      expect(state.invoices[0].summary).toMatchObject({
+        simulatedCents: 6000,
+        approvedCents: 0,
+        creditedCents: 2000,
+        outstandingCents: 0,
+      });
+      await expect(
+        repository.applyCollection(admin, { ...manual, reference: "TEST-H4A-2" }),
+      ).rejects.toThrow(/balance/);
+    });
+  });
+  it("quarantines signed mismatches, stale events and impossible ordering without consuming money", async () => {
+    await withFixture(async ({ tx, admin }) => {
+      const { repository, start, event, send } = await checkoutFixture(tx, admin);
+      const session = await repository.checkout(admin, start);
+      const changes: Record<string, object> = {
+        workspace: { workspaceId: randomUUID() },
+        account: { account: "mock-other" },
+        session: { sessionId: randomUUID() },
+        invoice: { invoiceNumber: "INV-20261216-FEEDAAAA" },
+        currency: { currency: "USD" },
+        amount: { amountCents: 7999 },
+        chronology: { occurredAt: new Date(+now + 1).toISOString() },
+        stale: { occurredAt: new Date(+now - 1).toISOString() },
+        ordering: { kind: "refund.succeeded" },
+      };
+      for (const patch of Object.values(changes))
+        expect(await send({ ...event(session.id!), ...patch })).toBe(202);
+      const state = await repository.status(admin);
+      expect(state.checkout?.exceptions.map((item) => item.reason).sort()).toEqual(
+        Object.keys(changes).sort(),
+      );
+      expect(state.invoices[0].summary.outstandingCents).toBe(8000);
+      const later = new Date(+now + 31 * 60_000);
+      expect(await send({ ...event(session.id!), occurredAt: later.toISOString() }, later)).toBe(
+        202,
+      );
+      expect(
+        (await createCommercialRepository({ sql: tx, now: () => later }).status(admin)).checkout
+          ?.sessions[0].status,
+      ).toBe("expired");
+    });
+  });
+  it("honors pending reservations before a signed success and keeps the independent manual review", async () => {
+    await withFixture(async ({ tx, admin, reviewer }) => {
+      const { repository, start, event, send, manual } = await checkoutFixture(tx, admin);
+      const session = await repository.checkout(admin, start);
+      const pending = await repository.applyCollection(admin, manual);
+      expect(await send(event(session.id!))).toBe(202);
+      await repository.applyCollection(reviewer, {
+        action: "review-payment",
+        paymentId: pending.id!,
+        decision: "approved",
+        reason: "Verified test record",
+      });
+      const state = await repository.status(admin);
+      expect(state.checkout?.exceptions[0].reason).toBe("balance");
+      expect(state.invoices[0].summary).toMatchObject({
+        approvedCents: 8000,
+        simulatedCents: 0,
+        outstandingCents: 0,
+      });
+    });
+  });
+  it("keeps failures terminal and flags refunds and chargebacks without reversing settlement", async () => {
+    await withFixture(async ({ tx, admin }) => {
+      const { repository, start, event, send } = await checkoutFixture(tx, admin);
+      const failure = await repository.checkout(admin, start);
+      await repository.checkout(admin, {
+        action: "simulate",
+        kind: "payment.failed",
+        sessionId: failure.id!,
+      });
+      expect(await send(event(failure.id!))).toBe(202);
+      const success = await repository.checkout(admin, { ...start, idempotencyKey: randomUUID() });
+      for (const kind of ["payment.succeeded", "refund.succeeded", "chargeback"] as const) {
+        await repository.checkout(admin, { action: "simulate", kind, sessionId: success.id! });
+      }
+      const state = await repository.status(admin);
+      expect(state.invoices[0].summary).toMatchObject({
+        outstandingCents: 0,
+        simulatedCents: 8000,
+      });
+      expect(state.checkout?.exceptions.map((item) => item.reason).sort()).toEqual([
+        "chargeback",
+        "failed",
+        "ordering",
+        "refund",
+      ]);
+      expect(state.entitlement.blocksWrites).toBe(false);
+    });
+  });
+});
 
 describe.skipIf(!database)("Phase H commercial control-plane repository", () => {
   it("migrates and remains observe-only through an audited subscription lifecycle", async () => {

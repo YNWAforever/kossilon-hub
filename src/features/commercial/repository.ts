@@ -6,6 +6,17 @@ import type { AuthenticatedActor } from "@/features/auth/types";
 import { requireCurrentNarAdmin } from "@/features/nar-import/authorization";
 import { boundWorkspace, recoveryRuntime } from "@/features/trust/workspace";
 import {
+  applyCheckout,
+  checkoutInstalled,
+  readCheckout,
+  readInvoiceLedger,
+  recordVerifiedCheckout,
+  supersedeCheckout,
+} from "./checkout-repository";
+import { mockCheckout, mockWebhook, type Disposition } from "./mock-checkout";
+import {
+  checkoutCommand,
+  type CheckoutCommand,
   collectionCommand,
   subscriptionCommand,
   type CollectionCommand,
@@ -46,7 +57,7 @@ type RepositoryOptions = {
   env?: Record<string, string | undefined>;
   now?: () => Date;
 };
-type AdminContext = { tx: Tx; workspaceId: string; adminId: string };
+type AdminContext = { tx: Tx; workspaceId: string; adminId: string; account: string };
 
 type SubscriptionRow = {
   id: string;
@@ -221,6 +232,7 @@ export type CommercialUsageView = UsageCounts & {
   marginBps: number | null;
 };
 export type CommercialStatus = {
+  checkout: Awaited<ReturnType<typeof readCheckout>>;
   subscription: CommercialSubscription | null;
   entitlement: EntitlementAssessment;
   usage: CommercialUsageView;
@@ -242,6 +254,10 @@ export type CommercialActionResult = {
     | "credit-note-issued"
     | "invoice-voided"
     | "snapshot-recorded"
+    | "checkout-started"
+    | "mock-settled"
+    | "mock-review"
+    | "exception-acknowledged"
     | "not-found"
     | "unchanged";
   id?: string;
@@ -370,7 +386,12 @@ async function withCommercialAdmin<T>(
     const [installed] =
       await tx`select 1 as installed from schema_migrations where id=${COMMERCIAL_MIGRATION_ID}`;
     if (!installed) throw new Error("Commercial control unavailable");
-    return run({ tx, workspaceId: runtime.workspace.id, adminId: admin.userId });
+    return run({
+      tx,
+      workspaceId: runtime.workspace.id,
+      adminId: admin.userId,
+      account: `mock-${runtime.workspace.firm}`,
+    });
   }
   return (
     "begin" in database ? database.begin(execute) : database.savepoint(execute)
@@ -432,17 +453,29 @@ async function readUsage(
   };
 }
 
-async function readInvoiceLedger(tx: Query, invoiceId: string) {
-  const payments = await tx<
-    { amount_cents: string; status: PaymentStatus }[]
-  >`select amount_cents,status from commercial_payment_records where invoice_id=${invoiceId}`;
-  const credits = await tx<
-    { amount_cents: string }[]
-  >`select amount_cents from commercial_credit_notes where invoice_id=${invoiceId}`;
-  return {
-    payments: payments.map((row) => ({ amountCents: num(row.amount_cents), status: row.status })),
-    credits: credits.map((row) => ({ amountCents: num(row.amount_cents) })),
-  };
+export function handleCheckoutWebhook(request: Request, options: RepositoryOptions = {}) {
+  const adapter = mockCheckout();
+  const now = options.now ?? (() => new Date());
+  return mockWebhook(request, adapter, now, async (input) => {
+    const database = options.sql ?? getSqlClient();
+    const runtime = recoveryRuntime();
+    if (!adapter || !runtime || runtime.workspace.environment !== "preview")
+      throw new Error("Checkout unavailable");
+    const { workspace } = runtime;
+    const execute = async (tx: Tx) => {
+      await assertApplicationWriteSchema(tx);
+      if (!(await boundWorkspace(tx, workspace, true)) || !(await checkoutInstalled(tx)))
+        throw new Error("Checkout unavailable");
+      return recordVerifiedCheckout(
+        { tx, workspaceId: workspace.id, account: `mock-${workspace.firm}`, adapter, now: now() },
+        input,
+        null,
+      );
+    };
+    return (
+      "begin" in database ? database.begin(execute) : database.savepoint(execute)
+    ) as Promise<Disposition>;
+  });
 }
 
 async function insertSubscriptionEvent(
@@ -493,6 +526,22 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
   const now = options.now ?? (() => new Date());
 
   return {
+    async checkout(
+      actor: AuthenticatedActor,
+      raw: CheckoutCommand,
+    ): Promise<CommercialActionResult> {
+      const command = checkoutCommand.parse(raw);
+      return withCommercialAdmin(
+        database,
+        actor,
+        true,
+        async ({ tx, workspaceId, account, adminId }) => {
+          const adapter = mockCheckout();
+          if (!adapter || !(await checkoutInstalled(tx))) throw new Error("Checkout unavailable");
+          return applyCheckout({ tx, workspaceId, account, adapter, now: now() }, adminId, command);
+        },
+      );
+    },
     async status(actor: AuthenticatedActor): Promise<CommercialStatus> {
       return withCommercialAdmin(database, actor, false, async ({ tx, workspaceId, adminId }) => {
         const current = now();
@@ -517,6 +566,12 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
           order by i.created_at desc,i.id desc limit 100
         `;
         const invoiceIds = invoiceRows.map((row) => row.id);
+        const checkout = await readCheckout(tx, workspaceId, invoiceIds, mockCheckout(), current);
+        const settled = new Map(
+          checkout?.sessions
+            .filter((session) => session.status === "settled")
+            .map((session) => [session.invoiceId, session.amountCents]),
+        );
         const paymentRows = invoiceIds.length
           ? await tx<PaymentRow[]>`
               select p.id,p.invoice_id,p.amount_cents,p.method,p.reference,
@@ -526,7 +581,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
               from commercial_payment_records p
               join users su on su.id=p.submitted_by
               left join users ru on ru.id=p.reviewed_by
-              where p.invoice_id=any(${invoiceIds}::uuid[])
+              where p.workspace_id=${workspaceId} and p.invoice_id=any(${invoiceIds}::uuid[])
               order by p.submitted_at desc,p.id desc
             `
           : [];
@@ -534,7 +589,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
           ? await tx<CreditRow[]>`
               select c.id,c.invoice_id,c.amount_cents,c.reason,c.issued_by,u.name issuer_name,c.created_at
               from commercial_credit_notes c join users u on u.id=c.issued_by
-              where c.invoice_id=any(${invoiceIds}::uuid[])
+              where c.workspace_id=${workspaceId} and c.invoice_id=any(${invoiceIds}::uuid[])
               order by c.created_at desc,c.id desc
             `
           : [];
@@ -567,6 +622,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
             })),
             credits.map((credit) => ({ amountCents: credit.amountCents })),
             today,
+            settled.get(row.id) ?? 0,
           );
           return {
             id: row.id,
@@ -629,6 +685,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
           where e.workspace_id=${workspaceId} order by e.seq desc limit 50
         `;
         return {
+          checkout,
           subscription,
           entitlement,
           usage: {
@@ -771,7 +828,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
         const today = hongKongDate(current);
         if (command.action === "create-invoice") {
           const [existing] = await tx<{ id: string; invoice_number: string }[]>`
-            select id,invoice_number from commercial_invoices where idempotency_key=${command.idempotencyKey}
+            select id,invoice_number from commercial_invoices where workspace_id=${workspaceId} and idempotency_key=${command.idempotencyKey}
           `;
           if (existing)
             return { ok: true, outcome: "invoice-created", id: existing.id, idempotent: true };
@@ -809,7 +866,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
           >`
             select p.id,p.invoice_id,p.amount_cents,p.method,p.reference,p.status,p.submitted_by,i.voided_at
             from commercial_payment_records p join commercial_invoices i on i.id=p.invoice_id
-            where p.id=${command.paymentId} and p.workspace_id=${workspaceId}
+            where p.id=${command.paymentId} and p.workspace_id=${workspaceId} and i.workspace_id=p.workspace_id
             for update of p,i
           `;
           if (!payment) return { ok: false, outcome: "not-found" };
@@ -822,9 +879,9 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
               { amount_cents: string; due_date: string; voided_at: Date | string | null }[]
             >`
               select amount_cents,to_char(due_date,'YYYY-MM-DD') due_date,voided_at
-              from commercial_invoices where id=${payment.invoice_id}
+              from commercial_invoices where id=${payment.invoice_id} and workspace_id=${workspaceId}
             `;
-            const ledger = await readInvoiceLedger(tx, payment.invoice_id);
+            const ledger = await readInvoiceLedger(tx, workspaceId, payment.invoice_id);
             const summary = summarizeInvoice(
               {
                 amountCents: num(invoice.amount_cents),
@@ -834,6 +891,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
               ledger.payments,
               ledger.credits,
               today,
+              ledger.simulatedCents,
             );
             if (num(payment.amount_cents) > summary.outstandingCents)
               throw new Error("Payment exceeds available invoice balance");
@@ -859,25 +917,26 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
           return { ok: true, outcome: "payment-reviewed", id: payment.id };
         }
         if (command.action === "void-invoice") {
-          const [invoice] = await tx<
-            { id: string; voided_at: Date | string | null; status_counts: string }[]
-          >`
-            select i.id,i.voided_at,
-              ((select count(*) from commercial_payment_records p
-                  where p.invoice_id=i.id and p.status in ('pending','approved'))
-               + (select count(*) from commercial_credit_notes c where c.invoice_id=i.id))::text status_counts
+          const [invoice] = await tx<{ id: string; voided_at: Date | string | null }[]>`
+            select i.id,i.voided_at
             from commercial_invoices i where i.id=${command.invoiceId} and i.workspace_id=${workspaceId}
             for update of i
           `;
           if (!invoice) return { ok: false, outcome: "not-found" };
           if (invoice.voided_at !== null)
             return { ok: true, outcome: "invoice-voided", id: invoice.id, idempotent: true };
-          if (num(invoice.status_counts) > 0)
+          const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
+          if (
+            ledger.simulatedCents ||
+            ledger.credits.length ||
+            ledger.payments.some((item) => item.status !== "rejected")
+          )
             throw new Error("Invoice has active payments or credit notes");
           await tx`
             update commercial_invoices set voided_at=clock_timestamp(),voided_by=${adminId},void_reason=${command.reason}
             where id=${invoice.id}
           `;
+          await supersedeCheckout(tx, workspaceId, invoice.id, current);
           await insertCollectionEvent(tx, workspaceId, invoice.id, "invoice-voided", adminId, {
             reason: command.reason,
           });
@@ -885,7 +944,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
         }
         if (command.action === "issue-credit") {
           const [existing] = await tx<{ id: string }[]>`
-            select id from commercial_credit_notes where idempotency_key=${command.idempotencyKey}
+            select id from commercial_credit_notes where workspace_id=${workspaceId} and idempotency_key=${command.idempotencyKey}
           `;
           if (existing)
             return { ok: true, outcome: "credit-note-issued", id: existing.id, idempotent: true };
@@ -903,12 +962,13 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
           `;
           if (!invoice) return { ok: false, outcome: "not-found" };
           if (invoice.voided_at !== null) throw new Error("Invoice is void");
-          const ledger = await readInvoiceLedger(tx, invoice.id);
+          const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
           const summary = summarizeInvoice(
             { amountCents: num(invoice.amount_cents), dueDate: invoice.due_date, voidedAt: null },
             ledger.payments,
             ledger.credits,
             today,
+            ledger.simulatedCents,
           );
           if (command.amountCents > summary.availableToRecordCents)
             throw new Error("Credit exceeds available invoice balance");
@@ -920,6 +980,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
               ${ALLOWED_CURRENCY},${command.reason},${adminId}
             ) returning id
           `;
+          await supersedeCheckout(tx, workspaceId, invoice.id, current);
           await insertCollectionEvent(
             tx,
             workspaceId,
@@ -964,7 +1025,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
             for update
           `;
           if (!invoice) return { ok: false, outcome: "not-found" };
-          const ledger = await readInvoiceLedger(tx, invoice.id);
+          const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
           const summary = summarizeInvoice(
             {
               amountCents: num(invoice.amount_cents),
@@ -974,6 +1035,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
             ledger.payments,
             ledger.credits,
             today,
+            ledger.simulatedCents,
           );
           if (invoice.voided_at !== null) throw new Error("Invoice is void");
           if (command.amountCents > summary.availableToRecordCents)
@@ -986,6 +1048,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
               ${command.method},${command.reference},${command.receivedOn},${adminId}
             ) returning id
           `;
+          await supersedeCheckout(tx, workspaceId, invoice.id, current);
           await insertCollectionEvent(
             tx,
             workspaceId,

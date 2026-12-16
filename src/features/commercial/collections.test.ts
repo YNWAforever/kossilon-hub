@@ -18,6 +18,7 @@ describe("invoice ledger projection", () => {
       ),
     ).toEqual({
       approvedCents: 80_000,
+      simulatedCents: 0,
       pendingCents: 50_000,
       creditedCents: 10_000,
       outstandingCents: 90_000,
