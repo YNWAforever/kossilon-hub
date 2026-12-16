@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { OperatingProfile } from "@/features/runtime/operating-profile";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 export const LIVE_EMAIL_PROVIDER = "resend" as const;
 export const LIVE_INTERNAL_STAGE = "internal" as const;
@@ -164,9 +165,9 @@ export function buildInternalReadinessEmail(input: { reference: string }): {
   text: string;
 } {
   return {
-    subject: "[Kossilon Hub] Internal live-email readiness check",
+    subject: `[${PRODUCT_NAME}] Internal live-email readiness check`,
     text: [
-      "This is an internal live-email readiness check from the protected Kossilon Hub staging environment.",
+      `This is an internal live-email readiness check from the protected ${PRODUCT_NAME} staging environment.`,
       "It is not a client notice and not a filing reminder.",
       "No action is required.",
       "",

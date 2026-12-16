@@ -5,6 +5,7 @@ import {
   STANDARD_OPERATING_PROFILE,
   currentOperatingProfile,
 } from "@/features/runtime/operating-profile";
+import { PRODUCT_NAME } from "@/lib/brand";
 import {
   LIVE_INTERNAL_TEMPLATE,
   buildInternalReadinessEmail,
@@ -122,7 +123,7 @@ describe("internal readiness email contract", () => {
   it("uses one fixed, non-client template and an explicit internal reply-to", () => {
     const email = buildInternalReadinessEmail({ reference: "message-ref-123" });
     expect(LIVE_INTERNAL_TEMPLATE).toBe("internal_readiness_v1");
-    expect(email.subject).toBe("[Kossilon Hub] Internal live-email readiness check");
+    expect(email.subject).toBe(`[${PRODUCT_NAME}] Internal live-email readiness check`);
     expect(email.text).toContain("not a client notice");
     expect(email.text).toContain("not a filing reminder");
     expect(email.text).toContain("message-ref-123");
@@ -158,7 +159,7 @@ describe("internal readiness email contract", () => {
       from: "noreply@fimmick.com",
       to: ["internal.two@fimmick.com"],
       reply_to: "internal.one@fimmick.com",
-      subject: "[Kossilon Hub] Internal live-email readiness check",
+      subject: `[${PRODUCT_NAME}] Internal live-email readiness check`,
     });
     expect(body).not.toHaveProperty("cc");
     expect(body).not.toHaveProperty("bcc");
