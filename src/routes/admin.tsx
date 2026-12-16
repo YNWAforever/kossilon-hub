@@ -20,6 +20,7 @@ import { StatusPill } from "@/components/status-pill";
 import { ProductionStaffAdmin } from "@/features/admin/production-staff-admin";
 import { RequestAccessQueue } from "@/features/admin/request-access-queue";
 import { IntegrationSetupPanel } from "@/features/admin/integration-setup-panel";
+import { CommercialControlPanel } from "@/features/commercial/commercial-control-panel";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/field";
@@ -118,6 +119,7 @@ function ProductionAdminConsole() {
       <ProductionStaffAdmin actorScope={actorScope} />
       <RequestAccessQueue key={actorScope} actorScope={actorScope} />
       <IntegrationSetupPanel />
+      <CommercialControlPanel />
     </div>
   );
 }

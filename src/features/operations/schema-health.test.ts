@@ -43,6 +43,7 @@ describe("EXPECTED_MIGRATIONS tracks db/migrations", () => {
     "0092_pilot_scorecard.sql",
     "0093_pilot_activation_controls.sql",
     "0094_pilot_live_email_readiness.sql",
+    "0095_commercial_control_plane.sql",
   ])("keeps %s rollout-optional until its feature is enabled", (id) => {
     expect(ROLLOUT_OPTIONAL_MIGRATIONS).toContain(id);
     const before = ledger(EXPECTED_MIGRATIONS.filter((name) => name !== id));
@@ -230,6 +231,7 @@ describe("reviewed historical lineage", () => {
     "0092_pilot_scorecard.sql",
     "0093_pilot_activation_controls.sql",
     "0094_pilot_live_email_readiness.sql",
+    "0095_commercial_control_plane.sql",
   ]);
   const receipt = {
     id: HISTORICAL_RELEASE_RECEIPT.id,
