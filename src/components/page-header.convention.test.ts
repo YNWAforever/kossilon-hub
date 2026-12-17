@@ -54,6 +54,7 @@ describe("page header convention", () => {
       "routes/en_.login.tsx", // pass-through to the shared login page component
       "routes/request-access.tsx", // pass-through to the public request-access component
       "routes/en_.request-access.tsx", // English version of the same
+      "routes/respond.tsx", // public response page owns its own layout heading
       "routes/demo.tsx", // pass-through to the public demo landing
       "routes/index.tsx", // public marketing page owns its hero heading
       "routes/en.tsx", // English version of the same public layout

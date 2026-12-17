@@ -44,14 +44,14 @@ describe("daily role navigation", () => {
     auth.role = "Admin";
     render(<NavList pathname="/today" />);
 
-    expect(screen.getAllByRole("link")).toHaveLength(14);
+    expect(screen.getAllByRole("link")).toHaveLength(15);
     expect(screen.queryByRole("link", { name: /WhatsApp/ })).toBeNull();
     expect(screen.getByRole("link", { name: "系統運作" })).toBeTruthy();
 
     caps.dataMode = "demo";
     caps.configured = {};
   });
-  it("retains all sixteen Admin destinations in five business groups", () => {
+  it("retains all seventeen Admin destinations in five business groups", () => {
     expect(navGroups.map((g) => g.heading)).toEqual([
       "今日工作",
       "案件與客戶",
@@ -61,7 +61,7 @@ describe("daily role navigation", () => {
     ]);
     auth.role = "Admin";
     render(<NavList pathname="/today" />);
-    expect(screen.getAllByRole("link")).toHaveLength(16);
+    expect(screen.getAllByRole("link")).toHaveLength(17);
     expect(screen.getByRole("link", { name: "今日工作" }).getAttribute("aria-current")).toBe(
       "page",
     );
@@ -80,6 +80,7 @@ describe("daily role navigation", () => {
       expect(screen.queryByRole("link", { name: "用戶管理" })).toBeNull();
       expect(screen.queryByRole("link", { name: "設定" })).toBeNull();
       expect(screen.queryByRole("link", { name: "月表匯入" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "試行控制中心" })).toBeNull();
       expect(screen.getByRole("link", { name: "系統運作" })).toBeTruthy();
     },
   );

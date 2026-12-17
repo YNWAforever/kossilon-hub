@@ -1,3 +1,4 @@
+import { currentOperatingProfile } from "@/features/runtime/operating-profile";
 import type postgres from "postgres";
 import { getSqlClient, type SqlClient } from "@/server/db/client";
 import { assertApplicationWriteSchema } from "@/server/application-schema";
@@ -101,19 +102,21 @@ async function activationPreview(
     candidates: [...annual, ...subscriptions].map((candidate) => ({ ...candidate, paused: false })),
   });
   const eligible = preview.rows.filter((r) => r.status === "eligible");
-  const blocked = !company.available
-    ? "只可啟用現有客戶的有效公司。"
-    : !company.recipient || !z.string().email().safeParse(company.recipient).success
-      ? "請先設定有效的主要聯絡人電郵。"
-      : !context.channels.email || !context.portalOrigin
-        ? "電郵或客戶網站尚未設定。"
-        : context.channels.whatsapp && company.phone
-          ? "此試行只適用於電郵，請先核對通知頻道。"
-          : truncated.annual || truncated.subscriptions
-            ? "預覽未涵蓋所有到期項目，暫不可啟用。"
-            : company.in_flight > 0
-              ? "仍有發送中的提醒，請稍後重新預覽。"
-              : null;
+  const blocked = !currentOperatingProfile().allows.automaticReminderSweeps
+    ? "運作設定已暫停自動提醒。"
+    : !company.available
+      ? "只可啟用現有客戶的有效公司。"
+      : !company.recipient || !z.string().email().safeParse(company.recipient).success
+        ? "請先設定有效的主要聯絡人電郵。"
+        : !context.channels.email || !context.portalOrigin
+          ? "電郵或客戶網站尚未設定。"
+          : context.channels.whatsapp && company.phone
+            ? "此試行只適用於電郵，請先核對通知頻道。"
+            : truncated.annual || truncated.subscriptions
+              ? "預覽未涵蓋所有到期項目，暫不可啟用。"
+              : company.in_flight > 0
+                ? "仍有發送中的提醒，請稍後重新預覽。"
+                : null;
   return {
     companyId: id,
     companyName: company.name,

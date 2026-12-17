@@ -38,3 +38,26 @@ Keep additive columns, identities and history. Pause claims/uploads that depend 
 ## Pre-pilot blocker
 
 Malware-scanner readiness remains blocked until the separately approved provider validation flow is available. Local deterministic scanning and private-storage behavior can be verified offline; the dry-run verifier does not upload documents, call a scanner, or mutate R2.
+
+### Before connecting a staging scanner
+
+1. Record the approved operator, HTTPS endpoint, processing region, retention and deletion terms, access to logs and samples, and whether files may be shared or used for training. The request sends the entire file, its SHA-256, content type and encoded filename. Filenames can identify people. Use generated names and fictional bytes throughout the rehearsal.
+2. Keep the API key in `DOCUMENT_SCANNER_API_KEY` and the approved HTTPS address in `DOCUMENT_SCANNER_URL`, scoped to the protected sandbox. The live adapter refuses HTTP, embedded credentials, fragments and redirects. An invalid endpoint leaves the scanner unconfigured. A configured status checks settings only. It proves neither connectivity nor provider approval.
+3. Confirm the provider accepts a binary POST with bearer authentication and returns a verdict of `clean` or `infected` with a nonblank `reference` and optional `signature`. The adapter binds the response to the submitted version, checksum and length. Correlate the reference with the provider's independent record. Record only redacted results.
+4. Run the validation flow above against the isolated workspace. Keep scheduling and all messaging disabled. Check for zero active reminders, contacts and outbox entries before and after. Restore the sandbox's prior configuration and verify protection. Keep rejected evidence isolated under the approved retention rules.
+
+## Automated document-safety rehearsal
+
+On disposable migrated and seeded PostgreSQL, run:
+
+```powershell
+npm run test -- --project db src/features/documents/repository.integration.test.ts -t "document safety through the scan queue"
+```
+
+The suite uses generated PNG fixtures, an in-memory private store and a test transport that directs requests to a loopback endpoint. It exercises the real scan worker, database transitions and the staff download guard. It checks that timeouts, unavailable or malformed responses and redirects leave uploads quarantined, a rejection retains the object while denying downloads, and a clean result enables only the verified version with unchanged bytes. The repository also requires provider-clean evidence to name the version and match its declared checksum and byte count. The scanner request refuses redirects before forwarding bytes.
+
+CI uses a deterministic verifier behind the loopback endpoint. For a separate local rehearsal with ClamAV, set `KOSSILON_TEST_CLAMAV_IMAGE` to the SHA-256 image ID of a locally reviewed official ClamAV image with bundled signatures. The optional runner starts that image with networking disabled and sends only generated fixture bytes over standard input. A custom test signature matches an inert marker, so the detection path exercises the engine without actual malware. Record the image ID and engine version with the result. Production scanner approval and real-client validation remain pending.
+
+### Dedicated staging scanner implementation
+
+The operator-owned staging provider lives in [tools/hosted-scanner/README.md](../../tools/hosted-scanner/README.md). It deploys a dedicated bearer-protected Cloudflare Worker and pinned ClamAV container only when an operator runs the explicit deployment command. The application CI exercises its pure contract offline and does not upload files or deploy the scanner. A verified staging provider does not approve real client documents, production configuration or retention; those approvals remain the next gate.

@@ -6,12 +6,51 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type { R2BucketLike } from "./runtime-env";
 import {
+  getDocumentScannerConfig,
+  getTrustAlertProbeSecret,
   getDocumentsBucketBinding,
   getFirmRuntimeEnv,
   getResendConfig,
   getRuntimeReadiness,
   getOperationsConfiguration,
 } from "./runtime-env";
+import { MIN_TRUST_ALERT_PROBE_SECRET } from "../features/trust/probe-http";
+
+describe("external trust alert probe secret", () => {
+  it("stays disabled without an explicit long secret", () => {
+    for (const value of [undefined, null, "", "   ", "x".repeat(31), 42])
+      expect(getTrustAlertProbeSecret({ TRUST_ALERT_PROBE_SECRET: value })).toBeNull();
+    expect(MIN_TRUST_ALERT_PROBE_SECRET).toBe(32);
+  });
+
+  it("accepts a trimmed secret of the minimum length without changing it", () => {
+    const value = "a".repeat(32);
+    expect(getTrustAlertProbeSecret({ TRUST_ALERT_PROBE_SECRET: ` ${value} ` })).toBe(value);
+  });
+});
+
+describe("live scanner endpoint", () => {
+  it.each([
+    "http://scanner.example.test/scan",
+    "http://127.0.0.1:8080/scan",
+    "https://account@scanner.example.test/scan",
+    "https://scanner.example.test:bad/scan",
+    "https:///scan",
+    "https://scanner.example.test/scan#unused",
+    "scanner.example.test/scan",
+  ])("disables scanning for %s", (endpoint) => {
+    const env = { DOCUMENT_SCANNER_URL: endpoint, DOCUMENT_SCANNER_API_KEY: "fictional" };
+    expect(getDocumentScannerConfig(env)).toBeNull();
+    expect(getOperationsConfiguration(env)["malware-scanner-provider"]).toBe(false);
+  });
+
+  it("accepts a secure scanner path and trims environment whitespace", () => {
+    const endpoint = "https://scanner.example.test:8443/v1/scan";
+    const env = { DOCUMENT_SCANNER_URL: ` ${endpoint} `, DOCUMENT_SCANNER_API_KEY: " fictional " };
+    expect(getDocumentScannerConfig(env)).toEqual({ endpoint, apiKey: "fictional" });
+    expect(getOperationsConfiguration(env)["malware-scanner-provider"]).toBe(true);
+  });
+});
 
 describe("resend sender resolution", () => {
   it("accepts EMAIL_FROM, the binding the pilot provisions", () => {

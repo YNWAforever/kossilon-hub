@@ -1,3 +1,9 @@
+import {
+  resolveAttestedCommit,
+  type BuildAttestation,
+  type EmbeddedAttestationKind,
+} from "./build-attestation";
+
 export type DeploymentVersion = {
   /** The commit the running build was produced from. */
   sha: string;
@@ -7,6 +13,11 @@ export type DeploymentVersion = {
   dataMode: "demo" | "production";
   /** Deployment hostname, when the platform supplies one. */
   host: string | null;
+  /**
+   * How the commit was established. Only vercel-git, build-embedded and
+   * vercel-git-and-build are trusted by the pilot release gate.
+   */
+  attestation: EmbeddedAttestationKind;
 };
 
 /**
@@ -19,15 +30,17 @@ export type DeploymentVersion = {
 export function buildDeploymentVersion(input: {
   env: Record<string, string | undefined>;
   dataMode: "demo" | "production";
+  buildAttestation?: BuildAttestation | null;
 }): DeploymentVersion {
-  const sha = input.env.VERCEL_GIT_COMMIT_SHA?.trim();
+  const identity = resolveAttestedCommit(input.env, input.buildAttestation);
   const environment = input.env.VERCEL_ENV?.trim();
   const host = input.env.VERCEL_URL?.trim();
 
   return {
-    sha: sha || "unknown",
+    sha: identity.sha,
     environment: environment || "unknown",
     dataMode: input.dataMode,
     host: host || null,
+    attestation: identity.kind,
   };
 }

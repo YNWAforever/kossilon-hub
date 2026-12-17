@@ -184,6 +184,7 @@ async function scenario(
           providerReference: `${tag}:local-stub:${label}`,
           verifiedChecksum: checksum,
           verifiedByteSize: bytes.length,
+          documentVersionId: document.currentVersionId!,
         },
         { verdictSource: "provider" },
       );

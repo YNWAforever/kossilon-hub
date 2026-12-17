@@ -7,6 +7,16 @@ const refresh = vi.hoisted(() => vi.fn());
 const state = vi.hoisted(() => ({
   loaded: true,
   security: { cspMode: "enforce", authMethods: { password: true, magicLink: true, google: true } },
+  operatingProfile: {
+    id: "email-first-pilot",
+    valid: true,
+    allows: {
+      outboundClientChannels: ["email"],
+      automaticReminderSweeps: false,
+      documentUploadIntake: "quarantine-only",
+      documentScanRelease: false,
+    },
+  },
   rows: [
     { id: "firm", configured: false, missing: ["FIRM_ID"] },
     { id: "email", configured: false, missing: ["EMAIL_FROM|RESEND_FROM"] },
@@ -42,6 +52,11 @@ describe("IntegrationSetupPanel", () => {
     expect(screen.getByText("已配置")).toBeTruthy();
     expect(screen.getByText("enforce")).toBeTruthy();
     expect(screen.getByText(/密碼 · 登入連結 · Google/)).toBeTruthy();
+    expect(screen.getByText("電郵優先試行")).toBeTruthy();
+    expect(screen.getByText(/外送渠道：電郵（只限模擬）/)).toBeTruthy();
+    expect(screen.getByText(/自動提醒掃描：暫停/)).toBeTruthy();
+    expect(screen.getByText(/文件接收：只進入隔離區/)).toBeTruthy();
+    expect(screen.getByText(/文件掃描及釋放：停用/)).toBeTruthy();
   });
 
   it("refreshes the capability report on demand", () => {

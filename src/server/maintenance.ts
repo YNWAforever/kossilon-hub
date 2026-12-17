@@ -18,6 +18,7 @@ import {
 } from "@/features/documents/analysis-worker";
 import { toHongKongBusinessDate } from "@/lib/hong-kong-time";
 import type { MaintenanceRunDraft } from "@/features/operations/repository";
+import { currentOperatingProfile } from "@/features/runtime/operating-profile";
 import {
   maintenanceResultOf,
   runScheduledMaintenance,
@@ -438,6 +439,7 @@ export async function runFirmMaintenance(
     // which is the entire fault Phase F set out to fix.
     createMaintenanceRunRecorder: () => operationsRepositoryModule.createMaintenanceRunRepository(),
     createScanWorker: () => {
+      if (!currentOperatingProfile().allows.documentScanRelease) return null;
       const providerMode = providerModeModule.currentProviderMode();
 
       // Asked before anything is built, and answered with null rather than a

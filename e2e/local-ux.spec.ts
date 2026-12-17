@@ -19,7 +19,7 @@ test("Admin daily entry, all links, keyboard drawer, readable settings and touch
     await expect(page.getByRole("dialog")).toBeVisible();
   }
   const nav = page.getByRole("navigation", { name: "主要導覽" });
-  await expect(nav.getByRole("link")).toHaveCount(16);
+  await expect(nav.getByRole("link")).toHaveCount(17);
   await expect(nav.getByRole("link", { name: "總覽", exact: true })).toHaveAttribute(
     "aria-current",
     "page",

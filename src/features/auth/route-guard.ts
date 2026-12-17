@@ -43,6 +43,7 @@ export function isPublicRoute(pathname: string): boolean {
     isLoginRoute(pathname) ||
     pathname === "/request-access" ||
     pathname === "/en/request-access" ||
+    pathname === "/respond" ||
     pathname === "/demo"
   );
 }

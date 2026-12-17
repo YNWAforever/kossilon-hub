@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   MaintenanceJobKind,
   MaintenanceJobStore,
@@ -230,6 +230,7 @@ beforeEach(() => {
   scannerFixture.config = null;
   scannerFixture.storageThrows = false;
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("document pipeline job on the safe runtime", () => {
   it("reports queue state and age without claiming when no scanner is configured", async () => {
@@ -303,5 +304,19 @@ describe("document pipeline job on the safe runtime", () => {
     // The job failure is recorded, but no provider error text is persisted.
     expect(result.outcome).toBe("partial");
     expect(JSON.stringify(fixture.drafts)).not.toContain("provider outage must not leak");
+  });
+
+  it("leaves scan jobs untouched when the email-first pilot forbids scanner release", async () => {
+    scannerFixture.config = { endpoint: "https://scanner.invalid", apiKey: "unit-only" };
+    vi.stubEnv("KOSSILON_OPERATING_PROFILE", "email-first-pilot");
+
+    const result = await tick("pipeline-pilot-held");
+
+    const entry = result.jobs.find((candidate) => candidate.job === job);
+    expect(entry?.state).toBe("succeeded");
+    expect(entry?.result).toEqual({ policyBlocked: 1 });
+    expect(fixture.statements.drainInput).toBeUndefined();
+    expect(fixture.statements.summaryAt).toEqual([]);
+    expect(fixture.statements.strandedAt).toEqual([]);
   });
 });

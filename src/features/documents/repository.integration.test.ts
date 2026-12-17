@@ -1,4 +1,8 @@
 import "dotenv/config";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { createSqlClient, type SqlClient } from "@/server/db/client";
@@ -17,7 +21,11 @@ import {
 } from "@/features/auth/neon-auth-server";
 import { vi } from "vitest";
 import type postgres from "postgres";
-import { isDocumentVisibleToStaffActor } from "./authorization";
+import { assertStaffDocumentAccess, isDocumentVisibleToStaffActor } from "./authorization";
+import { createLiveDocumentScanner } from "./live-scanner";
+import { createMemoryR2Bucket } from "./local-r2";
+import { drainDocumentScanJobs } from "./scan-worker";
+import { createDocumentStorage } from "./storage";
 import { documentSafetyOf } from "./safety";
 import type { AuthenticatedActor } from "@/features/auth/types";
 
@@ -33,6 +41,233 @@ import type { AuthenticatedActor } from "@/features/auth/types";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const INTEGRATION_TEST_TIMEOUT_MS = 30_000;
+
+const scannerFixtureImage = process.env.KOSSILON_TEST_CLAMAV_IMAGE;
+const fixtureMarker = "KOSSILON-FICTIONAL-SCANNER-CONTRACT-TEST";
+
+function scanFictionalBytes(bytes: Buffer): Promise<"clean" | "infected"> {
+  if (!scannerFixtureImage) {
+    return Promise.resolve(bytes.includes(Buffer.from(fixtureMarker)) ? "infected" : "clean");
+  }
+  if (!/^sha256:[a-f0-9]{64}$/.test(scannerFixtureImage)) throw Error("Invalid scanner image ID.");
+  const signature = `Kossilon.Fictional.Scanner.Test:0:*:${Buffer.from(fixtureMarker).toString("hex")}`;
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--user",
+        "65534:65534",
+        "--tmpfs",
+        "/tmp",
+        "-i",
+        "--entrypoint",
+        "sh",
+        scannerFixtureImage,
+        "-ec",
+        'printf "%s\\n" "$1" > /tmp/fictional.ndb; exec clamscan -d /var/lib/clamav -d /tmp/fictional.ndb --no-summary -',
+        "fixture",
+        signature,
+      ],
+      { timeout: 75_000 },
+      (error, output) => {
+        if (error?.code === 1 && output.includes("Kossilon.Fictional.Scanner.Test"))
+          resolve("infected");
+        else if (!error && /\bOK\s*$/.test(output)) resolve("clean");
+        else reject(new Error("Local scanner fixture command failed."));
+      },
+    );
+    child.stdin?.on("error", reject);
+    child.stdin?.end(bytes);
+  });
+}
+
+describe.skipIf(!databaseUrl)("document safety through the scan queue", () => {
+  it.each(["clean", "infected", "timeout", "unavailable", "malformed", "redirect"] as const)(
+    "keeps exact-version download fail-closed for %s",
+    async (scenario) => {
+      const body = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB9sAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const payload =
+        scenario === "infected" ? Buffer.concat([body, Buffer.from(fixtureMarker)]) : body;
+      const checksum = createHash("sha256").update(payload).digest("hex");
+      const requests: { path: string | undefined; bytes: Buffer }[] = [];
+      let providerCalls = 0;
+      const server = createServer(async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        requests.push({ path: req.url, bytes });
+        if (req.url !== "/scan" || req.headers.authorization !== "Bearer fictional-local-scanner") {
+          res.writeHead(403).end();
+          return;
+        }
+        if (scenario === "timeout") return;
+        if (scenario === "unavailable") {
+          res.writeHead(503).end();
+          return;
+        }
+        if (scenario === "redirect") {
+          res.writeHead(307, { location: "/must-not-receive-file" }).end();
+          return;
+        }
+        res.setHeader("content-type", "application/json");
+        if (scenario === "malformed") {
+          res.end(JSON.stringify({ verdict: "unknown" }));
+          return;
+        }
+        try {
+          providerCalls++;
+          const verdict = await scanFictionalBytes(bytes);
+          res.end(
+            JSON.stringify({
+              verdict,
+              reference: "fictional-local-verdict",
+              ...(verdict === "infected" ? { signature: "fictional-sentinel" } : {}),
+            }),
+          );
+        } catch {
+          res.writeHead(503).end();
+        }
+      });
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      try {
+        const loopback = `http://127.0.0.1:${(server.address() as AddressInfo).port}/scan`;
+        const rollback = Error("document safety fixture rollback");
+        await expect(
+          sqlForTests().begin(async (tx) => {
+            const documents = createDocumentRepository({ sql: tx });
+            const jobs = createDocumentScanJobRepository({ sql: tx });
+            const storage = createDocumentStorage(createMemoryR2Bucket());
+            const scanner = createLiveDocumentScanner({
+              config: {
+                endpoint: "https://scanner.example.test/scan",
+                apiKey: "fictional-local-scanner",
+              },
+              // Only this test transport can use HTTP. Keep the adapter's actual redirect policy.
+              fetchImpl: (_url, init) => fetch(loopback, init),
+              storage,
+              timeoutMs: scenario === "timeout" ? 1_000 : 85_000,
+            });
+            const data = await fixture(tx as unknown as SqlClient);
+            const actor: AuthenticatedActor = {
+              authUserId: "fictional-scan-reviewer",
+              userId: data.ownerId!,
+              role: "Admin",
+              teamId: data.teamId,
+              active: true,
+            };
+            const intent = await documents.createUploadIntent(
+              intentInput(data, {
+                objectKey: `${KEY_PREFIX}${randomUUID()}`,
+                category: "other",
+                contentType: "image/png",
+                fileName: "fictional-scan.png",
+                expectedSizeBytes: payload.length,
+                checksum,
+              }),
+            );
+            await storage.put({
+              objectKey: intent.objectKey,
+              body: Uint8Array.from(payload),
+              checksum,
+              sizeBytes: payload.length,
+              contentType: "image/png",
+            });
+            const doc = await documents.finalizeUploadIntent({
+              intentId: intent.id,
+              uploadedBy: null,
+              source: "staff",
+            });
+            const deps = {
+              repository: documents,
+              storage,
+              createScanner: () => scanner,
+              authorizeDocument: async (
+                user: AuthenticatedActor,
+                subject: Parameters<typeof assertStaffDocumentAccess>[1],
+              ) => {
+                assertStaffDocumentAccess(user, subject);
+              },
+            };
+            const download = (version = doc.currentVersionId!) =>
+              downloadDocumentForActor(actor, doc.id, deps, version);
+            expect((await documents.getUploadIntent(intent.id))?.status).toBe("quarantined");
+            await expect(download()).rejects.toThrow(/quarantined/i);
+            const now = new Date(Date.now() + 5_000).toISOString();
+            const summary = await drainDocumentScanJobs(
+              { now, limit: 1 },
+              { jobs, documents, storage, scanner },
+            );
+            const [job] = await jobs.listForIntent(intent.id);
+            const after = await documents.getUploadIntent(intent.id);
+            expect(summary.claimed).toBe(1);
+            expect(requests).toEqual([{ path: "/scan", bytes: payload }]);
+            if (scenario === "clean") {
+              expect(providerCalls).toBe(1);
+              expect(summary.clean).toBe(1);
+              expect(after).toMatchObject({
+                status: "available",
+                scannedVersionId: doc.currentVersionId,
+                scanProviderReference: "fictional-local-verdict",
+              });
+              expect(Buffer.from((await download()).body)).toEqual(payload);
+              await expect(download(randomUUID())).rejects.toThrow(/version changed/i);
+              await storage.delete(intent.objectKey);
+              const changed = Uint8Array.from(payload);
+              changed[changed.length - 1] ^= 1;
+              await storage.put({
+                objectKey: intent.objectKey,
+                body: changed,
+                checksum,
+                sizeBytes: changed.length,
+                contentType: "image/png",
+              });
+              await expect(download()).rejects.toThrow(/checksum changed/i);
+            } else {
+              expect(summary.clean).toBe(0);
+              if (scenario === "infected") {
+                expect(providerCalls).toBe(1);
+                expect(summary.rejected).toBe(1);
+                expect(after?.status).toBe("rejected");
+                await expect(download()).rejects.toThrow(/rejected/i);
+              } else {
+                expect(after?.status).toBe("quarantined");
+                expect(job.lastErrorCode).toBe(
+                  {
+                    timeout: "timeout",
+                    unavailable: "http-503",
+                    malformed: "malformed-response",
+                    redirect: "transport",
+                  }[scenario],
+                );
+                await expect(download()).rejects.toThrow(/quarantined/i);
+              }
+              expect((await storage.head(intent.objectKey))?.checksum).toBe(checksum);
+            }
+            throw rollback;
+          }),
+        ).rejects.toBe(rollback);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+    100_000,
+  );
+});
 
 describe.skipIf(!databaseUrl)("versioned analysis publication", () => {
   it(
@@ -624,6 +859,7 @@ describe.skipIf(!databaseUrl)("metadata document lineage", () => {
             providerReference: "isolated-missing-object-contract",
             verifiedChecksum: CHECKSUM_A,
             verifiedByteSize: 4,
+            documentVersionId: original.currentVersionId!,
           },
           { verdictSource: "provider" },
         );
@@ -695,6 +931,7 @@ describe.skipIf(!databaseUrl)("metadata document lineage", () => {
             providerReference: "concurrent-replacement-source",
             verifiedChecksum: CHECKSUM_A,
             verifiedByteSize: 4,
+            documentVersionId: source.currentVersionId!,
           },
           { verdictSource: "provider" },
         );
@@ -822,6 +1059,7 @@ describe.skipIf(!databaseUrl)("metadata document lineage", () => {
                   providerReference: "concurrency-contract",
                   verifiedChecksum: CHECKSUM_A,
                   verifiedByteSize: 4,
+                  documentVersionId: preview!.currentVersionId!,
                 },
                 { verdictSource: "provider" },
               );
@@ -1506,6 +1744,7 @@ describe.skipIf(!databaseUrl)("document repository against Postgres", () => {
           providerReference: "integration-clean",
           verifiedChecksum: CHECKSUM_A,
           verifiedByteSize: 4,
+          documentVersionId: firstDocument.currentVersionId!,
         },
         { verdictSource: "provider", expectedChecksum: CHECKSUM_A },
       );
@@ -1538,7 +1777,7 @@ describe.skipIf(!databaseUrl)("document repository against Postgres", () => {
       const data = await fixture(sql);
 
       const intent = await repository.createUploadIntent(intentInput(data));
-      await repository.finalizeUploadIntent({
+      const doc = await repository.finalizeUploadIntent({
         intentId: intent.id,
         uploadedBy: null,
         source: "client",
@@ -1547,7 +1786,13 @@ describe.skipIf(!databaseUrl)("document repository against Postgres", () => {
       await expect(
         repository.recordScanResult(
           intent.id,
-          { status: "clean", providerReference: "stale" },
+          {
+            status: "clean",
+            providerReference: "stale",
+            documentVersionId: doc.currentVersionId!,
+            verifiedChecksum: CHECKSUM_A,
+            verifiedByteSize: 4,
+          },
           { verdictSource: "provider", expectedChecksum: CHECKSUM_B },
         ),
       ).rejects.toThrow(/not quarantined/i);
@@ -2006,6 +2251,43 @@ describe.skipIf(!databaseUrl)("document repository against Postgres", () => {
   );
 
   it(
+    "leaves an upload quarantined if provider-clean evidence omits the exact version or size",
+    async () => {
+      const sql = sqlForTests();
+      const repository = createDocumentRepository({ sql });
+      const data = await fixture(sql);
+      const intent = await repository.createUploadIntent(intentInput(data));
+      const doc = await repository.finalizeUploadIntent({
+        intentId: intent.id,
+        uploadedBy: null,
+        source: "staff",
+      });
+      for (const evidence of [
+        { verifiedByteSize: 4 },
+        { documentVersionId: doc.currentVersionId!, verifiedByteSize: 3 },
+        { documentVersionId: doc.currentVersionId!, verifiedByteSize: 4, providerReference: " " },
+      ]) {
+        await expect(
+          repository.recordScanResult(
+            intent.id,
+            {
+              status: "clean",
+              verifiedChecksum: CHECKSUM_A,
+              providerReference: "fictional-scan",
+              ...evidence,
+            },
+            { verdictSource: "provider", expectedVersionId: doc.currentVersionId! },
+          ),
+        ).rejects.toThrow(/provider clean verdict/i);
+        const current = await repository.getDocument(doc.id);
+        expect(current?.uploadStatus).toBe("quarantined");
+        expect(current?.verifiedChecksum).toBeNull();
+      }
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "records a content identity only from a scanner that read the bytes",
     async () => {
       const sql = sqlForTests();
@@ -2026,6 +2308,7 @@ describe.skipIf(!databaseUrl)("document repository against Postgres", () => {
           providerReference: "integration-provider-ref",
           verifiedChecksum: CHECKSUM_A,
           verifiedByteSize: 4,
+          documentVersionId: document.currentVersionId!,
         },
         { verdictSource: "provider" },
       );
@@ -2094,6 +2377,7 @@ describe.skipIf(!databaseUrl)("document repository against Postgres", () => {
           providerReference: "first",
           verifiedChecksum: CHECKSUM_A,
           verifiedByteSize: 4,
+          documentVersionId: document.currentVersionId!,
         },
         { verdictSource: "provider" },
       );

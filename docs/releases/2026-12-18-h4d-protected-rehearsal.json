@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-18",
+  "scope": "protected staging rehearsal with fictional data and automated tests only",
+  "runtimeCandidate": {
+    "commit": "941c2d30012ab4298adaad7198e384c4cf08db40",
+    "tree": "348b779be11437c9ea047616693720b6e725f595",
+    "ciRun": 50121796406,
+    "stagingDeployment": "dpl_AgYTtzMH8yS7CcvozYbwyqwH89nT",
+    "protected": true,
+    "attestation": "build-embedded",
+    "profile": "email-first-pilot",
+    "emergencyPauses": {
+      "client_links": true,
+      "staff_invitations": true,
+      "client_messaging": true,
+      "automatic_reminders": true,
+      "document_intake": true,
+      "document_scan_release": true
+    },
+    "authenticatedPagesChecked": [
+      "/admin",
+      "/pilot",
+      "/operations",
+      "/today",
+      "/annual-returns",
+      "/clients",
+      "/payments",
+      "/imports",
+      "/settings"
+    ],
+    "browserErrors": 0,
+    "serverErrors": 0,
+    "databaseSafety": {
+      "ledger": 65,
+      "has_0097": 1,
+      "contacts": 0,
+      "outbox_rows": 0,
+      "active_reminders": 0,
+      "live_email_messages": 0
+    }
+  },
+  "rollbackCompatibility": {
+    "sourceCommit": "c6066af33729ed5dd2ec880a0cc6c4cae8196ebb",
+    "tree": "f91607abffd3afe719affab1fcfcf37f8d0a839c",
+    "protectedStagingPreview": "dpl_Ev3nmVxA4yjiPWwShEXak3hsM11R",
+    "previewVersionIdentity": "manual-source-preview-attestation-not-equivalent-to-production-rollback-id",
+    "authenticatedPagesChecked": [
+      "/today",
+      "/annual-returns",
+      "/clients",
+      "/operations",
+      "/payments",
+      "/work-queue",
+      "/admin",
+      "/settings"
+    ],
+    "browserErrors": 0,
+    "serverErrors": 0,
+    "schemaErrors": 0,
+    "healthBranchMatched": true,
+    "rollbackCompatible": true,
+    "productionRollbackTargetId": "dpl_EQjWFrt7iGutqEss1vvtUUXPtGrz",
+    "productionRollbackTargetSha": "c6066af33729ed5dd2ec880a0cc6c4cae8196ebb",
+    "candidateHealthyAfterRollback": true
+  },
+  "cleanup": {
+    "startedAt": "2026-12-17T19:21:11.898Z",
+    "errors": [],
+    "status": "passed",
+    "candidateSurvivedRollback": true,
+    "deploymentsRemoved": true,
+    "restoredBaseline": {
+      "id": "dpl_2dgkVQV5g829VyqWnqpyriduMdQJ",
+      "url": "https://kossilon-e5e-20261215-e41a5014-alpha-5h4c08t0i.vercel.app",
+      "readyState": "READY",
+      "aliases": 0,
+      "target": null
+    },
+    "bypassRevoked": true,
+    "project": {
+      "sso": "all",
+      "protectionBypassCount": 0,
+      "cronDefinitions": 0
+    },
+    "authOriginsRestored": true,
+    "authOriginCount": 2,
+    "production": {
+      "sha": "c6066af33729ed5dd2ec880a0cc6c4cae8196ebb",
+      "unchanged": true
+    },
+    "stagingProject": {
+      "envCount": 18,
+      "allScopedToStaging": true,
+      "anonymousStatus": 302
+    },
+    "temporarySecretRemoved": true,
+    "completedAt": "2026-12-17T19:22:11.323Z"
+  },
+  "productionUntouched": true,
+  "remindersPaused": true
+}

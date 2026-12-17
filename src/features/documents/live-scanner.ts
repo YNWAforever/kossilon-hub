@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { DocumentScannerConfig } from "@/server/runtime-env";
 import type { DocumentScanResult, DocumentStorage, IdentifiedDocumentScanner } from "./types";
 import { sniffContentType } from "./analysis-checks";
+import { resolveDocumentScannerEndpoint } from "./scanner-endpoint";
 import { extractPdfText } from "./text-extraction";
 
 /**
@@ -97,6 +98,8 @@ async function boundedResponse(response: Response, signal: AbortSignal): Promise
 export function createLiveDocumentScanner(
   options: LiveDocumentScannerOptions,
 ): IdentifiedDocumentScanner {
+  const endpoint = resolveDocumentScannerEndpoint(options.config.endpoint);
+  if (!endpoint) throw new Error("Live document scanning requires a valid HTTPS endpoint.");
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? SCAN_TIMEOUT_MS;
 
@@ -151,8 +154,9 @@ export function createLiveDocumentScanner(
           return { status: "failed", retryable: false, errorCode: "pdf-incomplete" };
         let response: Response;
         try {
-          response = await fetchImpl(options.config.endpoint, {
+          response = await fetchImpl(endpoint, {
             method: "POST",
+            redirect: "error",
             headers: {
               authorization: `Bearer ${options.config.apiKey}`,
               "content-type": "application/octet-stream",

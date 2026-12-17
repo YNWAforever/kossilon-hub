@@ -1,0 +1,74 @@
+{
+  "runId": "20261215-e41a5014",
+  "plan": {
+    "version": 1,
+    "runId": "20261215-e41a5014",
+    "firm": "alpha",
+    "name": "kossilon-e5e-20261215-e41a5014-alpha",
+    "createdAt": "2026-12-14T19:27:27.556Z",
+    "expiresAt": "2026-12-15T19:27:27.556Z",
+    "providers": {
+      "vercel": {
+        "teamId": "team_qvzlsFmfCsLkgItSypqHjw3z",
+        "team": "ynwaforevers-projects"
+      },
+      "neon": {
+        "orgId": "org-soft-sunset-25251479",
+        "plan": "free",
+        "region": "aws-ap-southeast-1",
+        "pgVersion": 18
+      },
+      "r2": {
+        "accountId": "e387dfbeded3deb5b8f0023a78a660b5",
+        "location": "apac",
+        "bucket": "kossilon-e5e-20261215-e41a5014-alpha"
+      }
+    }
+  },
+  "createdAt": "2026-12-14T19:27:27.556Z",
+  "resources": {
+    "vercel": {
+      "id": "prj_4eevPxAhffUu5yaiSo0z8ezajMMb",
+      "name": "kossilon-e5e-20261215-e41a5014-alpha"
+    },
+    "neon": {
+      "id": "spring-salad-36554899",
+      "name": "kossilon-e5e-20261215-e41a5014-alpha"
+    }
+  },
+  "evidence": {
+    "vercel": {
+      "provider": "vercel",
+      "id": "prj_4eevPxAhffUu5yaiSo0z8ezajMMb",
+      "name": "kossilon-e5e-20261215-e41a5014-alpha",
+      "teamId": "team_qvzlsFmfCsLkgItSypqHjw3z",
+      "protected": true,
+      "deployments": 0,
+      "aliases": 0,
+      "envs": 0
+    },
+    "neon": {
+      "provider": "neon",
+      "id": "spring-salad-36554899",
+      "name": "kossilon-e5e-20261215-e41a5014-alpha",
+      "orgId": "org-soft-sunset-25251479",
+      "plan": "free",
+      "region": "aws-ap-southeast-1",
+      "pgVersion": 18,
+      "branches": 1
+    }
+  },
+  "targets": [
+    {
+      "provider": "vercel",
+      "teamId": "team_qvzlsFmfCsLkgItSypqHjw3z",
+      "slug": "ynwaforevers-projects"
+    },
+    {
+      "provider": "neon",
+      "orgId": "org-soft-sunset-25251479",
+      "plan": "free"
+    }
+  ],
+  "status": "ready"
+}

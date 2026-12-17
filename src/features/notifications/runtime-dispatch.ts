@@ -4,6 +4,10 @@ import type { AuthenticatedActor } from "@/features/auth/types";
 import type { WhatsAppRepository } from "@/features/whatsapp/repository";
 import type { WhatsAppProviderConfig } from "@/features/whatsapp/types";
 import type { ProviderMode } from "@/server/provider-mode";
+import {
+  STANDARD_OPERATING_PROFILE,
+  type OperatingProfile,
+} from "@/features/runtime/operating-profile";
 import type { ResendConfig } from "@/server/runtime-env";
 import { createNotificationDispatcher, createNotificationTransport } from "./dispatcher";
 import type { NotificationOutboxRepository, NotificationTransport } from "./types";
@@ -47,6 +51,8 @@ export function assertSecureWhatsAppEndpoint(apiBaseUrl: string): void {
 
 export type RuntimeDispatchDependencies = {
   currentProviderMode(): ProviderMode;
+  /** Absent in legacy pure test doubles, which retain the standard behaviour. */
+  operatingProfile?(): OperatingProfile;
   createRepository(): NotificationOutboxRepository;
   createTransport?(input: {
     providerMode: ProviderMode;
@@ -64,8 +70,26 @@ export async function dispatchDueNotificationsWithDependencies(
   dependencies: RuntimeDispatchDependencies,
 ) {
   const data = dispatchInputSchema.parse(input);
+  const profile = dependencies.operatingProfile?.() ?? STANDARD_OPERATING_PROFILE;
+  const allowedChannels = profile.allows.outboundClientChannels;
+  if (allowedChannels.length === 0) {
+    throw new Error("Operating profile does not allow outbound client messaging.");
+  }
+  // Pilot simulations run in their own audit ledger, never against a queued client row.
+  if (profile.id === "email-first-pilot")
+    return {
+      claimed: 0,
+      sent: 0,
+      retried: 0,
+      permanentlyFailed: 0,
+      superseded: 0,
+      sentButUnrecorded: 0,
+      suppressedFixtureOrigin: 0,
+      staleSuperseded: 0,
+    };
+  const allowWhatsApp = allowedChannels.includes("whatsapp");
   const repository = dependencies.createRepository();
-  const whatsAppRepository = dependencies.createWhatsAppRepository?.();
+  const whatsAppRepository = allowWhatsApp ? dependencies.createWhatsAppRepository?.() : undefined;
   const reminderRecheckRepository = dependencies.createReminderRecheckRepository?.();
   try {
     const providerMode = dependencies.currentProviderMode();
@@ -74,14 +98,17 @@ export async function dispatchDueNotificationsWithDependencies(
     // That throw used to escape as a failed dispatch pass on every tick; the
     // channel is optional, and the transport reports a missing channel per row.
     let config: WhatsAppProviderConfig | undefined;
-    if (providerMode === "live") {
+    if (providerMode === "live" && allowWhatsApp) {
       try {
         config = dependencies.getLiveConfig?.();
       } catch {
         config = undefined;
       }
     }
-    const resendConfig = providerMode === "live" ? dependencies.getResendConfig?.() : undefined;
+    const resendConfig =
+      providerMode === "live" && allowedChannels.includes("email")
+        ? dependencies.getResendConfig?.()
+        : undefined;
     const transport = (dependencies.createTransport ?? createNotificationTransport)({
       providerMode,
       config,
@@ -92,12 +119,13 @@ export async function dispatchDueNotificationsWithDependencies(
           reminderRecheckRepository.recheckAnnualReturnReminderForDispatch(notification.id)
       : undefined;
     return await createNotificationDispatcher(repository, transport, {
+      allowedChannels,
       whatsAppRepository,
       // Gated exactly as config/resendConfig are above. Scoped to the resolver
       // alone: local and simulated modes do no window lookup, while the line above
       // still hands them the repository for attachProviderMessageId.
       lastInboundResolver:
-        providerMode === "live" && whatsAppRepository
+        providerMode === "live" && allowWhatsApp && whatsAppRepository
           ? (phoneDigits) => whatsAppRepository.lastInboundAtForPhoneDigits(phoneDigits)
           : undefined,
       recheckChase: recheck,
@@ -118,6 +146,7 @@ export const dispatchDueNotificationsOnServer = createServerOnlyFn(
       whatsAppModule,
       whatsAppConfigModule,
       annualReturnModule,
+      profileModule,
     ] = await Promise.all([
       import("@/server/provider-mode"),
       import("./outbox"),
@@ -125,9 +154,11 @@ export const dispatchDueNotificationsOnServer = createServerOnlyFn(
       import("@/features/whatsapp/repository"),
       import("@/features/whatsapp/config"),
       import("@/features/annual-return/repository"),
+      import("@/features/runtime/operating-profile"),
     ]);
     return dispatchDueNotificationsWithDependencies(input, {
       currentProviderMode: providerModeModule.currentProviderMode,
+      operatingProfile: profileModule.currentOperatingProfile,
       createRepository: () => outboxModule.createNotificationOutboxRepository(),
       createWhatsAppRepository: () => whatsAppModule.createWhatsAppRepository(),
       createReminderRecheckRepository: () => annualReturnModule.createAnnualReturnRepository(),

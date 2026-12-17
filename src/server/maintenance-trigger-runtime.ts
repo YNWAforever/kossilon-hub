@@ -10,6 +10,9 @@ import {
 } from "@/features/operations/repository";
 import { toHongKongBusinessDate } from "@/lib/hong-kong-time";
 import { assertMaintenanceSchema, MaintenanceSchemaError } from "./maintenance-schema";
+import { resolveAttestedCommit } from "./build-attestation";
+import { embeddedBuildAttestation } from "./embedded-build";
+import { currentOperatingProfile } from "@/features/runtime/operating-profile";
 /**
  * One claim per tick, on purpose.
  *
@@ -58,6 +61,9 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
     }
   }
   if (job === "runReminderSweeps") {
+    if (!currentOperatingProfile().allows.automaticReminderSweeps) {
+      return { policyBlocked: 1 };
+    }
     // Both sweeps read a business date, not an instant: 16:00Z onward is already
     // tomorrow in Hong Kong, and the reminder milestones are day counts.
     const businessDate = toHongKongBusinessDate(now);
@@ -86,6 +92,9 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
     }
   }
   if (job === "runDocumentPipeline") {
+    if (!currentOperatingProfile().allows.documentScanRelease) {
+      return { policyBlocked: 1 };
+    }
     // Everything below is the document lifecycle and nothing else. The scan
     // queue is reported before it is touched: the oldest pending age is the fact
     // that distinguishes a busy queue from a stuck one, and once a tick has
@@ -179,6 +188,9 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
     }
   }
   if (job === "dispatchNotifications") {
+    const profile = currentOperatingProfile();
+    const allowedChannels = profile.allows.outboundClientChannels;
+    if (allowedChannels.length === 0) return { policyBlocked: 1 };
     // Gate on channels, not on the all-or-nothing readiness list. Readiness is
     // false whenever any binding is missing -- today that includes the WOZTELL
     // set, which is excluded from the pilot on purpose -- so gating on it would
@@ -189,7 +201,10 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
     ]);
     const { capabilities } = capabilityModule.runtimeCapabilities(process.env);
     const channelConfigured = capabilities.some(
-      (entry) => entry.configured && (entry.id === "email" || entry.id === "whatsapp"),
+      (entry) =>
+        entry.configured &&
+        ((entry.id === "email" && allowedChannels.includes("email")) ||
+          (entry.id === "whatsapp" && allowedChannels.includes("whatsapp"))),
     );
     // Claiming with no channel would fail every row permanently, so nothing is
     // claimed. The counter says which of the two happened; a zero here is not
@@ -269,7 +284,7 @@ export async function runRuntimeMaintenanceTick(
               (state === "skipped" && priorState !== "succeeded"),
           )
           .map(({ job }) => job);
-        const ref = process.env.VERCEL_GIT_COMMIT_SHA;
+        const ref = resolveAttestedCommit(process.env, embeddedBuildAttestation);
         await runs.recordRun({
           scheduledFor: data.scheduledAt,
           startedAt: startedAt.toISOString(),
@@ -288,7 +303,7 @@ export async function runRuntimeMaintenanceTick(
               data.trigger === "scheduled" &&
               (data.triggerEvidence === "native-hook" ||
                 data.triggerEvidence === "platform-header"),
-            build: ref && /^[a-f0-9]{40}$/.test(ref) ? ref : "unknown",
+            build: ref.sha === "unknown" ? "unknown" : ref.sha,
           },
           failedPasses,
           failureSummary:

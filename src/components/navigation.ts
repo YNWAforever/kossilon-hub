@@ -5,6 +5,7 @@ import {
   CreditCard,
   ExternalLink,
   FileText,
+  FlaskConical,
   LayoutDashboard,
   ListChecks,
   MessageCircle,
@@ -89,6 +90,7 @@ export const navGroups: NavGroup[] = [
     heading: "管理",
     items: [
       { to: "/admin", label: "用戶管理", icon: ShieldCheck, roles: ["Admin"] },
+      { to: "/pilot", label: "試行控制中心", icon: FlaskConical, roles: ["Admin"] },
       // Staff-visible rather than admin-only: the question it answers is "can I
       // trust what the other screens are telling me", and the person who needs
       // that is whoever is about to rely on the chase list.

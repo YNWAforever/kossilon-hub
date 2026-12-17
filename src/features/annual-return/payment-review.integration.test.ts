@@ -53,6 +53,7 @@ describe.skipIf(!url)("attributable current-version payment receipts", () => {
           providerReference: "synthetic-local",
           verifiedChecksum: checksum,
           verifiedByteSize: 4,
+          documentVersionId: document.currentVersionId!,
         },
         { verdictSource: "provider" },
       );
@@ -184,6 +185,7 @@ describe.skipIf(!url)("attributable current-version payment receipts", () => {
                 providerReference: "synthetic-local",
                 verifiedChecksum: checksum,
                 verifiedByteSize: 4,
+                documentVersionId: document.currentVersionId!,
               },
               { verdictSource: "provider" },
             );

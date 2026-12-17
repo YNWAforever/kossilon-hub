@@ -22,6 +22,8 @@ import {
   type SchemaHealth,
 } from "./schema-health";
 import { compareRuntimeContracts } from "./release-catalog";
+import { assessTrustOperations, type TrustAssessment } from "@/features/trust/controls";
+import type { ReminderSafetySnapshot } from "@/features/trust/reminders";
 import {
   evaluateHistoricalReleaseCompatibility,
   type ApprovedRelease,
@@ -73,6 +75,10 @@ export type OperationsHealthView = {
   lastSuccessLookupKnown: boolean;
   executionScope: string | null;
   schedulerLeases: Awaited<ReturnType<MaintenanceRunRepository["maintenanceLeaseHealth"]>> | null;
+  /** Actionable controls derived from the live readings above. Never a stored badge. */
+  trust: TrustAssessment;
+  /** Aggregate reminder automation state; null means its read failed or was unavailable. */
+  reminderSafety: ReminderSafetySnapshot | null;
   diagnostics: { correlationId: string; failedReads: string[] } | null;
 };
 
@@ -93,7 +99,11 @@ export async function buildOperationsHealth(
       Partial<
         Pick<
           MaintenanceRunRepository,
-          "schemaCatalog" | "releaseCatalog" | "maintenanceLeaseHealth"
+          | "schemaCatalog"
+          | "releaseCatalog"
+          | "maintenanceLeaseHealth"
+          | "reminderSafety"
+          | "recoveryEvidence"
         >
       >;
     /** Reviewed, target/build-bound server artifact. Never browser input or a DB receipt. */
@@ -144,6 +154,8 @@ export async function buildOperationsHealth(
     Promise.resolve().then(() =>
       schema.state === "diverged" ? (repo.releaseCatalog?.() ?? null) : null,
     ),
+    Promise.resolve().then(() => repo.reminderSafety?.() ?? null),
+    Promise.resolve().then(() => repo.recoveryEvidence?.() ?? null),
   ]);
   function value<T>(result: PromiseSettledResult<T>, name: string): T | null {
     if (result.status === "fulfilled") return result.value;
@@ -158,6 +170,8 @@ export async function buildOperationsHealth(
   const catalog = value(results[5], "schemaCatalog"),
     schedulerLeases = value(results[6], "maintenanceLeaseHealth");
   const releaseCatalog = value(results[7], "releaseCatalog");
+  const reminderSafety = value(results[8], "reminderSafety");
+  const recovery = value(results[9], "recoveryEvidence");
   const policy = dependencies.releasePolicy;
   const releaseCompatibility =
     schema.state === "diverged"
@@ -187,6 +201,14 @@ export async function buildOperationsHealth(
           toleranceSeconds: defaultToleranceSeconds(),
           lastScheduledSuccessAt: results[2].status === "fulfilled" ? lastSuccess : undefined,
         });
+  const trust = assessTrustOperations({
+    now: input.now,
+    recovery,
+    schema,
+    maintenance,
+    queues,
+    schedulerLeases,
+  });
 
   return {
     schema,
@@ -213,6 +235,8 @@ export async function buildOperationsHealth(
           : null,
     }),
     schedulerLeases,
+    trust,
+    reminderSafety,
     lastSuccessLookupKnown: results[2].status === "fulfilled",
     executionScope: scheduledRuns?.[0]?.executionScope ?? null,
     diagnostics: dependencies.diagnostics ? { correlationId, failedReads } : null,

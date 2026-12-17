@@ -145,6 +145,7 @@ export function createMaintenanceTrigger(input: {
               "subscriptionsSkipped",
               "annualSent",
               "subscriptionsSent",
+              "policyBlocked",
             ],
             dispatchNotifications: [
               "channelConfigured",
@@ -153,6 +154,7 @@ export function createMaintenanceTrigger(input: {
               "retried",
               "permanentlyFailed",
               "staleSuperseded",
+              "policyBlocked",
             ],
             runDocumentPipeline: [
               "strandedFailed",
@@ -170,6 +172,7 @@ export function createMaintenanceTrigger(input: {
               "scanProcessing",
               "scanFailed",
               "oldestScanAgeSeconds",
+              "policyBlocked",
             ],
           };
           if (result && typeof result === "object")

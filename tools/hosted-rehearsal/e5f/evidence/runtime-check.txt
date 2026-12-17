@@ -1,0 +1,1 @@
+{"anonymous":302,"version":{"environment":"production","dataMode":"production","hostMatches":true},"configured":["firm","database","auth","documents"],"authMethods":{"password":true,"magicLink":false,"google":false},"healthStatus":503,"databaseBranch":"br-young-lab-bi71bxgs","schedulerRunning":false}

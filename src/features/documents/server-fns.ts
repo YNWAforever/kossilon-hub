@@ -3,6 +3,7 @@ import { z } from "zod";
 import { assertStaffAccess } from "@/features/auth/authorization";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { ProviderMode } from "@/server/provider-mode";
+import { currentOperatingProfile } from "@/features/runtime/operating-profile";
 import type { DocumentScannerConfig, R2BucketLike } from "@/server/runtime-env";
 import {
   assertStaffDocumentAccess,
@@ -259,6 +260,9 @@ export async function createDocumentUploadIntentForActor(
   },
   dependencies: DocumentOperationDependencies,
 ) {
+  if (currentOperatingProfile().allows.documentUploadIntake === "disabled") {
+    throw new Error("Operating profile does not allow document uploads.");
+  }
   if (input.uploadRequestId !== undefined) {
     z.string().guid().parse(input.uploadRequestId);
     if (input.recovery) throw new Error("Recovery cannot include an upload request ID.");
@@ -428,6 +432,9 @@ export async function finalizeDocumentUploadForActor(
   body: Uint8Array,
   dependencies: DocumentOperationDependencies,
 ) {
+  if (currentOperatingProfile().allows.documentUploadIntake === "disabled") {
+    throw new Error("Operating profile does not allow document uploads.");
+  }
   const intent = await dependencies.repository.getUploadIntent(intentId);
   if (!intent) throw new Error("Upload intent not found.");
   await authorizeIntentById(actor, intentId, dependencies);
@@ -470,6 +477,9 @@ export async function scanQuarantinedDocumentForActor(
   intentId: string,
   dependencies: DocumentOperationDependencies,
 ) {
+  if (!currentOperatingProfile().allows.documentScanRelease) {
+    throw new Error("Operating profile does not allow document scan release.");
+  }
   // Was `assertStaffAccess(actor)` and nothing else: any active staff account
   // could drive any company's scan lifecycle by passing an intent id.
   await authorizeIntentById(actor, intentId, dependencies);

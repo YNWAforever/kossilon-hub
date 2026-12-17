@@ -1,0 +1,35 @@
+{
+  "candidate": {
+    "sha": "941c2d30012ab4298adaad7198e384c4cf08db40",
+    "frozen": true,
+    "ciConclusion": "success"
+  },
+  "baseline": {
+    "productionSha": "c6066af33729ed5dd2ec880a0cc6c4cae8196ebb",
+    "captured": true
+  },
+  "migrationPlan": {
+    "productionShapeRehearsalPassed": true,
+    "compatibleRollbackVerified": true
+  },
+  "deployment": {
+    "approved": false,
+    "deployedSha": "c6066af33729ed5dd2ec880a0cc6c4cae8196ebb",
+    "attestation": "missing",
+    "operatingProfileId": "unknown",
+    "automaticRemindersPaused": false,
+    "clientMessagingPaused": false,
+    "documentIntakeQuarantined": false,
+    "liveCardPaymentsEnabled": false,
+    "shadowChecksPassed": false
+  },
+  "firstFirm": {
+    "authorized": false,
+    "nominatedFirmCount": 0,
+    "manualWorkflowOnly": false,
+    "approvedRecipientsOnly": false,
+    "documentsReleased": false,
+    "liveChargesEnabled": false,
+    "pilotReleaseEvidence": {}
+  }
+}

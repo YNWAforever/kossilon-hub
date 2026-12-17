@@ -1,7 +1,10 @@
 import { AlertCircle, CheckCircle2, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { useRuntimeCapabilities } from "@/features/operations/use-runtime-capabilities";
+import {
+  useRuntimeCapabilities,
+  type RuntimeOperatingProfile,
+} from "@/features/operations/use-runtime-capabilities";
 import { setupRows } from "@/features/operations/integration-setup";
 
 /**
@@ -26,8 +29,40 @@ function signInMethodLabels(
   return labels.length > 0 ? labels.join(" · ") : "無";
 }
 
+const PROFILE_LABELS: Record<RuntimeOperatingProfile["id"], string> = {
+  standard: "標準運作",
+  "email-first-pilot": "電郵優先試行",
+  locked: "設定無效（已鎖定）",
+};
+const CHANNEL_LABELS: Record<
+  RuntimeOperatingProfile["allows"]["outboundClientChannels"][number],
+  string
+> = {
+  email: "電郵",
+  whatsapp: "WhatsApp",
+  in_app: "站內",
+};
+const INTAKE_LABELS: Record<RuntimeOperatingProfile["allows"]["documentUploadIntake"], string> = {
+  allowed: "允許",
+  "quarantine-only": "只進入隔離區",
+  disabled: "停用",
+};
+
+function operatingProfileDetail(profile: RuntimeOperatingProfile): string {
+  if (!profile.valid) return "設定值無法識別；敏感功能已鎖定。";
+  const channels =
+    profile.allows.outboundClientChannels.map((channel) => CHANNEL_LABELS[channel]).join("、") ||
+    "無";
+  return [
+    `外送渠道：${channels}${profile.id === "email-first-pilot" && profile.allows.outboundClientChannels.includes("email") ? "（只限模擬）" : ""}`,
+    `自動提醒掃描：${profile.allows.automaticReminderSweeps ? "啟用" : "暫停"}`,
+    `文件接收：${INTAKE_LABELS[profile.allows.documentUploadIntake]}`,
+    `文件掃描及釋放：${profile.allows.documentScanRelease ? "啟用" : "停用"}`,
+  ].join(" · ");
+}
+
 export function IntegrationSetupPanel() {
-  const { loaded, rows, security, refresh } = useRuntimeCapabilities();
+  const { loaded, rows, security, operatingProfile, refresh } = useRuntimeCapabilities();
   const setup = setupRows(rows);
 
   return (
@@ -53,6 +88,18 @@ export function IntegrationSetupPanel() {
           <p className="text-sm text-muted-foreground">正在讀取整合狀態…</p>
         ) : (
           <>
+            {operatingProfile ? (
+              <div
+                role="status"
+                aria-label="運作設定"
+                className="mb-3 rounded-md border bg-muted/30 p-3 text-xs leading-5"
+              >
+                <p>
+                  運作設定：<strong>{PROFILE_LABELS[operatingProfile.id]}</strong>
+                </p>
+                <p className="text-muted-foreground">{operatingProfileDetail(operatingProfile)}</p>
+              </div>
+            ) : null}
             <ul className="space-y-2">
               {setup.map((item) => (
                 <li key={item.id} className="rounded-md border p-3">

@@ -1,4 +1,9 @@
 import { authMethodsFor, type AuthMethods } from "../features/auth/auth-methods";
+import { resolveDocumentScannerEndpoint } from "../features/documents/scanner-endpoint";
+import {
+  resolveEmergencyPauses,
+  resolveOperatingProfile,
+} from "@/features/runtime/operating-profile";
 import { resolveSecurityHeaderMode } from "./security-headers";
 
 export type SecurityPosture = {
@@ -55,6 +60,8 @@ function status(
 export function runtimeCapabilities(env: Env): {
   capabilities: CapabilityStatus[];
   security: SecurityPosture;
+  operatingProfile: ReturnType<typeof resolveOperatingProfile>;
+  emergencyPauses: ReturnType<typeof resolveEmergencyPauses>;
 } {
   const documents =
     present(env, "DOCUMENTS_BUCKET") ||
@@ -80,6 +87,8 @@ export function runtimeCapabilities(env: Env): {
   if (!present(env, "CRON_SECRET")) schedulerMissing.push("CRON_SECRET");
 
   return {
+    operatingProfile: resolveOperatingProfile(env.KOSSILON_OPERATING_PROFILE, env),
+    emergencyPauses: resolveEmergencyPauses(env),
     security: {
       cspMode: resolveSecurityHeaderMode(env.SECURITY_HEADERS),
       authMethods: authMethodsFor(env.VITE_AUTH_METHODS),
@@ -110,10 +119,15 @@ export function runtimeCapabilities(env: Env): {
         "WOZTELL_CHANNEL_ID",
         "WOZTELL_WEBHOOK_SECRET",
       ]),
-      status("document-scanner", "Document scanner", env, [
-        "DOCUMENT_SCANNER_URL",
-        "DOCUMENT_SCANNER_API_KEY",
-      ]),
+      status(
+        "document-scanner",
+        "Document scanner",
+        {
+          DOCUMENT_SCANNER_URL: resolveDocumentScannerEndpoint(env.DOCUMENT_SCANNER_URL),
+          DOCUMENT_SCANNER_API_KEY: env.DOCUMENT_SCANNER_API_KEY,
+        },
+        ["DOCUMENT_SCANNER_URL", "DOCUMENT_SCANNER_API_KEY"],
+      ),
       {
         id: "scheduler",
         label: "Maintenance scheduler",

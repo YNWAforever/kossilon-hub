@@ -10,8 +10,14 @@ import { loadEnv, normalizePath, type ConfigEnv, type Plugin, type PluginOption 
 import { defaultExclude } from "vitest/config";
 
 import { DB_INTEGRATION_TEST_FILES } from "./src/test/db-integration-files";
+import { resolveBuildAttestation } from "./src/server/build-attestation";
 
 const createConfig = defineConfig({
+  vite: {
+    define: {
+      __KOSSILON_BUILD_ATTESTATION__: JSON.stringify(resolveBuildAttestation(process.env)),
+    },
+  },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this
@@ -52,6 +58,9 @@ const createConfig = defineConfig({
  * this directory; the test runner was the one place that did not.
  */
 export const WORKTREE_EXCLUDE = "**/.worktrees/**";
+// Hosted rehearsals store copies of the app under logs/. Their DB tests would
+// otherwise run as parallel unit tests against the active checkout's fixtures.
+const REHEARSAL_EXCLUDE = "logs/**";
 
 export async function flattenPlugins(plugins: PluginOption[]): Promise<Plugin[]> {
   const groups = await Promise.all(
@@ -150,6 +159,7 @@ export default async function config(env: ConfigEnv) {
             exclude: [
               ...defaultExclude,
               WORKTREE_EXCLUDE,
+              REHEARSAL_EXCLUDE,
               "**/e2e/**",
               ...DB_INTEGRATION_TEST_FILES,
             ],
@@ -164,7 +174,7 @@ export default async function config(env: ConfigEnv) {
             // paths a worktree copy cannot match — but stated anyway so the
             // property is owned by this project rather than being a side effect
             // of how `include` happens to be spelled.
-            exclude: [...defaultExclude, WORKTREE_EXCLUDE],
+            exclude: [...defaultExclude, WORKTREE_EXCLUDE, REHEARSAL_EXCLUDE],
             fileParallelism: !testDatabaseUrl,
             // fileParallelism alone only serializes these while the root config
             // keeps `isolate: true` and groupOrder 0. Pinning this project to a

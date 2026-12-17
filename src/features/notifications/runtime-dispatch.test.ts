@@ -3,6 +3,10 @@ import { describe, expect, it, vi, type Mock } from "vitest";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { WhatsAppRepository } from "@/features/whatsapp/repository";
 import type { NotificationOutboxRecord, NotificationOutboxRepository } from "./types";
+import {
+  EMAIL_FIRST_PILOT_PROFILE,
+  LOCKED_OPERATING_PROFILE,
+} from "@/features/runtime/operating-profile";
 import { createSimulatedNotificationTransport } from "./simulated-transport";
 import {
   assertSecureWhatsAppEndpoint,
@@ -614,6 +618,7 @@ describe("runtime dispatch wiring", () => {
     expect(liveConfigWiring).toContain("getWhatsAppProviderConfig");
     expect(liveConfigWiring).toContain("assertSecureWhatsAppEndpoint");
     expect(liveConfigWiring).not.toMatch(/\bgetFirmRuntimeEnv\s*\(/);
+    expect(serverWiring).toContain("operatingProfile: profileModule.currentOperatingProfile");
   });
 
   it("rechecks a claimed scheduled reminder and releases the recheck repository", async () => {
@@ -661,5 +666,48 @@ describe("runtime dispatch wiring", () => {
 
     expect(summary.sent).toBe(1);
     expect(summary.cancelledNoLongerApplicable).toBeUndefined();
+  });
+
+  it.each(["disabled", "simulated", "isolated_provider", "pilot_recipients"])(
+    "keeps the real queue and providers untouched in pilot stage %s",
+    async (stage) => {
+      vi.stubEnv("KOSSILON_EMAIL_STAGE", stage);
+      try {
+        const createRepository = vi.fn(() => repository([row]));
+        const getResendConfig = vi.fn();
+        const createTransport = vi.fn(() => ({ dispatch: vi.fn() }));
+        const summary = await dispatchDueNotificationsWithDependencies(
+          { now: "2026-07-14T09:00:00.000Z" },
+          {
+            currentProviderMode: () => "live",
+            operatingProfile: () => EMAIL_FIRST_PILOT_PROFILE,
+            createRepository,
+            createTransport,
+            getResendConfig,
+          },
+        );
+        expect(summary).toMatchObject({ claimed: 0, sent: 0 });
+        expect(createRepository).not.toHaveBeenCalled();
+        expect(createTransport).not.toHaveBeenCalled();
+        expect(getResendConfig).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("refuses dispatch before opening a repository when the profile is invalid", async () => {
+    const createRepository = vi.fn(() => repository([row]));
+    await expect(
+      dispatchDueNotificationsWithDependencies(
+        { now: "2026-07-14T09:00:00.000Z" },
+        {
+          currentProviderMode: () => "local",
+          operatingProfile: () => LOCKED_OPERATING_PROFILE,
+          createRepository,
+        },
+      ),
+    ).rejects.toThrow(/operating profile/i);
+    expect(createRepository).not.toHaveBeenCalled();
   });
 });

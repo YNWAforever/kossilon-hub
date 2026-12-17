@@ -3,6 +3,7 @@ import type { R2Bucket } from "@cloudflare/workers-types";
 // Explicit .ts extension: scripts/validate-firm-runtime.ts loads this module under raw
 // Node ESM, which does not resolve extensionless relative specifiers.
 import { createR2S3Bucket } from "./r2-s3-bucket.ts";
+import { resolveDocumentScannerEndpoint } from "../features/documents/scanner-endpoint.ts";
 
 export type R2BucketLike = Pick<R2Bucket, "delete" | "get" | "head" | "put">;
 
@@ -211,6 +212,20 @@ export function getResendConfig(
 export type DocumentScannerConfig = { endpoint: string; apiKey: string };
 
 /**
+ * Optional bearer credential for the external uptime/on-call monitor that
+ * reads GET /api/trust/alerts. Unset or too short disables the probe; presence
+ * never claims an external monitor or paging policy has been configured.
+ */
+export function getTrustAlertProbeSecret(
+  env: Record<string, unknown> = defaultRuntimeSource(),
+): string | null {
+  const value = env.TRUST_ALERT_PROBE_SECRET;
+  if (!hasText(value)) return null;
+  const secret = value.trim();
+  return secret.length >= 32 ? secret : null;
+}
+
+/**
  * A third deliberate sibling to getFirmRuntimeEnv, not part of it. The same
  * reasoning as getResendConfig: DOCUMENT_SCANNER_* must never join
  * REQUIRED_BINDINGS, or one unrelated missing binding would take the scanner
@@ -229,10 +244,10 @@ export type DocumentScannerConfig = { endpoint: string; apiKey: string };
 export function getDocumentScannerConfig(
   env: Record<string, unknown> = defaultRuntimeSource(),
 ): DocumentScannerConfig | null {
-  const endpoint = env.DOCUMENT_SCANNER_URL;
+  const endpoint = resolveDocumentScannerEndpoint(env.DOCUMENT_SCANNER_URL);
   const apiKey = env.DOCUMENT_SCANNER_API_KEY;
-  if (!hasText(endpoint) || !hasText(apiKey)) return null;
-  return { endpoint: endpoint.trim(), apiKey: apiKey.trim() };
+  if (!endpoint || !hasText(apiKey)) return null;
+  return { endpoint, apiKey: apiKey.trim() };
 }
 
 export type DocumentAiConfig = { endpoint: string; apiKey: string };

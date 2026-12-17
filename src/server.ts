@@ -173,10 +173,12 @@ export default {
       // Public deployment identity: which commit is live and in which data mode.
       // Used by the post-deploy smoke job and by anyone answering "what is live?".
       if (request.method === "GET" && pathname === "/api/version") {
-        const [{ buildDeploymentVersion }, { currentDataMode }] = await Promise.all([
-          import("./server/version"),
-          import("./features/runtime/data-mode"),
-        ]);
+        const [{ buildDeploymentVersion }, { currentDataMode }, { embeddedBuildAttestation }] =
+          await Promise.all([
+            import("./server/version"),
+            import("./features/runtime/data-mode"),
+            import("./server/embedded-build"),
+          ]);
         const runtimeEnv = env && typeof env === "object" ? (env as Record<string, unknown>) : {};
         const merged = { ...process.env, ...runtimeEnv };
         const version = buildDeploymentVersion({
@@ -186,6 +188,7 @@ export default {
             ),
           ),
           dataMode: currentDataMode(),
+          buildAttestation: embeddedBuildAttestation,
         });
         return new Response(JSON.stringify(version), {
           headers: {
@@ -213,6 +216,69 @@ export default {
                 repository.databaseIdentity(),
               ]);
               return { runs, candidateRuns, lastScheduledSuccessAt, database };
+            } finally {
+              await repository.close();
+            }
+          },
+        })(request);
+      }
+
+      if (pathname === "/api/billing/mock") {
+        const { handleCheckoutWebhook } = await import("./features/commercial/repository");
+        return handleCheckoutWebhook(request);
+      }
+
+      if (pathname === "/api/billing/providers/stripe/webhook") {
+        const { handleStripeCheckoutWebhook } = await import("./features/commercial/repository");
+        return handleStripeCheckoutWebhook(request);
+      }
+
+      if (pathname === "/api/trust/recovery") {
+        const [{ createRecoveryHttpHandler }, { recoveryRuntime }] = await Promise.all([
+          import("./features/trust/recovery-http"),
+          import("./features/trust/workspace"),
+        ]);
+        const runtime = recoveryRuntime();
+        return createRecoveryHttpHandler({
+          secret: runtime?.secret ?? null,
+          now: () => new Date(),
+          store: async (receipt) => {
+            if (!runtime) return false;
+            const [{ getSqlClient }, { storeRecovery }] = await Promise.all([
+              import("./server/db/client"),
+              import("./features/trust/recovery-repository"),
+            ]);
+            return getSqlClient().begin((tx) => storeRecovery(tx, runtime.workspace, receipt));
+          },
+        })(request);
+      }
+
+      if (pathname === "/api/trust/alerts") {
+        const [
+          { createTrustAlertHttpHandler },
+          { getTrustAlertProbeSecret, getOperationsConfiguration },
+          { buildOperationsHealth },
+          { createMaintenanceRunRepository },
+        ] = await Promise.all([
+          import("./features/trust/probe-http"),
+          import("./server/runtime-env"),
+          import("./features/operations/server-fns"),
+          import("./features/operations/repository"),
+        ]);
+        const runtimeEnv = env && typeof env === "object" ? (env as Record<string, unknown>) : {};
+        const merged = { ...process.env, ...runtimeEnv };
+        const now = new Date();
+        return createTrustAlertHttpHandler({
+          now: () => now,
+          secret: getTrustAlertProbeSecret(merged),
+          read: async () => {
+            const repository = createMaintenanceRunRepository();
+            try {
+              const view = await buildOperationsHealth(
+                { now: now.toISOString() },
+                { repository, configuration: getOperationsConfiguration(merged) },
+              );
+              return view.trust;
             } finally {
               await repository.close();
             }

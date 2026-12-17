@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
 import { NarApplyPanel } from "@/features/nar-import/apply-panel";
 import { ContactImportPanel } from "@/features/portfolio/contact-import-panel";
+import { GuidedMigrationPanel } from "@/features/pilot/migration-panel";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { DataMode } from "@/features/runtime/data-mode";
 import type { NarRowDisposition } from "@/features/nar-import/mapping";
@@ -208,6 +209,7 @@ function ImportsWorkspace({
         subtitle="匯入 NAR Monthly Working 月表，逐行覆核後才套用。"
       />
       <ContactImportPanel />
+      <GuidedMigrationPanel />
 
       {error ? (
         <div className="rounded-md bg-status-red-soft px-3 py-2 text-sm text-status-red-text">

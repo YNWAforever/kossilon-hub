@@ -41,6 +41,20 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 describe("createLiveDocumentScanner", () => {
+  it("refuses an insecure scanner endpoint before reading or sending file bytes", () => {
+    const store = storage();
+    const fetchImpl = vi.fn();
+    expect(() =>
+      createLiveDocumentScanner({
+        config: { ...config, endpoint: "http://scanner.example.test/scan" },
+        storage: store,
+        fetchImpl,
+      }),
+    ).toThrow(/HTTPS/);
+    expect(store.get).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("identifies its verdicts as coming from a real provider", () => {
     expect(createLiveDocumentScanner({ config, storage: storage() }).verdictSource).toBe(
       "provider",
@@ -67,7 +81,21 @@ describe("createLiveDocumentScanner", () => {
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(config.endpoint);
     expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("error");
     expect(new Uint8Array(init.body as ArrayBuffer)).toEqual(CONTENT);
+  });
+
+  it("refuses a redirect response from the configured scanner", async () => {
+    const scanner = createLiveDocumentScanner({
+      config,
+      storage: storage(),
+      fetchImpl: vi.fn(async () => Response.redirect("https://other.example/scan", 307)),
+    });
+    await expect(scanner.scan(input)).resolves.toEqual({
+      status: "failed",
+      retryable: false,
+      errorCode: "http-307",
+    });
   });
 
   it("refuses a scan without an exact document version", async () => {

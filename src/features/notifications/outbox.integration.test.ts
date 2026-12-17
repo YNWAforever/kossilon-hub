@@ -58,6 +58,57 @@ async function claimedIdsWithoutCommitting(sql: SqlClient, limit = 50): Promise<
 }
 
 describe.skipIf(!databaseUrl)("notification outbox retention against Postgres", () => {
+  it("claims only the channels allowed by the operating profile", async () => {
+    const rollback = new Error("owned channel-filter rollback");
+    await expect(
+      sqlForTests().begin(async (tx) => {
+        const [company] = await tx<{ id: string }[]>`
+          select id from companies order by created_at asc limit 1`;
+        expect(company).toBeTruthy();
+        const companyId = company.id;
+        await tx`update companies set data_origin='client' where id=${companyId}`;
+        await tx`update notification_outbox set next_attempt_at=now()+interval '1 day' where status in ('pending','processing')`;
+        const repository = createNotificationOutboxRepository({ sql: tx });
+        const common = {
+          companyId,
+          notificationType: "sla_warning",
+          recipient: "audit@example.test",
+          payload: { subject: "Channel filter test" },
+        };
+        const email = await repository.enqueue({
+          ...common,
+          channel: "email",
+          idempotencyKey: TEST_KEY_PREFIX + "channel-email-" + crypto.randomUUID(),
+        });
+        const whatsapp = await repository.enqueue({
+          ...common,
+          channel: "whatsapp",
+          recipient: "+85290000001",
+          idempotencyKey: TEST_KEY_PREFIX + "channel-whatsapp-" + crypto.randomUUID(),
+        });
+        await tx`
+          update notification_outbox set next_attempt_at='2026-01-01'::timestamptz
+          where id=any(${[email.id, whatsapp.id]}::uuid[])`;
+
+        expect(await repository.claimDue(new Date().toISOString(), 50, { channels: [] })).toEqual(
+          [],
+        );
+        const claimed = await repository.claimDue(new Date().toISOString(), 50, {
+          channels: ["email"],
+        });
+        expect(claimed.map((row) => row.id)).toEqual([email.id]);
+        const rows = await tx<{ id: string; status: string; attempt_count: number }[]>`
+          select id,status,attempt_count from notification_outbox
+          where id=any(${[email.id, whatsapp.id]}::uuid[]) order by channel`;
+        expect(rows).toEqual([
+          { id: email.id, status: "processing", attempt_count: 1 },
+          { id: whatsapp.id, status: "pending", attempt_count: 0 },
+        ]);
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+  });
+
   it("settles an unknown WOZTELL outcome and never sends it on a second tick", async () => {
     const rollback = new Error("owned unknown send rollback");
     await expect(

@@ -28,6 +28,32 @@ function ledger(applied: readonly string[]): SchemaLedger {
 }
 
 describe("EXPECTED_MIGRATIONS tracks db/migrations", () => {
+  it("permits an 0088 workspace to serve core reads and writes during the separate trust rollout", () => {
+    const id = "0089_tenant_trust.sql";
+    expect(EXPECTED_MIGRATIONS).toContain(id);
+    const before = ledger(EXPECTED_MIGRATIONS.filter((name) => name !== id));
+    expect(schemaHealthOf({ expected: operationalMigrations(before), ledger: before }).state).toBe(
+      "current",
+    );
+    expect(operationalMigrations(ledger(EXPECTED_MIGRATIONS))).toContain(id);
+  });
+  it.each([
+    "0090_guided_firm_migration.sql",
+    "0091_client_response_requests.sql",
+    "0092_pilot_scorecard.sql",
+    "0093_pilot_activation_controls.sql",
+    "0094_pilot_live_email_readiness.sql",
+    "0095_commercial_control_plane.sql",
+    "0096_mock_checkout.sql",
+    "0097_provider_checkout.sql",
+  ])("keeps %s rollout-optional until its feature is enabled", (id) => {
+    expect(ROLLOUT_OPTIONAL_MIGRATIONS).toContain(id);
+    const before = ledger(EXPECTED_MIGRATIONS.filter((name) => name !== id));
+    expect(schemaHealthOf({ expected: operationalMigrations(before), ledger: before }).state).toBe(
+      "current",
+    );
+    expect(operationalMigrations(ledger(EXPECTED_MIGRATIONS))).toContain(id);
+  });
   /**
    * A traversal that found nothing would make every assertion below vacuous,
    * which is how this kind of check rots into a test that cannot fail.
@@ -200,6 +226,16 @@ describe("reviewed historical lineage", () => {
     "0086_subscription_reminder_periods.sql",
     "0087_company_reminder_activation.sql",
     "0088_portfolio_follow_ups.sql",
+    "0089_tenant_trust.sql",
+    // The reconciled lineage once the pilot-control migrations have landed.
+    "0090_guided_firm_migration.sql",
+    "0091_client_response_requests.sql",
+    "0092_pilot_scorecard.sql",
+    "0093_pilot_activation_controls.sql",
+    "0094_pilot_live_email_readiness.sql",
+    "0095_commercial_control_plane.sql",
+    "0096_mock_checkout.sql",
+    "0097_provider_checkout.sql",
   ]);
   const receipt = {
     id: HISTORICAL_RELEASE_RECEIPT.id,

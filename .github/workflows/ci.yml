@@ -154,6 +154,17 @@ jobs:
           node e2e/today-trial/build.mjs --saas-demo
           node e2e/saas-demo/check.mjs
 
+      - name: Check the isolated platform console with fictional firms
+        run: |
+          npm run test:admin
+          npm run test:admin:browser
+
+      - name: Check guarded hosted rehearsal and scanner contracts offline
+        run: |
+          npm run test:hosted-rehearsal
+          npm run test:hosted-scanner
+          npm run test:recovery-producer
+
       # The scheduled handler only reaches the Worker through a nitro plugin, and
       # nothing but a real build proves the hook actually lands in the output.
       - name: Build

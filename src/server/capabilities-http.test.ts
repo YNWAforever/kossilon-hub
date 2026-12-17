@@ -63,6 +63,19 @@ describe("runtime capabilities", () => {
     expect(capabilities.every((capability) => capability.missing.length === 0)).toBe(true);
   });
 
+  it("flags an insecure scanner endpoint without disclosing the address or key", () => {
+    const { capabilities } = runtimeCapabilities({
+      ...FULLY_PROVISIONED,
+      DOCUMENT_SCANNER_URL: "http://scanner.example.test/scan",
+    });
+    expect(capabilities.find((item) => item.id === "document-scanner")).toMatchObject({
+      configured: false,
+      missing: ["DOCUMENT_SCANNER_URL"],
+    });
+    expect(JSON.stringify(capabilities)).not.toMatch(/scanner\.example|must-not-appear/);
+    expect(capabilities.filter((item) => !item.configured)).toHaveLength(1);
+  });
+
   it("names missing bindings without leaking values", () => {
     const { capabilities } = runtimeCapabilities({
       FIRM_ID: "kossilon",
@@ -112,6 +125,44 @@ describe("runtime capabilities", () => {
     expect(wrongOwner.capabilities.find((item) => item.id === "scheduler")?.missing).toEqual([
       "MAINTENANCE_SCHEDULER_OWNER=vercel",
     ]);
+  });
+
+  it("separates configured bindings from the controls allowed by an email-first pilot", () => {
+    const report = runtimeCapabilities({
+      ...FULLY_PROVISIONED,
+      KOSSILON_OPERATING_PROFILE: "email-first-pilot",
+    });
+    // Bindings may all exist in a sandbox. Effective pilot permissions come
+    // from the explicit profile and never from their mere presence.
+    expect(report.capabilities.every((item) => item.configured)).toBe(true);
+    expect(report.operatingProfile).toEqual({
+      id: "email-first-pilot",
+      valid: true,
+      allows: {
+        outboundClientChannels: ["email"],
+        automaticReminderSweeps: false,
+        documentUploadIntake: "quarantine-only",
+        documentScanRelease: false,
+      },
+    });
+  });
+
+  it("fails closed on an invalid operating profile and never reflects its value", () => {
+    const report = runtimeCapabilities({
+      ...FULLY_PROVISIONED,
+      KOSSILON_OPERATING_PROFILE: "email-first-pilot;private-looking-value",
+    });
+    expect(report.operatingProfile).toEqual({
+      id: "locked",
+      valid: false,
+      allows: {
+        outboundClientChannels: [],
+        automaticReminderSweeps: false,
+        documentUploadIntake: "disabled",
+        documentScanRelease: false,
+      },
+    });
+    expect(JSON.stringify(report)).not.toContain("private-looking-value");
   });
 
   it("is served from the worker entry", () => {

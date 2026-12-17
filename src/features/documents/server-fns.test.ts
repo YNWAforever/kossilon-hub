@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type { R2BucketLike } from "@/server/runtime-env";
 import type { DocumentRepository, DocumentUploadIntent, PrivateDocument } from "./repository";
@@ -157,12 +157,14 @@ function dependencies(
       })),
       delete: vi.fn(async () => undefined),
     } as DocumentStorage,
-    createScanner: () =>
-      (overrides.scanner ??
-        ({
-          verdictSource: "provider",
-          scan: vi.fn(async () => ({ status: "clean", providerReference: "clean-1" })),
-        } as unknown as IdentifiedDocumentScanner)) as IdentifiedDocumentScanner,
+    createScanner: vi.fn(
+      () =>
+        (overrides.scanner ??
+          ({
+            verdictSource: "provider",
+            scan: vi.fn(async () => ({ status: "clean", providerReference: "clean-1" })),
+          } as unknown as IdentifiedDocumentScanner)) as IdentifiedDocumentScanner,
+    ),
     authorizeDocument: vi.fn(async () => undefined),
     ...overrides,
   };
@@ -436,6 +438,69 @@ describe("document server orchestration", () => {
         expectedVersionId: intent.currentVersionId,
       },
     );
+  });
+});
+
+describe("pilot operating profile for documents", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("allows pilot intake only into quarantine and refuses scanner release", async () => {
+    vi.stubEnv("KOSSILON_OPERATING_PROFILE", "email-first-pilot");
+    const d = dependencies();
+    await createDocumentUploadIntentForActor(
+      actor,
+      {
+        companyId,
+        caseId: intent.caseId!,
+        category: "identity",
+        fileName: "pilot.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 4,
+        checksum: intent.checksum,
+      },
+      d,
+    );
+    expect(d.repository.createUploadIntent).toHaveBeenCalledTimes(1);
+    const stored = await finalizeDocumentUploadForActor(
+      actor,
+      intent.id,
+      new Uint8Array([1, 2, 3, 4]),
+      d,
+    );
+    expect(stored.uploadStatus).toBe("quarantined");
+    expect(d.storage.put).toHaveBeenCalledTimes(1);
+
+    await expect(scanQuarantinedDocumentForActor(actor, intent.id, d)).rejects.toThrow(
+      /operating profile.*scan.*release/i,
+    );
+    expect(d.createScanner).not.toHaveBeenCalled();
+    expect(d.repository.recordScanResult).not.toHaveBeenCalled();
+  });
+
+  it("locks upload intake and finalisation when the profile value is invalid", async () => {
+    vi.stubEnv("KOSSILON_OPERATING_PROFILE", "email-first-pilot;unrecognised");
+    const d = dependencies();
+    await expect(
+      createDocumentUploadIntentForActor(
+        actor,
+        {
+          companyId,
+          category: "identity",
+          fileName: "blocked.pdf",
+          contentType: "application/pdf",
+          sizeBytes: 4,
+          checksum: intent.checksum,
+        },
+        d,
+      ),
+    ).rejects.toThrow(/operating profile.*upload/i);
+    await expect(
+      finalizeDocumentUploadForActor(actor, intent.id, new Uint8Array([1, 2, 3, 4]), d),
+    ).rejects.toThrow(/operating profile.*upload/i);
+    expect(d.authorizeDocument).not.toHaveBeenCalled();
+    expect(d.repository.createUploadIntent).not.toHaveBeenCalled();
+    expect(d.repository.finalizeUploadIntent).not.toHaveBeenCalled();
+    expect(d.storage.put).not.toHaveBeenCalled();
   });
 });
 

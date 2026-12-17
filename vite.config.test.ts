@@ -95,7 +95,7 @@ describe("worktree checkouts are excluded by the config, not by a CLI flag", () 
   };
 
   it(
-    "declares the worktree glob on every project",
+    "excludes worktrees and local rehearsal archives from every project",
     async () => {
       const projects = await testProjects();
 
@@ -109,6 +109,7 @@ describe("worktree checkouts are excluded by the config, not by a CLI flag", () 
           project.test.exclude,
           `project "${project.test.name}" does not exclude worktree checkouts`,
         ).toContain(WORKTREE_EXCLUDE);
+        expect(project.test.exclude).toContain("logs/**");
       }
     },
     CONFIG_BUILD_TIMEOUT_MS,

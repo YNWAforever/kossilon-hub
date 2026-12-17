@@ -1,0 +1,23 @@
+{
+  "passed": true,
+  "workbookRow": [
+    "Fictional E5F Alpha Limited",
+    "2026",
+    "2026-12-15",
+    "Fictional E5F staff",
+    "欠主要聯絡人或有效電郵",
+    "—"
+  ],
+  "users": 1,
+  "sessions": 3,
+  "counts": {
+    "companies": 1,
+    "filings": 1,
+    "contacts": 0,
+    "outbox": 0,
+    "enabled": 0,
+    "runs": 0,
+    "maintenanceJobs": 0,
+    "migrations": 56
+  }
+}

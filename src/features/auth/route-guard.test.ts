@@ -49,6 +49,7 @@ describe("auth route guard helpers", () => {
 
   it("publishes only exact marketing and login routes", () => {
     expect(isPublicRoute("/login")).toBe(true);
+    expect(isPublicRoute("/respond")).toBe(true);
     expect(isPublicRoute("/")).toBe(true);
     expect(isPublicRoute("/en")).toBe(true);
     for (const path of ["/dashboard", "/portal", "/documents", "/en/admin", "/english"]) {
@@ -56,6 +57,7 @@ describe("auth route guard helpers", () => {
     }
     expect(isPublicRoute("/admin")).toBe(false);
     expect(isPublicRoute("/login/help")).toBe(false);
+    expect(isPublicRoute("/respond/extra")).toBe(false);
   });
 
   it("does not send a signed-in user back to public marketing or login", () => {

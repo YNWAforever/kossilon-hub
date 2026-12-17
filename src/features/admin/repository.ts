@@ -191,7 +191,7 @@ export function createAdminRepository({ sql = getSqlClient() }: { sql?: Query } 
         return { userId: row.id, expectedVersion: row.access_revision };
       await tx`update users set role=${data.role},team_id=${data.teamId},active=${data.active},updated_at=now() where id=${row.id}`;
       await tx`update staff_profiles set role=${data.role},team_id=${data.teamId},active=${data.active},access_revision=access_revision+1,updated_at=now() where user_id=${row.id}`;
-      await tx`insert into staff_access_events(target_user_id,actor_user_id,event_type,old_role,new_role,old_team_id,new_team_id,metadata) values(${row.id},${actor.userId!},${data.active ? "access_changed" : "disabled"},${row.role},${data.role},${row.team_id},${data.teamId},${tx.json({ before: { role: row.role, teamId: row.team_id, active: row.active, version: row.access_revision }, after: { role: data.role, teamId: data.teamId, active: data.active, version: row.access_revision + 1 } })})`;
+      await tx`insert into staff_access_events(created_at,target_user_id,actor_user_id,event_type,old_role,new_role,old_team_id,new_team_id,metadata) values(clock_timestamp(),${row.id},${actor.userId!},${data.active ? "access_changed" : "disabled"},${row.role},${data.role},${row.team_id},${data.teamId},${tx.json({ before: { role: row.role, teamId: row.team_id, active: row.active, version: row.access_revision }, after: { role: data.role, teamId: data.teamId, active: data.active, version: row.access_revision + 1 } })})`;
       return { userId: row.id, expectedVersion: row.access_revision + 1 };
     });
   }

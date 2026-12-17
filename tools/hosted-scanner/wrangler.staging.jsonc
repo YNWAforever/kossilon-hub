@@ -1,0 +1,34 @@
+{
+  "name": "kossilon-e7-clamav-staging",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-10-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "containers": [
+    {
+      "class_name": "ScannerContainer",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "./container/Dockerfile",
+        },
+      },
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "class_name": "ScannerContainer",
+        "name": "SCANNER",
+      },
+    ],
+  },
+  "exports": {
+    "ScannerContainer": {
+      "type": "durable-object",
+      "storage": "sqlite",
+    },
+  },
+}
