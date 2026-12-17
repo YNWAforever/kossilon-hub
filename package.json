@@ -39,6 +39,7 @@
     "rehearse:rollback": "node --experimental-strip-types scripts/rollback-rehearsal.ts",
     "pilot:signoff": "node --experimental-strip-types scripts/pilot-signoff.ts",
     "assess:pilot-release": "node --experimental-strip-types scripts/release-assurance.ts",
+    "assess:controlled-release": "node --experimental-strip-types scripts/controlled-release.ts",
     "hygiene:branches": "node --experimental-strip-types scripts/branch-hygiene.ts",
     "verify:freshness": "node --experimental-strip-types scripts/verify-production-freshness.ts",
     "drill:backup": "node --experimental-strip-types scripts/backup-restore-drill.ts",

@@ -77,6 +77,8 @@ For a release that applies onboarding migration 0084, rehearse the [compatible r
 
 For the pilot-control changes, rehearse migrations `0089` through `0092` on an isolated target and follow the [pilot launch runbook](./pilot-launch.md). Those migrations are optional during a rollout so an older build remains writable. No real-provider or production release is implied by a passing local or isolated rehearsal.
 
+For a controlled first-firm rollout, use the [controlled pilot release runbook](./controlled-pilot-release.md) and its fail-closed release gate. It records the current no-go state and keeps PR #260 in draft until the candidate, migration/rollback rehearsal, compatible shadow deployment and first-firm approval are separately completed.
+
 ## Failure modes and what to do
 
 | Symptom                                      | Meaning                                 | Action                                                                             |
