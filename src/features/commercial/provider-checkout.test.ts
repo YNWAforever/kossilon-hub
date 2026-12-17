@@ -11,6 +11,7 @@ const now = new Date("2026-12-17T04:00:00.000Z");
 const nowSeconds = Math.floor(now.getTime() / 1000);
 const secretKey = ["sk", "test"].join("_") + "_offline_fixture_0123456789";
 const restrictedKey = ["rk", "test"].join("_") + "_offline_fixture_0123456789";
+const claimableSandboxKey = ["rkcs", "test"].join("_") + "_offline_fixture_0123456789";
 const liveKey = ["sk", "live"].join("_") + "_offline_fixture_0123456789";
 const restrictedLiveKey = ["rk", "live"].join("_") + "_offline_fixture_0123456789";
 const webhookSecret = "whsec_" + "offline_fixture_0123456789";
@@ -98,6 +99,12 @@ describe("H4B.1 offline Stripe test-mode runtime", () => {
     expect(
       createStripeCheckoutAdapter({
         env: { ...baseEnv, BILLING_STRIPE_SECRET_KEY: restrictedKey },
+        now: () => now,
+      }),
+    ).not.toBeNull();
+    expect(
+      createStripeCheckoutAdapter({
+        env: { ...baseEnv, BILLING_STRIPE_SECRET_KEY: claimableSandboxKey },
         now: () => now,
       }),
     ).not.toBeNull();

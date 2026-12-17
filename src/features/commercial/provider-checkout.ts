@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mockCheckout } from "./mock-checkout";
 import { readLimited } from "@/server/read-limited";
 
-const testSecretKey = /^(sk|rk)_test_[A-Za-z0-9_]{10,}$/;
+const testSecretKey = /^(?:(?:sk|rk)_test_|rkcs_test_)[A-Za-z0-9_]{10,}$/;
 const webhookSecretPattern = /^whsec_[A-Za-z0-9_+/=-]{16,}$/;
 const accountPattern = /^acct_[A-Za-z0-9_]{4,}$/;
 const sessionPattern = /^cs_test_[A-Za-z0-9_]+$/;

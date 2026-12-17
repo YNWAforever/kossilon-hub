@@ -95,7 +95,7 @@ This slice adds a provider-neutral, test-mode-only boundary without configuring 
 
 Stripe remains off unless `BILLING_CHECKOUT_MODE=stripe_test` and all of the following are present in a preview-only environment:
 
-- `BILLING_STRIPE_SECRET_KEY`, restricted to an `sk_test_` or `rk_test_` key. Live, production, missing or short keys disable checkout.
+- `BILLING_STRIPE_SECRET_KEY`, a test key only: `sk_test_` or `rk_test_`, or the expiring `rkcs_test_` restricted key issued by Stripe's CLI for an unclaimed sandbox. Live, production, missing or short keys disable checkout. A claimable sandbox key expires with its sandbox and is not a permanent pilot credential.
 - `BILLING_STRIPE_WEBHOOK_SECRET`, in `whsec_` form.
 - `BILLING_STRIPE_ACCOUNT_ID`, in `acct_` form, and bound into checkout metadata.
 - `BILLING_PUBLIC_ORIGIN`, an HTTPS origin other than the production site.
