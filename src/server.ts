@@ -228,6 +228,11 @@ export default {
         return handleCheckoutWebhook(request);
       }
 
+      if (pathname === "/api/billing/providers/stripe/webhook") {
+        const { handleStripeCheckoutWebhook } = await import("./features/commercial/repository");
+        return handleStripeCheckoutWebhook(request);
+      }
+
       if (pathname === "/api/trust/recovery") {
         const [{ createRecoveryHttpHandler }, { recoveryRuntime }] = await Promise.all([
           import("./features/trust/recovery-http"),

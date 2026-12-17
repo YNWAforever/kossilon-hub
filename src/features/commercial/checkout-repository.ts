@@ -4,7 +4,11 @@ import type { CheckoutCommand } from "./commands";
 import { summarizeInvoice, type PaymentStatus } from "./collections";
 import { hongKongDate } from "./usage";
 import type { CommercialActionResult } from "./repository";
-import { mockSessionStatus } from "./mock-checkout";
+import type {
+  StripeFinancialEventKind,
+  StripeSessionBinding,
+  StripeVerifiedEvent,
+} from "./provider-checkout";
 import type {
   Disposition,
   MockEvent,
@@ -14,7 +18,17 @@ import type {
 } from "./mock-checkout";
 
 const migration = "0096_mock_checkout.sql";
+const providerMigration = "0097_provider_checkout.sql";
 type Adapter = NonNullable<ReturnType<typeof mockCheckout>>;
+export type CheckoutMode = "mock" | "stripe_test" | "disabled";
+export type StripeFinancialEvent = Extract<StripeVerifiedEvent, { kind: StripeFinancialEventKind }>;
+type StripeVerificationMethod = "provider_signature" | "provider_status_lookup";
+type StripeContext = {
+  tx: TransactionSql;
+  workspaceId: string;
+  account: string;
+  now: Date;
+};
 type Context = {
   tx: TransactionSql;
   workspaceId: string;
@@ -30,6 +44,12 @@ type SessionRow = {
   amount_cents: string;
   currency: "HKD";
   status: SessionStatus;
+  provider: "mock" | "stripe";
+  provider_mode: "mock" | "test";
+  provider_session_id: string | null;
+  provider_payment_id: string | null;
+  provider_synced_at: Date | null;
+  created_by: string;
   created_at: Date;
   expires_at: Date;
   closed_at: Date | null;
@@ -50,9 +70,16 @@ type Reason =
   | "chargeback"
   | "conflict";
 type Result = Exclude<Disposition, "duplicate">;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function checkoutInstalled(tx: TransactionSql) {
   const [row] = await tx`select 1 from schema_migrations where id=${migration}`;
+  return Boolean(row);
+}
+
+export async function providerCheckoutInstalled(tx: TransactionSql) {
+  const [row] =
+    await tx`select 1 as installed from schema_migrations where id=${providerMigration}`;
   return Boolean(row);
 }
 
@@ -67,7 +94,7 @@ export async function supersedeCheckout(
   if (!(await checkoutInstalled(tx))) return;
   await tx`update commercial_checkout_sessions set status=case when expires_at<=${now} then 'expired' else 'superseded' end,
       closed_at=${now}
-    where workspace_id=${workspaceId} and invoice_id=${invoiceId} and status='open'`;
+    where workspace_id=${workspaceId} and invoice_id=${invoiceId} and status in ('creating','open')`;
 }
 
 // The caller holds the verified workspace write lock, also used by manual collection commands.
@@ -82,22 +109,40 @@ export async function readInvoiceLedger(
   const credits = await tx<{ amount_cents: string }[]>`
     select amount_cents from commercial_credit_notes
     where workspace_id=${workspaceId} and invoice_id=${invoiceId}`;
-  const [settlement] = (await checkoutInstalled(tx))
-    ? await tx<{ amount_cents: string }[]>`
-    select amount_cents from commercial_checkout_sessions
-    where workspace_id=${workspaceId} and invoice_id=${invoiceId} and status='settled'`
-    : [];
+  let simulatedCents = 0;
+  let providerTestCents = 0;
+  if (await checkoutInstalled(tx)) {
+    if (await providerCheckoutInstalled(tx)) {
+      const [settlement] = await tx<{ simulated_cents: string; provider_test_cents: string }[]>`
+        select
+          coalesce(sum(case when provider='mock' and provider_mode='mock' then amount_cents else 0 end),0)::text as simulated_cents,
+          coalesce(sum(case when provider='stripe' and provider_mode='test' then amount_cents else 0 end),0)::text as provider_test_cents
+        from commercial_checkout_sessions
+        where workspace_id=${workspaceId} and invoice_id=${invoiceId} and status='settled'`;
+      simulatedCents = Number(settlement?.simulated_cents ?? 0);
+      providerTestCents = Number(settlement?.provider_test_cents ?? 0);
+    } else {
+      const [settlement] = await tx<{ amount_cents: string }[]>`
+        select coalesce(sum(amount_cents),0)::text as amount_cents from commercial_checkout_sessions
+        where workspace_id=${workspaceId} and invoice_id=${invoiceId} and status='settled'`;
+      simulatedCents = Number(settlement?.amount_cents ?? 0);
+    }
+  }
   return {
     payments: payments.map((row) => ({
       amountCents: Number(row.amount_cents),
       status: row.status,
     })),
     credits: credits.map((row) => ({ amountCents: Number(row.amount_cents) })),
-    simulatedCents: Number(settlement?.amount_cents ?? 0),
+    simulatedCents,
+    providerTestCents,
   };
 }
 
-async function lockedInvoice({ tx, workspaceId, now }: Context, invoiceId: string) {
+async function lockedInvoice(
+  { tx, workspaceId, now }: Pick<Context, "tx" | "workspaceId" | "now">,
+  invoiceId: string,
+) {
   const [row] = await tx<
     {
       invoice_number: string;
@@ -121,6 +166,7 @@ async function lockedInvoice({ tx, workspaceId, now }: Context, invoiceId: strin
     ledger.credits,
     hongKongDate(now),
     ledger.simulatedCents,
+    ledger.providerTestCents,
   );
   return {
     number: row.invoice_number,
@@ -254,6 +300,350 @@ export async function recordVerifiedCheckout(
   return disposition;
 }
 
+export async function acknowledgeCheckoutException(
+  tx: TransactionSql,
+  workspaceId: string,
+  adminId: string,
+  now: Date,
+  exceptionId: string,
+): Promise<CommercialActionResult> {
+  const [ack] =
+    await tx`update commercial_checkout_exceptions set acknowledged_at=${now},acknowledged_by=${adminId}
+    where id=${exceptionId} and workspace_id=${workspaceId} and acknowledged_at is null returning id`;
+  return ack
+    ? { ok: true, id: ack.id, outcome: "exception-acknowledged" }
+    : { ok: false, outcome: "unchanged" };
+}
+
+export type StripeCheckoutReservation =
+  | {
+      kind: "create";
+      id: string;
+      invoiceNumber: string;
+      binding: StripeSessionBinding;
+    }
+  | {
+      kind: "retrieve";
+      id: string;
+      providerSessionId: string;
+      binding: StripeSessionBinding;
+    }
+  | { kind: "closed"; id: string; status: SessionStatus };
+
+function stripeBinding(row: SessionRow, workspaceId: string) {
+  return {
+    sessionId: row.id,
+    workspaceId,
+    invoiceId: row.invoice_id,
+    amountCents: Number(row.amount_cents),
+    account: row.provider_account,
+  };
+}
+
+async function stripeSessionById(
+  tx: TransactionSql,
+  workspaceId: string,
+  sessionId: string,
+): Promise<SessionRow | undefined> {
+  const [row] = await tx<SessionRow[]>`
+    select s.*,i.invoice_number from commercial_checkout_sessions s
+    join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
+    where s.workspace_id=${workspaceId} and s.id=${sessionId} and s.provider='stripe' and s.provider_mode='test'
+    for update of s`;
+  return row ?? undefined;
+}
+
+export async function reserveStripeCheckout(
+  tx: TransactionSql,
+  input: { workspaceId: string; adminId: string; account: string; now: Date },
+  command: Extract<CheckoutCommand, { action: "start" }>,
+): Promise<StripeCheckoutReservation> {
+  if (!(await providerCheckoutInstalled(tx))) throw new Error("Stripe checkout unavailable");
+  const { workspaceId, adminId, account, now } = input;
+  const [retry] = await tx<SessionRow[]>`
+    select s.*,i.invoice_number from commercial_checkout_sessions s
+    join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
+    where s.workspace_id=${workspaceId} and s.idempotency_key=${command.idempotencyKey}
+    for update of s`;
+  if (retry) {
+    if (
+      retry.invoice_id !== command.invoiceId ||
+      Number(retry.amount_cents) !== command.expectedCents ||
+      retry.created_by !== adminId ||
+      retry.provider !== "stripe" ||
+      retry.provider_mode !== "test" ||
+      retry.provider_account !== account
+    )
+      throw new Error("Conflicting checkout request");
+    const binding = stripeBinding(retry, workspaceId);
+    if (retry.status === "creating") {
+      if (retry.expires_at.getTime() <= now.getTime()) {
+        await tx`update commercial_checkout_sessions set status='superseded',closed_at=${now}
+          where workspace_id=${workspaceId} and id=${retry.id} and status='creating'`;
+        return { kind: "closed", id: retry.id, status: "superseded" };
+      }
+      return {
+        kind: "create",
+        id: retry.id,
+        invoiceNumber: retry.invoice_number,
+        binding,
+      };
+    }
+    if (retry.status === "open" && retry.provider_session_id)
+      return {
+        kind: "retrieve",
+        id: retry.id,
+        providerSessionId: retry.provider_session_id,
+        binding,
+      };
+    return { kind: "closed", id: retry.id, status: retry.status };
+  }
+  const invoice = await lockedInvoice({ tx, workspaceId, now }, command.invoiceId);
+  if (invoice.payable <= 0 || invoice.payable !== command.expectedCents)
+    throw new Error("Invoice balance unavailable");
+  await tx`
+    update commercial_checkout_sessions
+    set status=case when expires_at<=${now} then 'expired' else 'superseded' end, closed_at=${now}
+    where workspace_id=${workspaceId} and invoice_id=${command.invoiceId}
+      and status in ('creating','open') and (expires_at<=${now} or amount_cents<>${invoice.payable})`;
+  const [active] = await tx`
+    select id from commercial_checkout_sessions
+    where workspace_id=${workspaceId} and invoice_id=${command.invoiceId} and status in ('creating','open')`;
+  if (active) throw new Error("Checkout already open");
+  const id = randomUUID();
+  const expiresAt = new Date(now.getTime() + 30 * 60_000);
+  await tx`
+    insert into commercial_checkout_sessions(
+      id,workspace_id,invoice_id,provider,provider_mode,provider_account,idempotency_key,
+      amount_cents,currency,status,created_by,created_at,expires_at
+    ) values(
+      ${id},${workspaceId},${command.invoiceId},'stripe','test',${account},${command.idempotencyKey},
+      ${invoice.payable},${invoice.currency},'creating',${adminId},${now},${expiresAt}
+    )`;
+  return {
+    kind: "create",
+    id,
+    invoiceNumber: invoice.number,
+    binding: {
+      sessionId: id,
+      workspaceId,
+      invoiceId: command.invoiceId,
+      amountCents: invoice.payable,
+      account,
+    },
+  };
+}
+
+export async function loadStripeResumeTarget(
+  tx: TransactionSql,
+  input: { workspaceId: string; now: Date },
+  sessionId: string,
+): Promise<StripeCheckoutReservation> {
+  if (!(await providerCheckoutInstalled(tx))) throw new Error("Stripe checkout unavailable");
+  const row = await stripeSessionById(tx, input.workspaceId, sessionId);
+  if (!row) throw new Error("Checkout unavailable");
+  const binding = stripeBinding(row, input.workspaceId);
+  if (row.status === "creating") {
+    if (row.expires_at.getTime() <= input.now.getTime()) {
+      await tx`update commercial_checkout_sessions set status='superseded',closed_at=${input.now}
+        where workspace_id=${input.workspaceId} and id=${row.id} and status='creating'`;
+      return { kind: "closed", id: row.id, status: "superseded" };
+    }
+    return { kind: "create", id: row.id, invoiceNumber: row.invoice_number, binding };
+  }
+  if (row.status === "open" && row.provider_session_id)
+    return {
+      kind: "retrieve",
+      id: row.id,
+      providerSessionId: row.provider_session_id,
+      binding,
+    };
+  return { kind: "closed", id: row.id, status: row.status };
+}
+
+export async function activateStripeCheckout(
+  tx: TransactionSql,
+  input: {
+    workspaceId: string;
+    id: string;
+    providerSessionId: string;
+    expiresAt: Date;
+    now: Date;
+  },
+) {
+  const [updated] = await tx<{ id: string; status: SessionStatus }[]>`
+    update commercial_checkout_sessions
+    set status='open',provider_session_id=${input.providerSessionId},
+      expires_at=${input.expiresAt},provider_synced_at=${input.now}
+    where workspace_id=${input.workspaceId} and id=${input.id}
+      and provider='stripe' and provider_mode='test' and status='creating'
+    returning id,status`;
+  if (updated) return updated;
+  const [existing] = await tx<
+    { id: string; status: SessionStatus; provider_session_id: string | null }[]
+  >`
+    select id,status,provider_session_id from commercial_checkout_sessions
+    where workspace_id=${input.workspaceId} and id=${input.id} and provider='stripe' and provider_mode='test'`;
+  if (
+    existing &&
+    existing.provider_session_id === input.providerSessionId &&
+    (existing.status === "open" || existing.status === "settled" || existing.status === "failed")
+  )
+    return { id: existing.id, status: existing.status };
+  throw new Error("Stripe checkout reservation changed");
+}
+
+export async function expireStripeCheckout(
+  tx: TransactionSql,
+  input: { workspaceId: string; id: string; now: Date },
+) {
+  await tx`
+    update commercial_checkout_sessions
+    set status='expired',closed_at=${input.now},provider_synced_at=${input.now}
+    where workspace_id=${input.workspaceId} and id=${input.id}
+      and provider='stripe' and provider_mode='test' and status='open'`;
+}
+
+export async function touchStripeCheckoutSync(
+  tx: TransactionSql,
+  input: { workspaceId: string; id: string; now: Date },
+) {
+  await tx`
+    update commercial_checkout_sessions set provider_synced_at=${input.now}
+    where workspace_id=${input.workspaceId} and id=${input.id}
+      and provider='stripe' and provider_mode='test'`;
+}
+
+async function resolveStripeSession(
+  tx: TransactionSql,
+  workspaceId: string,
+  event: StripeFinancialEvent,
+): Promise<SessionRow | undefined> {
+  if (event.internalSessionId && uuidPattern.test(event.internalSessionId)) {
+    const [row] = await tx<SessionRow[]>`
+      select s.*,i.invoice_number from commercial_checkout_sessions s
+      join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
+      where s.workspace_id=${workspaceId} and s.id=${event.internalSessionId}
+        and s.provider='stripe' and s.provider_mode='test'
+      for update of s`;
+    if (row) return row;
+  }
+  if (event.providerPaymentId) {
+    const [row] = await tx<SessionRow[]>`
+      select s.*,i.invoice_number from commercial_checkout_sessions s
+      join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
+      where s.workspace_id=${workspaceId} and s.provider='stripe' and s.provider_mode='test'
+        and s.provider_payment_id=${event.providerPaymentId}
+      for update of s`;
+    if (row) return row;
+  }
+  return undefined;
+}
+
+async function assessStripeEvent(
+  ctx: StripeContext,
+  event: StripeFinancialEvent,
+  session: SessionRow | undefined,
+): Promise<Reason | null> {
+  const paymentEvent = event.kind === "payment.succeeded" || event.kind === "payment.failed";
+  if (event.account !== ctx.account) return "account";
+  if (paymentEvent) {
+    if (event.workspaceId !== ctx.workspaceId) return "workspace";
+  } else if (event.workspaceId !== null && event.workspaceId !== ctx.workspaceId)
+    return "workspace";
+  if (!session) return "session";
+  if (
+    event.providerSessionId &&
+    session.provider_session_id &&
+    event.providerSessionId !== session.provider_session_id
+  )
+    return "session";
+  if (event.internalSessionId && event.internalSessionId !== session.id) return "session";
+  if (
+    event.providerPaymentId &&
+    session.provider_payment_id &&
+    event.providerPaymentId !== session.provider_payment_id
+  )
+    return "session";
+  if (paymentEvent) {
+    if (event.invoiceId !== session.invoice_id) return "invoice";
+  } else if (event.invoiceId !== null && event.invoiceId !== session.invoice_id) return "invoice";
+  if (event.currency !== session.currency) return "currency";
+  const sessionAmount = Number(session.amount_cents);
+  if (paymentEvent) {
+    if (event.amountCents !== sessionAmount) return "amount";
+  } else if (event.amountCents > sessionAmount) return "amount";
+  const when = Date.parse(event.occurredAt);
+  if (!Number.isFinite(when)) return "chronology";
+  if (when > event.signedAt + 5000 || event.signedAt > ctx.now.getTime() + 5000)
+    return "chronology";
+  if (when < session.created_at.getTime() - 5000) return "chronology";
+  if (event.kind === "refund.succeeded" || event.kind === "chargeback") {
+    if (session.status !== "settled" || !session.closed_at || when < session.closed_at.getTime())
+      return "ordering";
+    if (!session.provider_payment_id || event.providerPaymentId !== session.provider_payment_id)
+      return "session";
+    return event.kind === "chargeback" ? "chargeback" : "refund";
+  }
+  if (session.status === "superseded") return "balance";
+  if (session.status === "expired") return "stale";
+  if (session.status !== "creating" && session.status !== "open") return "ordering";
+  const invoice = await lockedInvoice(
+    { tx: ctx.tx, workspaceId: ctx.workspaceId, now: ctx.now },
+    session.invoice_id,
+  );
+  if (invoice.payable !== event.amountCents) return "balance";
+  return event.kind === "payment.failed" ? "failed" : null;
+}
+
+export async function recordVerifiedStripeEvent(
+  ctx: StripeContext,
+  event: StripeFinancialEvent,
+  verificationMethod: StripeVerificationMethod,
+): Promise<Disposition> {
+  const { tx, workspaceId, now } = ctx;
+  const [prior] = await tx`select body_sha256,disposition from commercial_checkout_receipts
+    where workspace_id=${workspaceId} and provider='stripe' and event_id=${event.eventId}
+    order by (body_sha256=${event.digest}) desc limit 1`;
+  if (prior?.body_sha256 === event.digest)
+    return prior.disposition === "conflict" ? "conflict" : "duplicate";
+  const session = await resolveStripeSession(tx, workspaceId, event);
+  const reason = prior ? "conflict" : await assessStripeEvent(ctx, event, session);
+  const disposition: Result =
+    reason === null
+      ? "settled"
+      : reason === "failed"
+        ? "failed"
+        : reason === "conflict"
+          ? "conflict"
+          : "review";
+  const [receipt] = await tx<{ id: string }[]>`
+    insert into commercial_checkout_receipts(
+      workspace_id,provider,provider_mode,verification_method,event_id,event_kind,body_sha256,session_id,
+      currency,amount_cents,occurred_at,signed_at,received_at,simulated_by,disposition
+    ) values(
+      ${workspaceId},'stripe','test',${verificationMethod},${event.eventId},${event.kind},${event.digest},
+      ${session?.id ?? null},${event.currency},${event.amountCents},${event.occurredAt},${new Date(event.signedAt)},
+      ${now},null,${disposition}
+    ) returning id`;
+  if (session && (disposition === "settled" || disposition === "failed")) {
+    const [updated] = await tx`
+      update commercial_checkout_sessions set
+        status=${disposition},
+        provider_session_id=coalesce(provider_session_id,${event.providerSessionId}),
+        provider_payment_id=coalesce(provider_payment_id,${event.providerPaymentId}),
+        provider_synced_at=${now},
+        closed_at=${event.occurredAt}
+      where workspace_id=${workspaceId} and id=${session.id} and status in ('creating','open')
+      returning id`;
+    if (!updated) throw new Error("Checkout state changed");
+  }
+  if (reason)
+    await tx`insert into commercial_checkout_exceptions(workspace_id,receipt_id,reason)
+      values(${workspaceId},${receipt.id},${reason})`;
+  return disposition;
+}
+
 export async function applyCheckout(
   ctx: Context,
   adminId: string,
@@ -261,14 +651,9 @@ export async function applyCheckout(
 ): Promise<CommercialActionResult> {
   const { tx, workspaceId, adapter, now } = ctx;
   if (command.action === "start") return start(ctx, adminId, command);
-  if (command.action === "acknowledge") {
-    const [ack] =
-      await tx`update commercial_checkout_exceptions set acknowledged_at=${now},acknowledged_by=${adminId}
-      where id=${command.exceptionId} and workspace_id=${workspaceId} and acknowledged_at is null returning id`;
-    return ack
-      ? { ok: true, id: ack.id, outcome: "exception-acknowledged" }
-      : { ok: false, outcome: "unchanged" };
-  }
+  if (command.action === "acknowledge")
+    return acknowledgeCheckoutException(tx, workspaceId, adminId, now, command.exceptionId);
+  if (command.action === "resume") return { ok: false, outcome: "unchanged" };
   const session = await sessionById(ctx, command.sessionId);
   if (!session) return { ok: false, outcome: "not-found" };
   const reversal = command.kind === "refund.succeeded" || command.kind === "chargeback";
@@ -305,48 +690,97 @@ export async function readCheckout(
   tx: TransactionSql,
   workspaceId: string,
   invoiceIds: string[],
-  adapter: Adapter | null,
+  requestedMode: CheckoutMode,
   now: Date,
 ) {
   if (!(await checkoutInstalled(tx))) return null;
-  const lookupStatus = adapter?.lookupStatus ?? mockSessionStatus;
-  const sessions = await tx<
-    (Pick<
-      SessionRow,
-      | "id"
-      | "invoice_id"
-      | "invoice_number"
-      | "amount_cents"
-      | "status"
-      | "created_at"
-      | "expires_at"
-    > & { creator: string })[]
-  >`
-    select s.id,s.invoice_id,s.amount_cents,s.created_at,s.expires_at,s.status,i.invoice_number,u.name creator from commercial_checkout_sessions s
-    join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
-    join users u on u.id=s.created_by where s.workspace_id=${workspaceId}
-    and s.invoice_id=any(${invoiceIds}::uuid[]) order by s.created_at desc,s.id`;
-  const receipts = await tx<
-    {
-      id: string;
-      event_id: string;
-      event_kind: MockEvent["kind"];
-      session_id: string | null;
-      invoice_number: string | null;
-      amount_cents: string;
-      currency: string;
-      received_at: Date;
-      disposition: Result;
-      actor: string | null;
-    }[]
-  >`
-    select r.id,r.event_id,r.event_kind,r.session_id,i.invoice_number,r.amount_cents,r.currency,
-      r.received_at,r.disposition,u.name actor
-    from commercial_checkout_receipts r
-    left join commercial_checkout_sessions s on s.id=r.session_id and s.workspace_id=r.workspace_id
-    left join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
-    left join users u on u.id=r.simulated_by
-    where r.workspace_id=${workspaceId} order by r.received_at desc,r.id limit 100`;
+  const hasProvider = await providerCheckoutInstalled(tx);
+  const mode: CheckoutMode =
+    requestedMode === "stripe_test" && !hasProvider ? "disabled" : requestedMode;
+  type DisplaySession = {
+    id: string;
+    invoice_id: string;
+    invoice_number: string;
+    amount_cents: string;
+    status: SessionStatus;
+    created_at: Date;
+    expires_at: Date;
+    provider: "mock" | "stripe";
+    provider_mode: "mock" | "test";
+    provider_session_id: string | null;
+    provider_payment_id: string | null;
+    creator: string;
+  };
+  type LegacySession = Omit<
+    DisplaySession,
+    "provider" | "provider_mode" | "provider_session_id" | "provider_payment_id"
+  >;
+  const sessionRows: DisplaySession[] = hasProvider
+    ? await tx<DisplaySession[]>`
+        select s.id,s.invoice_id,s.amount_cents::text,s.created_at,s.expires_at,s.status,
+          s.provider,s.provider_mode,s.provider_session_id,s.provider_payment_id,
+          i.invoice_number,u.name creator
+        from commercial_checkout_sessions s
+        join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
+        join users u on u.id=s.created_by
+        where s.workspace_id=${workspaceId} and s.invoice_id=any(${invoiceIds}::uuid[])
+        order by s.created_at desc,s.id`
+    : (
+        await tx<LegacySession[]>`
+          select s.id,s.invoice_id,s.amount_cents::text,s.created_at,s.expires_at,s.status,
+            i.invoice_number,u.name creator
+          from commercial_checkout_sessions s
+          join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
+          join users u on u.id=s.created_by
+          where s.workspace_id=${workspaceId} and s.invoice_id=any(${invoiceIds}::uuid[])
+          order by s.created_at desc,s.id`
+      ).map((row) => ({
+        ...row,
+        provider: "mock" as const,
+        provider_mode: "mock" as const,
+        provider_session_id: null,
+        provider_payment_id: null,
+      }));
+  type ReceiptRow = {
+    id: string;
+    event_id: string;
+    event_kind: MockEvent["kind"];
+    provider: "mock" | "stripe";
+    provider_mode: "mock" | "test";
+    verification_method: "mock_simulation" | StripeVerificationMethod;
+    session_id: string | null;
+    invoice_number: string | null;
+    amount_cents: string;
+    currency: string;
+    received_at: Date;
+    disposition: Result;
+    actor: string | null;
+  };
+  type LegacyReceipt = Omit<ReceiptRow, "provider" | "provider_mode" | "verification_method">;
+  const receiptRows: ReceiptRow[] = hasProvider
+    ? await tx<ReceiptRow[]>`
+        select r.id,r.event_id,r.event_kind,r.provider,r.provider_mode,r.verification_method,
+          r.session_id,i.invoice_number,r.amount_cents::text,r.currency,r.received_at,r.disposition,u.name actor
+        from commercial_checkout_receipts r
+        left join commercial_checkout_sessions s on s.id=r.session_id and s.workspace_id=r.workspace_id
+        left join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
+        left join users u on u.id=r.simulated_by
+        where r.workspace_id=${workspaceId} order by r.received_at desc,r.id limit 100`
+    : (
+        await tx<LegacyReceipt[]>`
+          select r.id,r.event_id,r.event_kind,r.session_id,i.invoice_number,r.amount_cents::text,
+            r.currency,r.received_at,r.disposition,u.name actor
+          from commercial_checkout_receipts r
+          left join commercial_checkout_sessions s on s.id=r.session_id and s.workspace_id=r.workspace_id
+          left join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
+          left join users u on u.id=r.simulated_by
+          where r.workspace_id=${workspaceId} order by r.received_at desc,r.id limit 100`
+      ).map((row) => ({
+        ...row,
+        provider: "mock" as const,
+        provider_mode: "mock" as const,
+        verification_method: "mock_simulation" as const,
+      }));
   const exceptions = await tx<
     {
       id: string;
@@ -369,21 +803,29 @@ export async function readCheckout(
     left join users u on u.id=e.acknowledged_by
     where e.workspace_id=${workspaceId} order by e.acknowledged_at nulls first,r.received_at desc,e.id limit 100`;
   return {
-    enabled: !!adapter,
-    sessions: sessions.map((row) => ({
+    enabled: mode !== "disabled",
+    mode,
+    sessions: sessionRows.map((row) => ({
       id: row.id,
       invoiceId: row.invoice_id,
       invoiceNumber: row.invoice_number,
       amountCents: Number(row.amount_cents),
-      status: lookupStatus({ id: row.id, status: row.status, expiresAt: row.expires_at }, now),
+      status: row.status === "open" && row.expires_at <= now ? ("expired" as const) : row.status,
+      provider: row.provider,
+      providerMode: row.provider_mode,
+      providerSessionId: row.provider_session_id,
+      providerPaymentId: row.provider_payment_id,
       createdBy: row.creator,
       createdAt: row.created_at.toISOString(),
       expiresAt: row.expires_at.toISOString(),
     })),
-    receipts: receipts.map((row) => ({
+    receipts: receiptRows.map((row) => ({
       id: row.id,
       eventId: row.event_id,
       kind: row.event_kind,
+      provider: row.provider,
+      providerMode: row.provider_mode,
+      verificationMethod: row.verification_method,
       sessionId: row.session_id,
       invoiceNumber: row.invoice_number,
       amountCents: Number(row.amount_cents),

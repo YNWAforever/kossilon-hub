@@ -21,6 +21,7 @@ export const checkoutCommand = z.discriminatedUnion("action", [
     sessionId: z.uuid(),
     kind: z.enum(["payment.succeeded", "payment.failed", "refund.succeeded", "chargeback"]),
   }),
+  z.strictObject({ action: z.literal("resume"), sessionId: z.uuid() }),
   z.strictObject({ action: z.literal("acknowledge"), exceptionId: z.uuid() }),
 ]);
 export type CheckoutCommand = z.infer<typeof checkoutCommand>;

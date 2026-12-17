@@ -130,6 +130,7 @@ const openInvoice: CommercialInvoiceView = {
   summary: {
     approvedCents: 0,
     simulatedCents: 0,
+    providerTestCents: 0,
     pendingCents: 0,
     creditedCents: 0,
     outstandingCents: 8000,
@@ -158,7 +159,13 @@ describe("Admin billing simulation", () => {
   });
   it("shows a two-step mock action only on eligible balances and never collects card data", async () => {
     const state = configuredStatus([openInvoice]);
-    state.checkout = { enabled: true, sessions: [], receipts: [], exceptions: [] };
+    state.checkout = {
+      enabled: true,
+      mode: "mock",
+      sessions: [],
+      receipts: [],
+      exceptions: [],
+    };
     renderPanel(state);
     const start = await screen.findByRole("button", { name: "開始模擬付款" });
     expect(screen.queryByLabelText(/卡號|card number/i)).toBeNull();
@@ -181,6 +188,7 @@ describe("Admin billing simulation", () => {
     const id = crypto.randomUUID();
     state.checkout = {
       enabled: true,
+      mode: "mock",
       sessions: [
         {
           id,
@@ -188,6 +196,10 @@ describe("Admin billing simulation", () => {
           invoiceNumber: openInvoice.invoiceNumber,
           amountCents: 8000,
           status: "open",
+          provider: "mock",
+          providerMode: "mock",
+          providerSessionId: null,
+          providerPaymentId: null,
           createdAt: now.toISOString(),
           expiresAt: new Date(+now + 1800000).toISOString(),
           createdBy: "Admin One",
@@ -198,6 +210,9 @@ describe("Admin billing simulation", () => {
           id: crypto.randomUUID(),
           eventId: "event_100",
           kind: "payment.succeeded",
+          provider: "mock",
+          providerMode: "mock",
+          verificationMethod: "mock_simulation",
           sessionId: id,
           invoiceNumber: openInvoice.invoiceNumber,
           currency: "HKD",
@@ -238,11 +253,48 @@ describe("Admin billing simulation", () => {
   });
   it("retains mock evidence but suppresses checkout actions when the adapter is disabled", async () => {
     const state = configuredStatus([openInvoice]);
-    state.checkout = { enabled: false, receipts: [], exceptions: [], sessions: [] };
+    state.checkout = {
+      enabled: false,
+      mode: "disabled",
+      receipts: [],
+      exceptions: [],
+      sessions: [],
+    };
     renderPanel(state);
-    expect(await screen.findByText(/模擬付款已停用/)).toBeTruthy();
+    expect(await screen.findByText(/付款功能已停用/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "開始模擬付款" })).toBeNull();
     expect(screen.getByText("收款憑證、審批及貸項")).toBeTruthy();
+  });
+  it("shows Stripe test mode with hosted checkout and no mock simulation controls", async () => {
+    const state = configuredStatus([openInvoice]);
+    state.checkout = {
+      enabled: true,
+      mode: "stripe_test",
+      sessions: [],
+      receipts: [],
+      exceptions: [],
+    };
+    renderPanel(state);
+    expect(await screen.findByText(/Stripe 測試模式付款 · 不會有真實扣款/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Stripe 測試付款對賬" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "開始模擬付款" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "模擬付款成功" })).toBeNull();
+    expect(screen.queryByLabelText(/卡號|card number/i)).toBeNull();
+    api.changeCommercialCheckout.mockResolvedValue({
+      ok: true,
+      outcome: "checkout-started",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "前往 Stripe 測試付款" }));
+    await waitFor(() =>
+      expect(api.changeCommercialCheckout).toHaveBeenCalledWith({
+        data: {
+          action: "start",
+          invoiceId: openInvoice.id,
+          expectedCents: 8000,
+          idempotencyKey: expect.any(String),
+        },
+      }),
+    );
   });
 });
 
@@ -340,6 +392,7 @@ describe("commercial control plane panel", () => {
       summary: {
         approvedCents: 0,
         simulatedCents: 0,
+        providerTestCents: 0,
         pendingCents: 180_000,
         creditedCents: 0,
         outstandingCents: 180_000,

@@ -80,6 +80,56 @@ The server persists normalized evidence and a digest without retaining the raw p
 
 No live adapter is installed. Any real provider integration requires separate review and a new release decision.
 
+## H4B.1 offline provider checkout foundation
+
+This slice adds a provider-neutral, test-mode-only boundary without configuring any Stripe credentials, contacting Stripe, charging funds, sending messages or deploying to staging. Production remains disabled and refuses the provider even if bindings are accidentally present.
+
+### Schema and activation
+
+- `0097_provider_checkout.sql` is rollout-optional. It generalizes checkout sessions to `mock` or `stripe`, records `provider_mode`, `provider_session_id`, `provider_payment_id` and `provider_synced_at`, and adds `creating` for an uncommitted provider request.
+- Receipts record `provider_mode` and `verification_method` (`mock_simulation`, `provider_signature` or `provider_status_lookup`). Existing H4A rows default to mock mode and keep their history.
+- The database permits `mock` mode only for the local mock and `test` mode only for Stripe. Live-mode identifiers cannot satisfy the constraints.
+- A checkout session for the same workspace and invoice can be `creating`, `open` or `settled` once. Provider session and payment references are unique within the workspace.
+
+### Configuration, when a later sandbox exercise is approved
+
+Stripe remains off unless `BILLING_CHECKOUT_MODE=stripe_test` and all of the following are present in a preview-only environment:
+
+- `BILLING_STRIPE_SECRET_KEY`, restricted to an `sk_test_` or `rk_test_` key. Live, production, missing or short keys disable checkout.
+- `BILLING_STRIPE_WEBHOOK_SECRET`, in `whsec_` form.
+- `BILLING_STRIPE_ACCOUNT_ID`, in `acct_` form, and bound into checkout metadata.
+- `BILLING_PUBLIC_ORIGIN`, an HTTPS origin other than the production site.
+
+`stripe_test` never falls back to an enabled mock. If any Stripe binding is invalid, the runtime is disabled. No credential belongs in Git, logs, chat or local evidence.
+
+### Checkout and ledger flow
+
+1. Starting a Stripe test checkout first commits a local `creating` reservation under the verified workspace lock. This step does not call the network.
+2. After that commit, the server requests a hosted Stripe Checkout Session in `payment` mode with a server-derived idempotency key. The application never receives card details. A create error leaves the reservation retryable with the same idempotency key.
+3. A valid `cs_test_` response with `livemode: false`, matching workspace, invoice, internal session, account, amount, HKD currency and hosted Checkout URL moves the reservation to `open`. Redirects and response mismatches are refused.
+4. The Admin panel labels this separately as Stripe test mode and offers hosted checkout. It never shows mock simulation controls in Stripe mode. Resume retrieves the authoritative provider session state.
+5. A missed webhook can be reconciled from a paid provider lookup. It records `payment.succeeded` with verification method `provider_status_lookup`. Only verified signatures or authoritative lookup can settle the invoice.
+6. `providerTestCents` is reported separately from `simulatedCents` and manual approved payments. All three consume the same available invoice balance. The manual collection transaction remains the competing path.
+
+### Webhook contract
+
+`POST /api/billing/providers/stripe/webhook` exists only for active preview `stripe_test`. The raw request body is capped at 256 KiB. `Stripe-Signature` is verified over the exact bytes with the timestamp tolerance and rejects invalid, stale or future signatures before persistence. Signed `livemode: true` events are refused.
+
+Supported financial events normalize to payment succeeded or failed, partial refund review and chargeback review. Checkout expiry, duplicate events and conflicting event IDs do not consume a second balance. Refunds and disputes remain review exceptions and never reverse the invoice automatically. Non-financial events such as `payment_intent.succeeded` are acknowledged and ignored to avoid double settlement with the canonical Checkout Session event.
+
+The mock route `/api/billing/mock` remains disabled whenever checkout mode is not `mock`.
+
+### Verification
+
+The unit suite injects a fake HTTP transport and signed test fixtures. The PostgreSQL suite runs only against a disposable database with `TEST_DATABASE_URL` and a fake Stripe transport. It proves the provider call can see the committed `creating` row, a failed provider call can be retried once, exact signed events settle once, conflicting or forged events never settle, partial refunds and disputes stay review-only, authoritative retrieval reconciles a missed webhook, and contacts, outbox rows and active reminders remain untouched.
+
+```powershell
+npm.cmd run test -- --project unit src/features/commercial
+npm.cmd run test -- --project db src/features/commercial/repository.integration.test.ts src/features/commercial/provider-checkout.integration.test.ts
+```
+
+Hosted Stripe sandbox testing remains H4B.2 and requires a separate decision on a dedicated sandbox, restricted test credentials and the controlled protected staging relay.
+
 ## Actual usage and cost estimation
 
 Live usage is read from the database for the current Hong Kong calendar month:

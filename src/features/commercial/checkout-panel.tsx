@@ -12,12 +12,21 @@ type Props = {
 type Attempt = Props["checkout"]["sessions"][number];
 type Receipt = Props["checkout"]["receipts"][number];
 type Exception = Props["checkout"]["exceptions"][number];
-const labels: Record<Attempt["status"], string> = {
+const mockLabels: Record<Attempt["status"], string> = {
+  creating: "正在建立付款",
   open: "待模擬付款",
   expired: "已過期",
   superseded: "餘額已更改",
   settled: "模擬結清",
   failed: "模擬失敗",
+};
+const stripeLabels: Record<Attempt["status"], string> = {
+  creating: "正在建立 Stripe 測試付款",
+  open: "待 Stripe 測試付款",
+  expired: "Stripe 測試付款已過期",
+  superseded: "餘額已更改",
+  settled: "Stripe 測試已結清",
+  failed: "Stripe 測試付款失敗",
 };
 const kinds: Record<Receipt["kind"], string> = {
   "payment.succeeded": "付款成功",
@@ -67,10 +76,16 @@ export function InvoiceCheckout({
   mutate,
 }: Props & { invoice: CommercialInvoiceView }) {
   const key = useRef<string | null>(null);
+  const stripeMode = checkout.mode === "stripe_test";
+  const provider = stripeMode ? "stripe" : checkout.mode === "mock" ? "mock" : null;
   const history = checkout.sessions.filter((item) => item.invoiceId === invoice.id);
+  const currentHistory = provider ? history.filter((item) => item.provider === provider) : [];
   const payable = invoice.summary.pendingCents === 0 ? invoice.summary.availableToRecordCents : 0;
-  const open = history.find((item) => item.status === "open" && item.amountCents === payable);
-  const settled = history.find((item) => item.status === "settled");
+  const open = currentHistory.find(
+    (item) =>
+      (item.status === "open" || item.status === "creating") && item.amountCents === payable,
+  );
+  const settled = currentHistory.find((item) => item.status === "settled");
   const active = open ?? settled;
   if (!history.length && (!checkout.enabled || !payable)) return null;
 
@@ -82,8 +97,23 @@ export function InvoiceCheckout({
       expectedCents: payable,
       invoiceId: invoice.id,
     };
-    if (await mutate(() => changeCommercialCheckout({ data }), "已開始模擬付款，請選擇測試結果。"))
+    const result = await mutate(
+      () => changeCommercialCheckout({ data }),
+      stripeMode
+        ? "已建立 Stripe 測試付款，正在前往託管付款頁。"
+        : "已開始模擬付款，請選擇測試結果。",
+    );
+    if (result) {
       key.current = null;
+      if (result.redirectUrl) window.location.assign(result.redirectUrl);
+    }
+  }
+  async function resume(session: Attempt) {
+    const result = await mutate(
+      () => changeCommercialCheckout({ data: { action: "resume", sessionId: session.id } }),
+      "Stripe 測試付款狀態已同步。",
+    );
+    if (result?.redirectUrl) window.location.assign(result.redirectUrl);
   }
   function simulate(session: Attempt, kind: Receipt["kind"]) {
     const data = { action: "simulate" as const, sessionId: session.id, kind };
@@ -92,26 +122,44 @@ export function InvoiceCheckout({
   const actions: Receipt["kind"][] = open
     ? ["payment.succeeded", "payment.failed"]
     : ["refund.succeeded", "chargeback"];
+  const showStripeStart = stripeMode && checkout.enabled && payable > 0 && !active;
+  const showStripeResume =
+    stripeMode &&
+    checkout.enabled &&
+    active !== undefined &&
+    (active.status === "open" || active.status === "creating");
   return (
     <section
-      aria-label={`${invoice.invoiceNumber} 模擬付款`}
+      aria-label={`${invoice.invoiceNumber} ${stripeMode ? "Stripe 測試付款" : "模擬付款"}`}
       className="space-y-2 rounded-md bg-muted/50 p-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h5 className="font-semibold">模擬付款 · 不會實際扣款</h5>
+          <h5 className="font-semibold">
+            {stripeMode ? "Stripe 測試模式付款 · 不會有真實扣款" : "模擬付款 · 不會實際扣款"}
+          </h5>
           {open ? (
             <p className="mt-1 text-muted-foreground">
               {formatMoney(open.amountCents)} · 有效至 {formatTime(open.expiresAt)}
             </p>
           ) : null}
         </div>
-        {checkout.enabled && payable > 0 && !active ? (
+        {showStripeStart ? (
+          <Button size="sm" disabled={pending} onClick={() => void start()}>
+            前往 Stripe 測試付款
+          </Button>
+        ) : null}
+        {showStripeResume ? (
+          <Button size="sm" disabled={pending} onClick={() => void resume(active)}>
+            繼續 Stripe 測試付款
+          </Button>
+        ) : null}
+        {!stripeMode && checkout.enabled && payable > 0 && !active ? (
           <Button size="sm" disabled={pending} onClick={() => void start()}>
             開始模擬付款
           </Button>
         ) : null}
-        {checkout.enabled && active ? (
+        {!stripeMode && checkout.enabled && active ? (
           <div className="flex flex-wrap gap-2">
             {actions
               .filter(
@@ -136,18 +184,26 @@ export function InvoiceCheckout({
       </div>
       {history.length ? (
         <details>
-          <summary className="cursor-pointer font-medium">模擬付款紀錄（{history.length}）</summary>
+          <summary className="cursor-pointer font-medium">
+            {stripeMode ? "Stripe 測試付款紀錄" : "模擬付款紀錄"}（{history.length}）
+          </summary>
           <ul className="mt-2 divide-y">
-            {history.map((session) => (
-              <li key={session.id} className="break-words py-1">
-                {formatTime(session.createdAt)} · {session.createdBy} ·{" "}
-                {formatMoney(session.amountCents)} ·{" "}
-                {session.status === "open" && session.amountCents !== payable
-                  ? labels.superseded
-                  : labels[session.status]}
-                <span className="block break-all text-muted-foreground">{session.id}</span>
-              </li>
-            ))}
+            {history.map((session) => {
+              const labels = session.provider === "stripe" ? stripeLabels : mockLabels;
+              return (
+                <li key={session.id} className="break-words py-1">
+                  {formatTime(session.createdAt)} · {session.createdBy} ·{" "}
+                  {formatMoney(session.amountCents)} ·{" "}
+                  {session.status === "open" && session.amountCents !== payable
+                    ? labels.superseded
+                    : labels[session.status]}
+                  <span className="block break-all text-muted-foreground">
+                    {session.provider === "stripe" ? "Stripe 測試模式" : "模擬付款"} ·{" "}
+                    {session.providerSessionId ?? session.id}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </details>
       ) : null}
@@ -156,12 +212,16 @@ export function InvoiceCheckout({
 }
 
 export function Reconciliation({ checkout, pending, mutate }: Props) {
+  const stripeMode = checkout.mode === "stripe_test";
   const unresolved = checkout.exceptions.filter((row) => !row.acknowledgedAt);
   const reviewed = checkout.exceptions.filter((row) => row.acknowledgedAt);
   return (
-    <section className="space-y-3 rounded-lg border p-4" aria-label="模擬付款對賬">
+    <section
+      className="space-y-3 rounded-lg border p-4"
+      aria-label={stripeMode ? "Stripe 測試付款對賬" : "模擬付款對賬"}
+    >
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">模擬付款對賬</h3>
+        <h3 className="font-semibold">{stripeMode ? "Stripe 測試付款對賬" : "模擬付款對賬"}</h3>
         <span
           className={`rounded-md px-2 py-1 text-xs ${unresolved.length ? "bg-status-yellow-soft text-status-yellow-text" : "bg-muted"}`}
         >
@@ -172,8 +232,10 @@ export function Reconciliation({ checkout, pending, mutate }: Props) {
       </header>
       <p className="text-xs leading-5 text-muted-foreground">
         {checkout.enabled
-          ? "僅限測試。請在下方賬單選擇模擬付款，無須輸入卡資料。"
-          : "模擬付款已停用，僅供查閱。"}
+          ? stripeMode
+            ? "僅限 Stripe 測試模式。付款頁由 Stripe 託管，無真實扣款，請使用測試卡。"
+            : "僅限測試。請在下方賬單選擇模擬付款，無須輸入卡資料。"
+          : "付款功能已停用，僅供查閱。"}
         查閱退款、拒付或其他異常不會變更餘額。
       </p>
       {unresolved.length ? (
@@ -212,17 +274,28 @@ export function Reconciliation({ checkout, pending, mutate }: Props) {
         </ul>
       ) : null}
       <details className="text-xs">
-        <summary className="cursor-pointer font-medium">模擬事件回條及查閱紀錄</summary>
+        <summary className="cursor-pointer font-medium">付款事件回條及查閱紀錄</summary>
         {checkout.receipts.length === 0 ? (
           <p className="mt-2 text-muted-foreground">尚無事件回條。</p>
         ) : null}
         <ul className="mt-2 divide-y">
           {checkout.receipts.map((item) => (
             <li key={item.id} className="break-all py-2">
-              {formatTime(item.receivedAt)} · {item.invoiceNumber ?? "未配對"} · {kinds[item.kind]}{" "}
-              · {formatMoney(item.amountCents, item.currency)} · {results[item.disposition]}
+              {formatTime(item.receivedAt)} ·{" "}
+              {item.provider === "stripe" ? "Stripe 測試模式" : "模擬付款"} ·{" "}
+              {item.invoiceNumber ?? "未配對"} · {kinds[item.kind]} ·{" "}
+              {formatMoney(item.amountCents, item.currency)} ·{" "}
+              {item.provider === "stripe" && item.disposition === "settled"
+                ? "測試模式入賬"
+                : results[item.disposition]}
               <span className="block text-muted-foreground">
-                {item.actor ?? "已驗證的模擬事件"} · {item.eventId} · 回條 {item.id}
+                {item.actor ??
+                  (item.provider === "stripe"
+                    ? item.verificationMethod === "provider_status_lookup"
+                      ? "由 Stripe 查詢核實"
+                      : "已驗證的 Stripe 測試事件"
+                    : "已驗證的模擬事件")}{" "}
+                · {item.eventId} · 回條 {item.id}
               </span>
             </li>
           ))}

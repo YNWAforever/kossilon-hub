@@ -14,6 +14,7 @@ export const DB_INTEGRATION_TEST_FILES = [
   "src/features/pilot/controls.integration.test.ts",
   "src/features/pilot/live-email.integration.test.ts",
   "src/features/commercial/repository.integration.test.ts",
+  "src/features/commercial/provider-checkout.integration.test.ts",
   "src/features/admin/handover-execution.integration.test.ts",
   "src/features/admin/handover-scope.integration.test.ts",
   "src/features/admin/last-admin.integration.test.ts",

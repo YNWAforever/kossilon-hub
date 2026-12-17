@@ -116,7 +116,7 @@ function inDaysHkt(days: number): string {
 export type Mutator = (
   action: () => Promise<CommercialActionResult>,
   success: string,
-) => Promise<boolean>;
+) => Promise<CommercialActionResult | null>;
 
 export function CommercialControlPanel({ actorScope }: { actorScope: string }) {
   const client = useQueryClient();
@@ -134,8 +134,8 @@ export function CommercialControlPanel({ actorScope }: { actorScope: string }) {
   async function mutate(
     action: () => Promise<CommercialActionResult>,
     success: string,
-  ): Promise<boolean> {
-    if (pending) return false;
+  ): Promise<CommercialActionResult | null> {
+    if (pending) return null;
     setPending(true);
     setNotice(null);
     try {
@@ -145,15 +145,15 @@ export function CommercialControlPanel({ actorScope }: { actorScope: string }) {
           text: "未能完成操作。請核對管理員權限、版本、金額及狀態後重新整理。",
           error: true,
         });
-        return false;
+        return null;
       }
       setNotice({
         text: result.outcome === "mock-review" ? "模擬事件已列入對賬清單，賬單餘額不變。" : success,
       });
-      return true;
+      return result;
     } catch {
       setNotice({ text: "未能完成操作；沒有自動重試。", error: true });
-      return false;
+      return null;
     } finally {
       await client.invalidateQueries({ queryKey });
       setPending(false);
@@ -768,12 +768,14 @@ function InvoiceCard({
           </p>
         </div>
         <span className="rounded-full bg-muted px-2 py-0.5 text-xs">
-          {invoice.summary.simulatedCents > 0
-            ? "模擬結清"
-            : invoiceStatusLabels[invoice.summary.status]}
+          {invoice.summary.providerTestCents > 0
+            ? "Stripe 測試已結清"
+            : invoice.summary.simulatedCents > 0
+              ? "模擬結清"
+              : invoiceStatusLabels[invoice.summary.status]}
         </span>
       </div>
-      <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
+      <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 lg:grid-cols-7">
         <div>
           <dt className="text-muted-foreground">總額</dt>
           <dd className="font-medium tabular-nums">{money.format(invoice.amountCents / 100)}</dd>
@@ -788,6 +790,12 @@ function InvoiceCard({
           <dt className="text-muted-foreground">模擬入賬</dt>
           <dd className="font-medium tabular-nums">
             {money.format(invoice.summary.simulatedCents / 100)}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Stripe 測試入賬</dt>
+          <dd className="font-medium tabular-nums">
+            {money.format(invoice.summary.providerTestCents / 100)}
           </dd>
         </div>
         <div>
@@ -1108,7 +1116,7 @@ function UsageSection({
 }: {
   data: CommercialStatus;
   pending: boolean;
-  onRecord: () => Promise<boolean>;
+  onRecord: () => Promise<CommercialActionResult | null>;
 }) {
   const { usage, snapshots } = data;
   const currentRecorded = snapshots.some((snapshot) => snapshot.periodStart === usage.periodStart);

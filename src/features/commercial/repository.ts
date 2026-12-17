@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type postgres from "postgres";
 import { getSqlClient, type SqlClient } from "@/server/db/client";
 import { assertApplicationWriteSchema } from "@/server/application-schema";
@@ -6,14 +6,30 @@ import type { AuthenticatedActor } from "@/features/auth/types";
 import { requireCurrentNarAdmin } from "@/features/nar-import/authorization";
 import { boundWorkspace, recoveryRuntime } from "@/features/trust/workspace";
 import {
+  acknowledgeCheckoutException,
+  activateStripeCheckout,
   applyCheckout,
   checkoutInstalled,
+  expireStripeCheckout,
+  loadStripeResumeTarget,
+  providerCheckoutInstalled,
   readCheckout,
   readInvoiceLedger,
   recordVerifiedCheckout,
+  recordVerifiedStripeEvent,
+  reserveStripeCheckout,
   supersedeCheckout,
+  touchStripeCheckoutSync,
+  type StripeFinancialEvent,
+  type StripeCheckoutReservation,
 } from "./checkout-repository";
 import { mockCheckout, mockWebhook, type Disposition } from "./mock-checkout";
+import {
+  billingRuntime,
+  stripeWebhook,
+  type StripeCheckoutAdapter,
+  type StripeRuntimeOptions,
+} from "./provider-checkout";
 import {
   checkoutCommand,
   type CheckoutCommand,
@@ -56,8 +72,9 @@ type RepositoryOptions = {
   sql?: Query;
   env?: Record<string, string | undefined>;
   now?: () => Date;
+  stripe?: StripeRuntimeOptions;
 };
-type AdminContext = { tx: Tx; workspaceId: string; adminId: string; account: string };
+type AdminContext = { tx: Tx; workspaceId: string; adminId: string; firm: string };
 
 type SubscriptionRow = {
   id: string;
@@ -261,6 +278,7 @@ export type CommercialActionResult = {
     | "not-found"
     | "unchanged";
   id?: string;
+  redirectUrl?: string;
   idempotent?: boolean;
   error?: string;
 };
@@ -390,7 +408,7 @@ async function withCommercialAdmin<T>(
       tx,
       workspaceId: runtime.workspace.id,
       adminId: admin.userId,
-      account: `mock-${runtime.workspace.firm}`,
+      firm: runtime.workspace.firm,
     });
   }
   return (
@@ -478,6 +496,41 @@ export function handleCheckoutWebhook(request: Request, options: RepositoryOptio
   });
 }
 
+export function handleStripeCheckoutWebhook(request: Request, options: RepositoryOptions = {}) {
+  const runtimeEnv = options.env ?? process.env;
+  const billing = billingRuntime(runtimeEnv, options.stripe);
+  const adapter = billing.mode === "stripe_test" ? billing.adapter : null;
+  const now = options.now ?? (() => new Date());
+  return stripeWebhook(request, adapter, now, async (event) => {
+    const database = options.sql ?? getSqlClient();
+    const runtime = recoveryRuntime(runtimeEnv);
+    if (!adapter || !runtime || runtime.workspace.environment !== "preview")
+      throw new Error("Stripe checkout unavailable");
+    const execute = async (tx: Tx) => {
+      await assertApplicationWriteSchema(tx);
+      if (
+        !(await boundWorkspace(tx, runtime.workspace, true)) ||
+        !(await checkoutInstalled(tx)) ||
+        !(await providerCheckoutInstalled(tx))
+      )
+        throw new Error("Stripe checkout unavailable");
+      return recordVerifiedStripeEvent(
+        {
+          tx,
+          workspaceId: runtime.workspace.id,
+          account: adapter.account,
+          now: now(),
+        },
+        event,
+        "provider_signature",
+      );
+    };
+    return (
+      "begin" in database ? database.begin(execute) : database.savepoint(execute)
+    ) as Promise<Disposition>;
+  });
+}
+
 async function insertSubscriptionEvent(
   tx: Tx,
   workspaceId: string,
@@ -524,6 +577,141 @@ function invoiceNumber(now: Date): string {
 export function createCommercialRepository(options: RepositoryOptions = {}) {
   const database = options.sql ?? getSqlClient();
   const now = options.now ?? (() => new Date());
+  const runtimeEnv = options.env ?? process.env;
+
+  async function finishStripeReservation(
+    actor: AuthenticatedActor,
+    adapter: StripeCheckoutAdapter,
+    reservation: StripeCheckoutReservation,
+  ): Promise<CommercialActionResult> {
+    if (reservation.kind === "closed")
+      return { ok: true, outcome: "checkout-started", id: reservation.id, idempotent: true };
+    if (reservation.kind === "create") {
+      const created = await adapter.createHostedCheckout({
+        sessionId: reservation.id,
+        workspaceId: reservation.binding.workspaceId,
+        invoiceId: reservation.binding.invoiceId,
+        invoiceNumber: reservation.invoiceNumber,
+        amountCents: reservation.binding.amountCents,
+      });
+      const activated = await withCommercialAdmin(database, actor, true, ({ tx, workspaceId }) =>
+        activateStripeCheckout(tx, {
+          workspaceId,
+          id: reservation.id,
+          providerSessionId: created.providerSessionId,
+          expiresAt: created.expiresAt,
+          now: now(),
+        }),
+      );
+      return activated.status === "open"
+        ? {
+            ok: true,
+            outcome: "checkout-started",
+            id: activated.id,
+            redirectUrl: created.redirectUrl,
+          }
+        : { ok: true, outcome: "checkout-started", id: activated.id, idempotent: true };
+    }
+    const snapshot = await adapter.retrieveHostedCheckout({
+      providerSessionId: reservation.providerSessionId,
+      expected: reservation.binding,
+    });
+    if (snapshot.state === "paid") {
+      if (!snapshot.providerPaymentId) throw new Error("Stripe payment reference missing");
+      const current = now();
+      const digest = createHash("sha256")
+        .update(
+          JSON.stringify([
+            "stripe_test_status_lookup",
+            snapshot.providerSessionId,
+            snapshot.providerPaymentId,
+            snapshot.amountCents,
+            snapshot.currency,
+            "paid",
+          ]),
+        )
+        .digest("hex");
+      const event: StripeFinancialEvent = {
+        kind: "payment.succeeded",
+        eventId:
+          `lookup:${snapshot.providerSessionId}:paid`.length <= 100
+            ? `lookup:${snapshot.providerSessionId}:paid`
+            : `lookup:${digest.slice(0, 64)}`,
+        eventType: "status.lookup",
+        providerSessionId: snapshot.providerSessionId,
+        providerPaymentId: snapshot.providerPaymentId,
+        internalSessionId: reservation.id,
+        workspaceId: reservation.binding.workspaceId,
+        invoiceId: reservation.binding.invoiceId,
+        account: snapshot.account,
+        amountCents: snapshot.amountCents,
+        currency: snapshot.currency,
+        occurredAt: current.toISOString(),
+        signedAt: current.getTime(),
+        digest,
+        livemode: false,
+      };
+      const outcome = await withCommercialAdmin(
+        database,
+        actor,
+        true,
+        async ({ tx, workspaceId }) => {
+          if (!(await providerCheckoutInstalled(tx)))
+            throw new Error("Stripe checkout unavailable");
+          return recordVerifiedStripeEvent(
+            { tx, workspaceId, account: adapter.account, now: current },
+            event,
+            "provider_status_lookup",
+          );
+        },
+      );
+      return {
+        ok: outcome === "settled" || outcome === "duplicate",
+        outcome: "checkout-started",
+        id: reservation.id,
+        idempotent: true,
+      };
+    }
+    await withCommercialAdmin(database, actor, true, async ({ tx, workspaceId }) => {
+      if (snapshot.state === "expired")
+        await expireStripeCheckout(tx, { workspaceId, id: reservation.id, now: now() });
+      else if (snapshot.state === "open")
+        await touchStripeCheckoutSync(tx, { workspaceId, id: reservation.id, now: now() });
+    });
+    return {
+      ok: true,
+      outcome: "checkout-started",
+      id: reservation.id,
+      idempotent: snapshot.redirectUrl === null,
+      ...(snapshot.redirectUrl ? { redirectUrl: snapshot.redirectUrl } : {}),
+    };
+  }
+
+  async function stripeCheckout(
+    actor: AuthenticatedActor,
+    adapter: StripeCheckoutAdapter,
+    command: CheckoutCommand,
+  ): Promise<CommercialActionResult> {
+    if (command.action === "simulate") throw new Error("Checkout unavailable");
+    if (command.action === "acknowledge")
+      return withCommercialAdmin(database, actor, true, ({ tx, workspaceId, adminId }) =>
+        acknowledgeCheckoutException(tx, workspaceId, adminId, now(), command.exceptionId),
+      );
+    const reservation = await withCommercialAdmin(
+      database,
+      actor,
+      true,
+      async ({ tx, workspaceId, adminId }) =>
+        command.action === "start"
+          ? reserveStripeCheckout(
+              tx,
+              { workspaceId, adminId, account: adapter.account, now: now() },
+              command,
+            )
+          : loadStripeResumeTarget(tx, { workspaceId, now: now() }, command.sessionId),
+    );
+    return finishStripeReservation(actor, adapter, reservation);
+  }
 
   return {
     async checkout(
@@ -531,18 +719,25 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
       raw: CheckoutCommand,
     ): Promise<CommercialActionResult> {
       const command = checkoutCommand.parse(raw);
+      const billing = billingRuntime(runtimeEnv, options.stripe);
+      if (billing.mode === "disabled") throw new Error("Checkout unavailable");
+      if (billing.mode === "stripe_test") return stripeCheckout(actor, billing.adapter, command);
       return withCommercialAdmin(
         database,
         actor,
         true,
-        async ({ tx, workspaceId, account, adminId }) => {
-          const adapter = mockCheckout();
-          if (!adapter || !(await checkoutInstalled(tx))) throw new Error("Checkout unavailable");
-          return applyCheckout({ tx, workspaceId, account, adapter, now: now() }, adminId, command);
+        async ({ tx, workspaceId, firm, adminId }) => {
+          if (!(await checkoutInstalled(tx))) throw new Error("Checkout unavailable");
+          return applyCheckout(
+            { tx, workspaceId, account: `mock-${firm}`, adapter: billing.adapter, now: now() },
+            adminId,
+            command,
+          );
         },
       );
     },
     async status(actor: AuthenticatedActor): Promise<CommercialStatus> {
+      const billing = billingRuntime(runtimeEnv, options.stripe);
       return withCommercialAdmin(database, actor, false, async ({ tx, workspaceId, adminId }) => {
         const current = now();
         const month = hongKongMonthWindow(current);
@@ -566,10 +761,15 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
           order by i.created_at desc,i.id desc limit 100
         `;
         const invoiceIds = invoiceRows.map((row) => row.id);
-        const checkout = await readCheckout(tx, workspaceId, invoiceIds, mockCheckout(), current);
+        const checkout = await readCheckout(tx, workspaceId, invoiceIds, billing.mode, current);
         const settled = new Map(
           checkout?.sessions
-            .filter((session) => session.status === "settled")
+            .filter((session) => session.status === "settled" && session.provider === "mock")
+            .map((session) => [session.invoiceId, session.amountCents]),
+        );
+        const providerTestSettled = new Map(
+          checkout?.sessions
+            .filter((session) => session.status === "settled" && session.provider === "stripe")
             .map((session) => [session.invoiceId, session.amountCents]),
         );
         const paymentRows = invoiceIds.length
@@ -623,6 +823,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
             credits.map((credit) => ({ amountCents: credit.amountCents })),
             today,
             settled.get(row.id) ?? 0,
+            providerTestSettled.get(row.id) ?? 0,
           );
           return {
             id: row.id,
@@ -892,6 +1093,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
               ledger.credits,
               today,
               ledger.simulatedCents,
+              ledger.providerTestCents,
             );
             if (num(payment.amount_cents) > summary.outstandingCents)
               throw new Error("Payment exceeds available invoice balance");
@@ -928,6 +1130,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
           const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
           if (
             ledger.simulatedCents ||
+            ledger.providerTestCents ||
             ledger.credits.length ||
             ledger.payments.some((item) => item.status !== "rejected")
           )
@@ -969,6 +1172,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
             ledger.credits,
             today,
             ledger.simulatedCents,
+            ledger.providerTestCents,
           );
           if (command.amountCents > summary.availableToRecordCents)
             throw new Error("Credit exceeds available invoice balance");
@@ -1036,6 +1240,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
             ledger.credits,
             today,
             ledger.simulatedCents,
+            ledger.providerTestCents,
           );
           if (invoice.voided_at !== null) throw new Error("Invoice is void");
           if (command.amountCents > summary.availableToRecordCents)

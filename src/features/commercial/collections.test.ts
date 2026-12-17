@@ -19,9 +19,32 @@ describe("invoice ledger projection", () => {
     ).toEqual({
       approvedCents: 80_000,
       simulatedCents: 0,
+      providerTestCents: 0,
       pendingCents: 50_000,
       creditedCents: 10_000,
       outstandingCents: 90_000,
+      availableToRecordCents: 40_000,
+      status: "partial",
+      overdue: false,
+    });
+  });
+  it("counts Stripe test-mode settlement separately from mock simulation and manual approval", () => {
+    expect(
+      summarizeInvoice(
+        invoice,
+        [{ amountCents: 10_000, status: "approved" }],
+        [{ amountCents: 5_000 }],
+        "2026-12-16",
+        25_000,
+        100_000,
+      ),
+    ).toEqual({
+      approvedCents: 10_000,
+      simulatedCents: 25_000,
+      providerTestCents: 100_000,
+      pendingCents: 0,
+      creditedCents: 5_000,
+      outstandingCents: 40_000,
       availableToRecordCents: 40_000,
       status: "partial",
       overdue: false,

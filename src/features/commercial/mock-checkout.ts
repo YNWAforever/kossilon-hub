@@ -16,7 +16,7 @@ const envelope = collectionProviderEventSchema.extend({
 export type MockEvent = z.infer<typeof envelope>;
 export type VerifiedEvent = { event: MockEvent; digest: string; signedAt: number };
 export type Disposition = "settled" | "failed" | "review" | "duplicate" | "conflict";
-export type SessionStatus = "open" | "failed" | "settled" | "expired" | "superseded";
+export type SessionStatus = "creating" | "open" | "failed" | "settled" | "expired" | "superseded";
 type Session = { id: string; status: SessionStatus; expiresAt: Date };
 export function mockSessionStatus(session: Session, now: Date): SessionStatus {
   return session.status === "open" && session.expiresAt <= now ? "expired" : session.status;
