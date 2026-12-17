@@ -1,6 +1,6 @@
 {
   "candidate": {
-    "sha": "b0bafa303edf5545abfb45dc6c4cf7283e12cd45",
+    "sha": "941c2d30012ab4298adaad7198e384c4cf08db40",
     "frozen": false,
     "ciConclusion": "success"
   },
@@ -10,7 +10,7 @@
   },
   "migrationPlan": {
     "productionShapeRehearsalPassed": true,
-    "compatibleRollbackVerified": false
+    "compatibleRollbackVerified": true
   },
   "deployment": {
     "approved": false,
