@@ -117,6 +117,8 @@ Stripe remains off unless `BILLING_CHECKOUT_MODE=stripe_test` and all of the fol
 
 Supported financial events normalize to payment succeeded or failed, partial refund review and chargeback review. Checkout expiry, duplicate events and conflicting event IDs do not consume a second balance. Refunds and disputes remain review exceptions and never reverse the invoice automatically. Non-financial events such as `payment_intent.succeeded` are acknowledged and ignored to avoid double settlement with the canonical Checkout Session event.
 
+Stripe keeps a hosted Checkout open when a card attempt is declined. A valid `payment_intent.payment_failed` event for an open Checkout is therefore recorded as a failed receipt without closing the local session or opening an exception. The customer can retry the same Checkout, and a later `checkout.session.completed` can settle it. Only a terminal `checkout.session.async_payment_failed` (or a failed authoritative lookup) closes the local session as failed.
+
 The mock route `/api/billing/mock` remains disabled whenever checkout mode is not `mock`.
 
 ### Verification

@@ -645,6 +645,111 @@ describe.skipIf(!database)("H4B1 offline provider checkout with PostgreSQL", () 
     });
   });
 
+  it("keeps an open hosted checkout retryable after a card decline and settles its successful retry", async () => {
+    await withFixture(async (fixture) => {
+      const declinedPaymentId = "pi_test_retry_declined_0001";
+      const successfulPaymentId = "pi_test_retry_success_0002";
+      const fetchImpl = fakeStripeFetch(fixture);
+      const repo = repository(fixture, fetchImpl);
+      const started = await repo.checkout(fixture.admin, startCommand(fixture));
+      const sessionId = started.id!;
+      const options = {
+        sql: database!,
+        env: fixture.stripeEnv,
+        stripe: { fetch: fetchImpl, apiBase: "https://api.stripe.test/v1", now: () => now },
+        now: () => now,
+      };
+
+      const declined = await handleStripeCheckoutWebhook(
+        signedEvent(
+          "payment_intent.payment_failed",
+          {
+            id: declinedPaymentId,
+            object: "payment_intent",
+            amount: 50000,
+            currency: "hkd",
+            metadata: stripeMetadata(fixture, sessionId),
+          },
+          { id: "evt_integration_retry_decline_01" },
+        ),
+        options,
+      );
+      expect(declined.status).toBe(201);
+
+      const [afterDecline] = await database!`
+        select status,closed_at,provider_payment_id
+        from commercial_checkout_sessions where id=${sessionId}
+      `;
+      expect(afterDecline).toEqual({
+        status: "open",
+        closed_at: null,
+        provider_payment_id: null,
+      });
+      const declinedReceipts = await database!`
+        select event_id,event_kind,verification_method,disposition
+        from commercial_checkout_receipts where workspace_id=${fixture.workspaceId}
+      `;
+      expect(declinedReceipts).toEqual([
+        {
+          event_id: "evt_integration_retry_decline_01",
+          event_kind: "payment.failed",
+          verification_method: "provider_signature",
+          disposition: "failed",
+        },
+      ]);
+      const [declinedExceptions] = await database!`
+        select count(*)::int as count
+        from commercial_checkout_exceptions where workspace_id=${fixture.workspaceId}
+      `;
+      expect(declinedExceptions.count).toBe(0);
+
+      const retry = await handleStripeCheckoutWebhook(
+        signedEvent(
+          "checkout.session.completed",
+          paidCheckoutObject(fixture, sessionId, {
+            payment_intent: successfulPaymentId,
+          }),
+          { id: "evt_integration_retry_success_01" },
+        ),
+        options,
+      );
+      expect(retry.status).toBe(201);
+
+      const [settled] = await database!`
+        select status,provider_payment_id
+        from commercial_checkout_sessions where id=${sessionId}
+      `;
+      expect(settled).toEqual({
+        status: "settled",
+        provider_payment_id: successfulPaymentId,
+      });
+      const receipts = await database!`
+        select event_kind,disposition
+        from commercial_checkout_receipts
+        where workspace_id=${fixture.workspaceId}
+        order by received_at,event_kind
+      `;
+      expect(receipts).toEqual(
+        expect.arrayContaining([
+          { event_kind: "payment.failed", disposition: "failed" },
+          { event_kind: "payment.succeeded", disposition: "settled" },
+        ]),
+      );
+      expect(receipts).toHaveLength(2);
+      const [exceptions] = await database!`
+        select count(*)::int as count
+        from commercial_checkout_exceptions where workspace_id=${fixture.workspaceId}
+      `;
+      expect(exceptions.count).toBe(0);
+      const state = await repo.status(fixture.admin);
+      expect(state.invoices[0].summary).toMatchObject({
+        providerTestCents: 50000,
+        outstandingCents: 0,
+        status: "paid",
+      });
+    });
+  });
+
   it("reconciles a missed webhook through authoritative Stripe retrieval and blocks simulation", async () => {
     await withFixture(async (fixture) => {
       const fetchImpl = fakeStripeFetch(fixture, {

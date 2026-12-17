@@ -609,6 +609,13 @@ export async function recordVerifiedStripeEvent(
     return prior.disposition === "conflict" ? "conflict" : "duplicate";
   const session = await resolveStripeSession(tx, workspaceId, event);
   const reason = prior ? "conflict" : await assessStripeEvent(ctx, event, session);
+  // Stripe leaves a hosted Checkout open when a card attempt is declined and
+  // emits payment_intent.payment_failed before the buyer retries. Keep the
+  // local reservation open in that case; only terminal async_payment_failed
+  // or a failed lookup may close it. Other failed-event mismatches still need
+  // review, so this exception applies only when the sole reason is "failed".
+  const retryableDecline =
+    event.eventType === "payment_intent.payment_failed" && reason === "failed";
   const disposition: Result =
     reason === null
       ? "settled"
@@ -626,7 +633,7 @@ export async function recordVerifiedStripeEvent(
       ${session?.id ?? null},${event.currency},${event.amountCents},${event.occurredAt},${new Date(event.signedAt)},
       ${now},null,${disposition}
     ) returning id`;
-  if (session && (disposition === "settled" || disposition === "failed")) {
+  if (session && (disposition === "settled" || (disposition === "failed" && !retryableDecline))) {
     const [updated] = await tx`
       update commercial_checkout_sessions set
         status=${disposition},
@@ -638,7 +645,7 @@ export async function recordVerifiedStripeEvent(
       returning id`;
     if (!updated) throw new Error("Checkout state changed");
   }
-  if (reason)
+  if (reason && !retryableDecline)
     await tx`insert into commercial_checkout_exceptions(workspace_id,receipt_id,reason)
       values(${workspaceId},${receipt.id},${reason})`;
   return disposition;
