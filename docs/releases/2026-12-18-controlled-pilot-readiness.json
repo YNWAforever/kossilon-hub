@@ -1,7 +1,7 @@
 {
   "candidate": {
     "sha": "941c2d30012ab4298adaad7198e384c4cf08db40",
-    "frozen": false,
+    "frozen": true,
     "ciConclusion": "success"
   },
   "baseline": {

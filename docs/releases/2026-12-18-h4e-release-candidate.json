@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "releaseCandidate": "pilot-rc-2026-12-18",
+  "status": "frozen-awaiting-production-shadow-approval",
+  "frozenAt": "2026-12-17T19:49:27.494Z",
+  "branch": "codex/e5-firm-provisioning",
+  "pr": 260,
+  "prDraft": true,
+  "runtime": {
+    "commit": "941c2d30012ab4298adaad7198e384c4cf08db40",
+    "tree": "348b779be11437c9ea047616693720b6e725f595",
+    "ciRun": 50121796406,
+    "ciConclusion": "success",
+    "stagingRehearsalDeployment": "dpl_AgYTtzMH8yS7CcvozYbwyqwH89nT",
+    "attestation": "build-embedded",
+    "operatingProfile": "email-first-pilot",
+    "emergencyPausesActive": true,
+    "shadowOpeningPassedOnProtectedStaging": true
+  },
+  "evidenceCommit": {
+    "commit": "66cb24c8030c7fbeae87957a464ae8d7bd29afd3",
+    "ciRun": 50137639604,
+    "ciConclusion": "success"
+  },
+  "allowedPostFreezeChanges": ["docs/releases/**", "docs/runbooks/**"],
+  "frozenRuntimeSources": [
+    "src/**",
+    "public/**",
+    "tools/**",
+    "package.json",
+    "package-lock.json",
+    "vite.config.ts",
+    "tsconfig.json",
+    "components.json",
+    "db/migrations/**"
+  ],
+  "migrations": [
+    "0089_tenant_trust.sql",
+    "0090_guided_firm_migration.sql",
+    "0091_client_response_requests.sql",
+    "0092_pilot_scorecard.sql",
+    "0093_pilot_activation_controls.sql",
+    "0094_pilot_live_email_readiness.sql",
+    "0095_commercial_control_plane.sql",
+    "0096_mock_checkout.sql",
+    "0097_provider_checkout.sql"
+  ],
+  "productionBaseline": {
+    "sha": "c6066af33729ed5dd2ec880a0cc6c4cae8196ebb",
+    "deploymentId": "dpl_EQjWFrt7iGutqEss1vvtUUXPtGrz",
+    "readyState": "READY",
+    "verifiedSourceCompatibleWithUpgradedSchema": true
+  },
+  "rollback": {
+    "deploymentId": "dpl_EQjWFrt7iGutqEss1vvtUUXPtGrz",
+    "sourceSha": "c6066af33729ed5dd2ec880a0cc6c4cae8196ebb",
+    "protectedStagingPreview": "dpl_Ev3nmVxA4yjiPWwShEXak3hsM11R",
+    "protectedStagingCompatible": true
+  },
+  "pilotLimits": {
+    "operatingProfile": "email-first-pilot",
+    "nominatedFirmLimit": 1,
+    "automaticReminders": "paused",
+    "externalSystemClientMessaging": "disabled",
+    "liveCardPayments": "disabled",
+    "documentUploadIntake": "quarantine-or-disabled-by-pause",
+    "documentScanRelease": "disabled",
+    "automaticTenantDeletion": "disabled",
+    "manualWorkflowOnly": true
+  },
+  "authorization": {
+    "productionShadowApproved": false,
+    "firstFirmAuthorized": false,
+    "operatorPacketStatus": "prepared-not-approved"
+  }
+}
