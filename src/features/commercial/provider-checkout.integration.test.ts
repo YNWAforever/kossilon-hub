@@ -511,7 +511,7 @@ describe.skipIf(!database)("H4B1 offline provider checkout with PostgreSQL", () 
                 amount: 50000,
                 currency: "hkd",
               },
-              { id: "evt_integration_dispute_01" },
+              { id: "evt_integration_dispute_01", created: nowSeconds - 1 },
             ),
             options,
           )

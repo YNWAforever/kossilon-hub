@@ -579,7 +579,15 @@ async function assessStripeEvent(
     return "chronology";
   if (when < session.created_at.getTime() - 5000) return "chronology";
   if (event.kind === "refund.succeeded" || event.kind === "chargeback") {
-    if (session.status !== "settled" || !session.closed_at || when < session.closed_at.getTime())
+    // Stripe event timestamps have one-second resolution and a reversal event
+    // can be stamped just before the settlement event. Signed events still
+    // have to match the settled session and payment reference exactly.
+    const reversalClockSkewMs = 5000;
+    if (
+      session.status !== "settled" ||
+      !session.closed_at ||
+      when < session.closed_at.getTime() - reversalClockSkewMs
+    )
       return "ordering";
     if (!session.provider_payment_id || event.providerPaymentId !== session.provider_payment_id)
       return "session";
