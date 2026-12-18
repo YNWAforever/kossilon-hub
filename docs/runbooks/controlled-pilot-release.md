@@ -1,6 +1,6 @@
 # Controlled design-partner pilot release
 
-Status at 18 December 2026: **NO-GO for any real firm**. Draft PR #260 is at `b0bafa303edf5545abfb45dc6c4cf7283e12cd45`. Production still serves `c6066af33729ed5dd2ec880a0cc6c4cae8196ebb`. This runbook prepares a controlled release; it does not authorize a merge, production deploy, migration, provider connection or client communication.
+Status at 18 December 2026, 05:37 Singapore time: **NO-GO for any real firm**. Production serves merge `0c7954b97059db8db8e32b1e4ba3d2bac91b2c51`, whose tree matches annotated tag `pilot-rc-2026-12-18`. The runtime source is `941c2d30012ab4298adaad7198e384c4cf08db40`. This runbook does not authorize a production migration, provider connection, client communication or first-firm exercise.
 
 ## Release rule
 
@@ -17,7 +17,7 @@ The evidence command exits `1` while any gate is blocked. Updating the evidence 
 
 ## Release slices in draft PR #260
 
-The branch is 387 files ahead of production. Publish and review it as coherent slices rather than one unreviewed release:
+The release is now deployed as a restricted production shadow. Review its changes in these slices:
 
 | Slice                                             | Migrations             | Pilot use                                                                         |
 | ------------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------- |
@@ -92,4 +92,4 @@ The F3 scorecard is advisory and records onboarding time, staff minutes, client-
 
 ## Current no-go record
 
-H4E freezes the runtime-tested candidate `941c2d3` as release candidate `pilot-rc-2026-12-18` in `docs/releases/2026-12-18-h4e-release-candidate.json`; post-freeze changes are limited to release/runbook evidence. The isolated migration upgrade and H4D rollback/shadow proofs remain current. The release gate now moves its next blocker to **compatible shadow deployment**: production shadow approval is still required. The [H4E operator approval packet](../releases/2026-12-18-h4e-operator-approval-packet.md) and [production shadow opening plan](./production-shadow-opening.md) are prepared but not approved. No first firm is authorized; PR #260 remains draft, reminders stay paused and production stays untouched.
+The current evidence is `docs/releases/2026-12-18-h4f-schema-readiness.json`. It records the frozen source, production baseline, approved merge identity, trusted attestation, paused profile and successful merge CI/post-deploy smoke. The next gate is **shadow opening**, because the signed-in operator walkthrough is still outstanding. The first-firm gate also remains blocked. Production stays at migration `0088`; reminders and all six emergency pauses stay active. The guarded `0089`–`0097` package is rehearsed but not authorized for production.

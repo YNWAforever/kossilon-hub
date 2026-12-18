@@ -4,6 +4,7 @@ import {
   CONTROLLED_PILOT_GATE_ORDER,
   CONTROLLED_PILOT_MANIFEST,
   type ControlledPilotEvidence,
+  type ControlledPilotReleaseIdentity,
 } from "./controlled-release.ts";
 import type { PilotReleaseEvidence } from "./release-readiness.ts";
 
@@ -246,5 +247,127 @@ describe("controlled pilot release plan", () => {
       CONTROLLED_PILOT_GATE_ORDER.map(() => ["evidence-invalid"]),
     );
     expect(JSON.stringify(result)).not.toContain("must-not-echo");
+  });
+});
+
+const MERGE = "d".repeat(40);
+const TAG_COMMIT = "c".repeat(40);
+const TAG = "pilot-rc-2026-12-18";
+const releaseIdentity = {
+  sourceSha: CANDIDATE,
+  sourceTree: "1".repeat(40),
+  tag: TAG,
+  tagCommit: TAG_COMMIT,
+  tagTree: "2".repeat(40),
+  mergeCommit: MERGE,
+  mergeTree: "2".repeat(40),
+  mergeParents: [PRODUCTION, TAG_COMMIT],
+  changedPathsSinceSource: ["docs/releases/2026-12-18-h4e-release-candidate.json"],
+  mergeCiConclusion: "success",
+  postDeploySmokeConclusion: "success",
+} as const satisfies ControlledPilotReleaseIdentity;
+
+function mergedEvidence(
+  identity: Partial<ControlledPilotReleaseIdentity> = {},
+  deployment: Partial<ControlledPilotEvidence["deployment"]> = {},
+): ControlledPilotEvidence {
+  const base = evidence();
+  return {
+    ...base,
+    deployment: { ...base.deployment, deployedSha: MERGE, ...deployment },
+    releaseIdentity: { ...releaseIdentity, ...identity },
+  };
+}
+
+describe("merged release identity", () => {
+  it("checks the approved tag tree and merge parents instead of requiring two different commit IDs to be equal", () => {
+    const result = assessControlledPilotRelease(mergedEvidence());
+    expect(result.readyForFirstFirm).toBe(true);
+    expect(result.gates.find((item) => item.id === "compatible-shadow-deployment")?.status).toBe(
+      "passed",
+    );
+    expect(result.gates.find((item) => item.id === "shadow-opening-passed")?.status).toBe("passed");
+  });
+
+  it("keeps a direct source deployment valid without an optional merge identity", () => {
+    expect(assessControlledPilotRelease(evidence()).readyForFirstFirm).toBe(true);
+  });
+
+  it("does not exempt a mismatched deployment SHA merely because identity data is attached", () => {
+    const result = assessControlledPilotRelease(
+      mergedEvidence({}, { deployedSha: "e".repeat(40) }),
+    );
+    expect(result.nextGate).toBe("compatible-shadow-deployment");
+    expect(result.blockers).toContain("deployed-sha-mismatch");
+  });
+
+  it("requires the exact baseline and tag parents and a distinct merge commit", () => {
+    const wrongParent = assessControlledPilotRelease(
+      mergedEvidence({ mergeParents: [PRODUCTION, "e".repeat(40)] }),
+    );
+    expect(wrongParent.nextGate).toBe("compatible-shadow-deployment");
+    expect(wrongParent.blockers).toContain("release-lineage-mismatch");
+
+    const swallowedTag = assessControlledPilotRelease(
+      mergedEvidence({ mergeCommit: TAG_COMMIT }, { deployedSha: TAG_COMMIT }),
+    );
+    expect(swallowedTag.blockers).toContain("release-lineage-mismatch");
+  });
+
+  it("rejects a different merged tree and any runtime, package, migration or other post-freeze change", () => {
+    const tree = assessControlledPilotRelease(mergedEvidence({ mergeTree: "3".repeat(40) }));
+    expect(tree.blockers).toContain("release-tree-mismatch");
+
+    for (const path of [
+      "src/features/pilot/controlled-release.ts",
+      "db/migrations/0098_unreviewed.sql",
+      "package.json",
+      "docs/releases/../src/unexpected.ts",
+      "docs/releases/../../secrets.txt",
+    ]) {
+      const changed = assessControlledPilotRelease(
+        mergedEvidence({ changedPathsSinceSource: [path] }),
+      );
+      expect(changed.blockers, path).toContain("post-freeze-runtime-change");
+    }
+  });
+
+  it("requires successful merge CI and production smoke in addition to source CI", () => {
+    const ci = assessControlledPilotRelease(mergedEvidence({ mergeCiConclusion: "failure" }));
+    expect(ci.nextGate).toBe("compatible-shadow-deployment");
+    expect(ci.blockers).toContain("merge-ci-not-successful");
+
+    const smoke = assessControlledPilotRelease(
+      mergedEvidence({ postDeploySmokeConclusion: "pending" }),
+    );
+    expect(smoke.nextGate).toBe("shadow-opening-passed");
+    expect(smoke.blockers).toContain("post-deploy-smoke-not-passed");
+  });
+
+  it("still refuses the first firm without separate authorization and complete F1 evidence", () => {
+    const base = mergedEvidence();
+    const result = assessControlledPilotRelease({
+      ...base,
+      firstFirm: {
+        ...base.firstFirm,
+        authorized: false,
+        nominatedFirmCount: 0,
+        pilotReleaseEvidence: {},
+      },
+    });
+    expect(result.readyForFirstFirm).toBe(false);
+    expect(result.nextGate).toBe("first-firm-authorized");
+    expect(result.gates.find((item) => item.id === "compatible-shadow-deployment")?.status).toBe(
+      "passed",
+    );
+    expect(result.blockers).toEqual(
+      expect.arrayContaining(["first-firm-not-authorized", "pilot-release:evidence-invalid"]),
+    );
+  });
+
+  it("fails closed if an attached identity belongs to another source commit", () => {
+    const result = assessControlledPilotRelease(mergedEvidence({ sourceSha: "f".repeat(40) }));
+    expect(result.readyForFirstFirm).toBe(false);
+    expect(result.blockers).toContain("release-source-mismatch");
   });
 });
