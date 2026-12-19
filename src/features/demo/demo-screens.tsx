@@ -44,6 +44,7 @@ import {
 } from "@/features/workspace/company-workspace";
 import {
   demoAnnualReturnCaseView,
+  DEMO_ANNUAL_STATUS_LABELS,
   demoActionGroups,
   demoClient,
   demoClients,
@@ -55,7 +56,6 @@ import {
   demoOperationsSnapshot,
   demoPilotSnapshot,
   demoWorkQueuePage,
-  type DemoAnnualReturnCaseView,
   type DemoWorkQueuePriority,
   type DemoWorkQueueSla,
   type DemoWorkQueueSort,
@@ -70,15 +70,6 @@ function DemoNote({ children }: { children: string }) {
     </p>
   );
 }
-
-const DEMO_ANNUAL_STATUS_LABELS: Record<DemoAnnualReturnCaseView["status"], string> = {
-  preparing: "準備中",
-  "waiting-documents": "等待文件",
-  "payment-pending": "待付款",
-  "internal-review": "內部覆核",
-  "ready-to-file": "可遞交",
-  filed: "已遞交",
-};
 
 export function DemoTodayScreen() {
   const [activeGroup, setActiveGroup] = useState<ActionGroupKey>("needs-you");

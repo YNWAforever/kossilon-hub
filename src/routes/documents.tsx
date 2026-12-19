@@ -46,12 +46,14 @@ import {
 
 type DocumentsSearch = {
   caseId?: unknown;
+  q?: unknown;
 };
 
 export const Route = createFileRoute("/documents")({
   head: () => ({ meta: [{ title: pageTitle("文件") }] }),
   validateSearch: (search): DocumentsSearch => ({
     caseId: search.caseId,
+    q: typeof search.q === "string" ? search.q.slice(0, 200) : undefined,
   }),
   component: DocumentsRoute,
 });
@@ -89,9 +91,12 @@ function DocumentsSession() {
   const cases = useAnnualReturnCases();
   const snapshot = useClientPortalSnapshot();
   const queryClient = useQueryClient();
-  const { caseId } = Route.useSearch();
+  const { caseId, q: queryParam } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(typeof queryParam === "string" ? queryParam : "");
+  useEffect(() => {
+    setQuery(typeof queryParam === "string" ? queryParam : "");
+  }, [queryParam]);
   const [caseQueryText, setCaseQueryText] = useState("");
   const [source, setSource] = useState("all");
   const [category, setCategory] = useState("all");
@@ -99,7 +104,13 @@ function DocumentsSession() {
   const caseFilter =
     caseId === undefined ? "all" : typeof caseId === "string" ? caseId : "__invalid__";
   const setCaseFilter = (next: string) =>
-    void navigate({ search: { caseId: next === "all" ? undefined : next }, replace: true });
+    void navigate({
+      search: {
+        caseId: next === "all" ? undefined : next,
+        ...(typeof queryParam === "string" ? { q: queryParam } : {}),
+      },
+      replace: true,
+    });
   const [warning, setWarning] = useState<string | undefined>();
   const productionCaseId = parseEntityId(caseFilter) ?? undefined;
   const invalidCaseId = caseId !== undefined && !productionCaseId;

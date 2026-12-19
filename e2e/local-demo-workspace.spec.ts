@@ -269,6 +269,134 @@ test("Phase J2 keeps guided case workspaces read-only with accessible focused ta
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
 });
 
+test("Phase J3 provides unified quick search with keyboard access, context resume and session-scoped recents", async ({
+  page,
+}, info) => {
+  const tracker: NetworkTracker = { external: [], serverCalls: [], pageErrors: [] };
+  await installNetworkGuard(page, tracker);
+  await openDemoAsAdmin(page);
+  const mobile = info.project.name === "mobile390";
+  const quickSearch = page.getByRole("dialog", { name: "快速搜尋", exact: true });
+
+  // Trigger opens the dialog and focuses the combobox; Escape closes; Ctrl+K reopens it.
+  await expect(page.locator('button[aria-label="快速搜尋"]:visible')).toHaveCount(1);
+  await page.locator('button[aria-label="快速搜尋"]:visible').click();
+  await expect(quickSearch).toBeVisible();
+  const input = quickSearch.getByRole("combobox", { name: "搜尋公司、案件或文件" });
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(quickSearch).not.toBeVisible();
+
+  await page.keyboard.press("Control+K");
+  await expect(quickSearch).toBeVisible();
+  await expect(input).toBeFocused();
+  await input.fill("Aurora");
+  await expect(quickSearch.locator('[role="option"][data-kind="company"]')).toContainText(
+    "Aurora Trading Limited",
+  );
+  await expect(quickSearch.locator('[role="option"][data-kind="company"]')).toContainText(
+    "Mandy Lee",
+  );
+  await expect(quickSearch.locator('[role="option"][data-kind="company"]')).toContainText("有效");
+  await expect(quickSearch.locator('[role="option"][data-kind="company"]')).toContainText("到期日");
+  await expect(quickSearch.locator('[role="option"][data-kind="company"]')).toContainText("下一步");
+  await expect(quickSearch.locator('[role="option"][data-kind="annual-return"]')).toContainText(
+    "Aurora Trading Limited",
+  );
+  const corporateOption = quickSearch.locator('[role="option"][data-kind="corporate-change"]');
+  await expect(corporateOption).toContainText("股份轉讓");
+  await expect(corporateOption).toContainText("Amy Chan");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+
+  // Active-descendant keyboard movement stays on the listbox options.
+  await input.press("ArrowDown");
+  await expect(input).toHaveAttribute("aria-activedescendant", "quick-search-option-0");
+  await input.press("ArrowDown");
+  await expect(input).toHaveAttribute("aria-activedescendant", "quick-search-option-1");
+  await input.press("ArrowUp");
+  await expect(input).toHaveAttribute("aria-activedescendant", "quick-search-option-0");
+  await page.keyboard.press("Escape");
+  await expect(quickSearch).not.toBeVisible();
+
+  // Select a company from Today, then use quick search inside that company to open its filing case.
+  await page.keyboard.press("Control+K");
+  await expect(quickSearch).toBeVisible();
+  const reopenedInput = quickSearch.getByRole("combobox", { name: "搜尋公司、案件或文件" });
+  await reopenedInput.fill("Crestview");
+  await expect(quickSearch.locator('[role="option"][data-kind="company"]')).toBeVisible();
+  await quickSearch.locator('[role="option"][data-kind="company"]').click();
+  await expect(page).toHaveURL(/\/clients\/c-crestview\?returnTo=%2Ftoday/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Crestview Logistics Limited", exact: true }),
+  ).toBeVisible();
+  await expect(quickSearch).not.toBeVisible();
+
+  await page.keyboard.press("Control+K");
+  await expect(quickSearch).toBeVisible();
+  const companySearchInput = quickSearch.getByRole("combobox", {
+    name: "搜尋公司、案件或文件",
+  });
+  await companySearchInput.fill("Crestview");
+  await quickSearch.locator('[role="option"][data-kind="annual-return"]').click();
+  await expect(page).toHaveURL(/\/annual-returns\/ar-crestview\?returnTo=/);
+  await page.getByRole("link", { name: "返回", exact: true }).click();
+  await expect(page).toHaveURL(/\/clients\/c-crestview\?returnTo=%2Ftoday/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Crestview Logistics Limited", exact: true }),
+  ).toBeVisible();
+
+  // Recent items are route identifiers only, resolve back to names and resume the case.
+  await page.locator('button[aria-label="快速搜尋"]:visible').click();
+  await expect(quickSearch).toBeVisible();
+  await expect(quickSearch.getByText("最近開啟", { exact: true })).toBeVisible();
+  const recentAnnual = quickSearch.locator('[role="option"][data-kind="annual-return"]');
+  await expect(recentAnnual).toContainText("Crestview Logistics Limited");
+  const recentCompany = quickSearch.locator('[role="option"][data-kind="company"]');
+  await expect(recentCompany).toContainText("Crestview Logistics Limited");
+  const storedRecents = await page.evaluate(() => {
+    const key = Object.keys(window.sessionStorage).find((candidate) =>
+      candidate.startsWith("kossilon.quick-search.recents.v1:"),
+    );
+    return key ? JSON.parse(window.sessionStorage.getItem(key) ?? "[]") : [];
+  });
+  expect(Array.isArray(storedRecents)).toBe(true);
+  expect(storedRecents.length).toBeGreaterThanOrEqual(2);
+  for (const entry of storedRecents) expect(Object.keys(entry).sort()).toEqual(["id", "kind"]);
+  expect(JSON.stringify(storedRecents)).not.toContain("Crestview");
+
+  await recentAnnual.click();
+  await expect(page).toHaveURL(/\/annual-returns\/ar-crestview\?returnTo=/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Crestview Logistics Limited", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "返回", exact: true }).click();
+  await expect(page).toHaveURL(/\/clients\/c-crestview\?returnTo=%2Ftoday/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Crestview Logistics Limited", exact: true }),
+  ).toBeVisible();
+
+  // Signing out clears this identity's recents.
+  if (mobile) {
+    await page.getByRole("button", { name: "開啟導覽選單", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "導覽", exact: true })).toBeVisible();
+  }
+  await page.locator('button[aria-label="登出"]:visible').click();
+  await expect(page).toHaveURL(/\/login(?:\?|$)/);
+  const remainingRecentKeys = await page.evaluate(() =>
+    Object.keys(window.sessionStorage).filter((key) =>
+      key.startsWith("kossilon.quick-search.recents.v1:"),
+    ),
+  );
+  expect(remainingRecentKeys).toEqual([]);
+
+  expect(tracker.external).toEqual([]);
+  expect(tracker.serverCalls).toEqual([]);
+  expect(tracker.pageErrors).toEqual([]);
+  await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+});
+
 test("Admin reviews the local demo filters and cross-module links without production calls", async ({
   page,
 }) => {

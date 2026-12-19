@@ -1,8 +1,10 @@
 import { useRouterState } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { QuickSearchLauncherContext } from "@/features/quick-search/quick-search-launcher";
+import { QuickSearchTrigger } from "@/features/quick-search/quick-search-trigger";
 import { AccountBlock, BrandBlock, NavList } from "./nav-content";
 
 /**
@@ -11,6 +13,7 @@ import { AccountBlock, BrandBlock, NavList } from "./nav-content";
  */
 export function AppMobileNav() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const openQuickSearch = useContext(QuickSearchLauncherContext);
   const [open, setOpen] = useState(false);
 
   // Close on navigation so the drawer never covers the page the user just chose.
@@ -40,6 +43,7 @@ export function AppMobileNav() {
       </Sheet>
 
       <BrandBlock />
+      {openQuickSearch ? <QuickSearchTrigger variant="mobile" onClick={openQuickSearch} /> : null}
     </header>
   );
 }

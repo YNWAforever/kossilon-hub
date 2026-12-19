@@ -9,6 +9,7 @@ import {
   type AnnualReturnPaymentStatus,
   type AnnualReturnStatus,
 } from "@/lib/annual-return-store";
+import { getClientPortalSnapshot, getDocumentArchiveRows } from "@/lib/client-portal-store";
 import type { WorkViewKey, WorkViewRow } from "@/features/annual-return/work-views";
 import { WORK_VIEWS } from "@/features/annual-return/work-views";
 import type { ClientPaymentStatus } from "@/features/clients/types";
@@ -233,6 +234,15 @@ export type DemoAnnualReturnCaseView = {
   nextAction: string;
   readyForInternalApproval: boolean;
   filed: boolean;
+};
+
+export const DEMO_ANNUAL_STATUS_LABELS: Record<DemoAnnualReturnCaseView["status"], string> = {
+  preparing: "準備中",
+  "waiting-documents": "等待文件",
+  "payment-pending": "待付款",
+  "internal-review": "內部覆核",
+  "ready-to-file": "可遞交",
+  filed: "已遞交",
 };
 
 export function demoAnnualReturnCaseView(caseId: string): DemoAnnualReturnCaseView | undefined {
@@ -994,6 +1004,33 @@ export function demoCorporateChanges(): DemoCorporateChange[] {
     },
   ];
   return requests;
+}
+
+export type DemoDocumentSearchEntry = {
+  id: string;
+  caseId: string;
+  companyName: string;
+  title: string;
+  filename: string;
+  category: string;
+  status: string;
+  source: string;
+  actor: string;
+};
+
+/** Plain search projection of the local archive rows, without Demo-only type coupling. */
+export function demoDocumentSearchEntries(): DemoDocumentSearchEntry[] {
+  return getDocumentArchiveRows(getAnnualReturnCases(), getClientPortalSnapshot()).map((row) => ({
+    id: row.id,
+    caseId: row.caseId,
+    companyName: row.companyName,
+    title: row.title,
+    filename: row.filename,
+    category: row.category,
+    status: row.status,
+    source: row.source,
+    actor: row.actor,
+  }));
 }
 
 export function demoCorporateChange(requestId: string): DemoCorporateChange | undefined {

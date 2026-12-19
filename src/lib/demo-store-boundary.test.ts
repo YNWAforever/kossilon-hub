@@ -40,7 +40,10 @@ const ALLOWED_READERS: Record<string, "gated" | "demo-only"> = {
 // Demo-only modules that do not import a fixture store directly, but sit
 // between a gated route and a demo-only reader. They are checked with the same
 // caller rule below so a production route cannot mount one without dataMode.
-const DEMO_ONLY_MODULES = ["features/demo/demo-screens.tsx"] as const;
+const DEMO_ONLY_MODULES = [
+  "features/demo/demo-screens.tsx",
+  "features/demo/demo-quick-search.ts",
+] as const;
 const DEMO_ONLY_MODULE_SET = new Set<string>(DEMO_ONLY_MODULES);
 
 function sourcesUnder(dir: URL): string[] {
