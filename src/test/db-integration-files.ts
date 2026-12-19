@@ -25,6 +25,7 @@ export const DB_INTEGRATION_TEST_FILES = [
   "src/test/child-test-lifetime.integration.test.ts",
   "src/test/sql-test-lifetime.integration.test.ts",
   "src/test/local-workflow-validation.integration.test.ts",
+  "src/test/local-document-filing-validation.integration.test.ts",
   "src/features/nar-import/fixture-timeout.integration.test.ts",
   "src/server/db/operational-read.integration.test.ts",
   "src/server/db/release-preflight.integration.test.ts",

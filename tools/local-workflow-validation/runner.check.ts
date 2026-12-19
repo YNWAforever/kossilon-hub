@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   LOCAL_WORKFLOW_POSTGRES_IMAGE,
-  LOCAL_WORKFLOW_TEST_FILE,
+  LOCAL_WORKFLOW_TEST_FILES,
   PAUSED_PILOT_ENVIRONMENT,
   buildValidationEnvironment,
   createLocalWorkflowPlan,
@@ -40,6 +40,18 @@ const defaultCounts = {
   staffProfiles: 4,
   staffSkills: 3,
   migrations: 97,
+  documents: 0,
+  documentUploadIntents: 0,
+  documentVersions: 0,
+  documentScanJobs: 0,
+  paymentEvidenceEntries: 0,
+  caseRequirementInstances: 0,
+  requirementEvidenceLinks: 0,
+  checklistTemplates: 5,
+  incorporationCases: 0,
+  incorporationChecklistItems: 0,
+  corporateChangeRequests: 0,
+  corporateChangeChecklistItems: 0,
 };
 
 function temporaryRoot(t: { after: (callback: () => void) => void }) {
@@ -360,7 +372,7 @@ test("the runner verifies identity, runs migrations, seed and the real workflow 
     "run",
     "--project",
     "db",
-    LOCAL_WORKFLOW_TEST_FILE,
+    ...LOCAL_WORKFLOW_TEST_FILES,
   ]);
   assert.equal(testCall?.options?.env?.STRIPE_SECRET_KEY, undefined);
   assert.ok(fake.calls.some((call) => call.command === "docker" && call.args[0] === "rm"));

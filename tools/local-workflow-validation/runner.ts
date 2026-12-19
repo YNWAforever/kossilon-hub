@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   LOCAL_WORKFLOW_CONFIG_DIR,
-  LOCAL_WORKFLOW_TEST_FILE,
+  LOCAL_WORKFLOW_TEST_FILES,
   buildValidationEnvironment,
   createLocalWorkflowPlan,
   databaseUrlFor,
@@ -110,6 +110,18 @@ const COUNT_SQL = `select json_build_object(
   'users',(select count(*)::int from users),
   'staffProfiles',(select count(*)::int from staff_profiles),
   'staffSkills',(select count(*)::int from staff_skills),
+  'documents',(select count(*)::int from documents),
+  'documentUploadIntents',(select count(*)::int from document_upload_intents),
+  'documentVersions',(select count(*)::int from document_versions),
+  'documentScanJobs',(select count(*)::int from document_scan_jobs),
+  'paymentEvidenceEntries',(select count(*)::int from payment_evidence_entries),
+  'caseRequirementInstances',(select count(*)::int from case_requirement_instances),
+  'requirementEvidenceLinks',(select count(*)::int from requirement_evidence_links),
+  'checklistTemplates',(select count(*)::int from checklist_templates),
+  'incorporationCases',(select count(*)::int from incorporation_cases),
+  'incorporationChecklistItems',(select count(*)::int from incorporation_checklist_items),
+  'corporateChangeRequests',(select count(*)::int from corporate_change_requests),
+  'corporateChangeChecklistItems',(select count(*)::int from corporate_change_checklist_items),
   'migrations',(select count(*)::int from schema_migrations)
 )::text`;
 
@@ -501,7 +513,7 @@ export async function runLocalWorkflowValidation(
     log("[local-workflow] running real PostgreSQL full-stack workflow test");
     const workflowTest = await exec(
       commands.node,
-      ["node_modules/vitest/vitest.mjs", "run", "--project", "db", LOCAL_WORKFLOW_TEST_FILE],
+      ["node_modules/vitest/vitest.mjs", "run", "--project", "db", ...LOCAL_WORKFLOW_TEST_FILES],
       { cwd, env: validationEnv },
     );
     if (workflowTest.exitCode !== 0) {

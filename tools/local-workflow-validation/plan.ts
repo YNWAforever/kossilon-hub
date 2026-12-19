@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
 
 export const LOCAL_WORKFLOW_POSTGRES_IMAGE = "postgres:18-alpine";
-export const LOCAL_WORKFLOW_TEST_FILE = "src/test/local-workflow-validation.integration.test.ts";
+export const LOCAL_WORKFLOW_TEST_FILES = [
+  "src/test/local-workflow-validation.integration.test.ts",
+  "src/test/local-document-filing-validation.integration.test.ts",
+] as const;
 export const LOCAL_WORKFLOW_CONFIG_DIR = "logs/local-workflow-validation";
 
 export const PAUSED_PILOT_ENVIRONMENT = {
