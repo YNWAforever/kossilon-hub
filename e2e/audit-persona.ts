@@ -1,13 +1,13 @@
 import { expect, type Page } from "@playwright/test";
 import { AUDIT_ACCOUNT_ROLES, type AuditAccount } from "../scripts/audit-staging-config";
 
-/** Where a signed-in staff persona lands; the read-only demo starts on the dashboard. */
+/** Where a signed-in staff persona lands; every staff role starts on the action home. */
 export type StaffLanding = { url: RegExp; heading: string };
 export const PRODUCTION_STAFF_LANDING: StaffLanding = {
   url: /\/today(?:\?|$)/,
   heading: "今日工作",
 };
-export const DEMO_STAFF_LANDING: StaffLanding = { url: /\/dashboard(?:\?|$)/, heading: "總覽" };
+export const DEMO_STAFF_LANDING: StaffLanding = { url: /\/today(?:\?|$)/, heading: "今日工作" };
 
 /** Shared landing assertions; role evidence must come from the authenticated UI. */
 export async function assertAuditPersona(

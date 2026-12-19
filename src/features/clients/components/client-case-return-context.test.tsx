@@ -164,6 +164,12 @@ describe("Review2 finding6: client -> case -> exact client return", () => {
     "retains the exact client and register context through $kind",
     async (business) => {
       const router = await openClient();
+      await screen.findByText("Acme Company Limited");
+      fireEvent.click(
+        screen.getByRole("tab", {
+          name: business.kind === "annual_return" ? "周年申報" : "公司變更",
+        }),
+      );
       const link = await screen.findByRole("link", {
         name: `開啟${business.label}案件 ${business.kind}`,
       });
@@ -233,6 +239,8 @@ describe("Review2 finding6: client -> case -> exact client return", () => {
           ],
         });
       await openClient();
+      await screen.findByText("Acme Company Limited");
+      fireEvent.click(screen.getByRole("tab", { name: entry === "document" ? "文件" : "歷史" }));
       const link = await screen.findByRole("link", {
         name: entry === "document" ? "開啟文件所屬案件" : "開啟案件",
       });

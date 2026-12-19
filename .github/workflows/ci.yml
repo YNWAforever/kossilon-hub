@@ -165,6 +165,9 @@ jobs:
           npm run test:hosted-scanner
           npm run test:recovery-producer
 
+      - name: Check local full-stack workflow validation runner contracts offline
+        run: npm run test:local-workflow
+
       # The scheduled handler only reaches the Worker through a nitro plugin, and
       # nothing but a real build proves the hook actually lands in the output.
       - name: Build

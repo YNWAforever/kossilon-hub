@@ -269,9 +269,9 @@ describe("ProductionAnnualReturnCaseDetail", () => {
   it("does not offer a WhatsApp reminder when no channel can carry it", async () => {
     renderDetail(undefined, undefined, { reminderChannelConfigured: false });
 
-    await screen.findByRole("heading", { name: "全宗案件" }).catch(async () => {
-      await screen.findByText("WhatsApp 提醒");
-    });
+    await screen.findByRole("heading", { name: "Acme Company Limited" });
+    fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
+    expect(await screen.findByText("WhatsApp 提醒")).toBeTruthy();
 
     expect(screen.queryByRole("button", { name: "發送提醒" })).toBeNull();
     expect(screen.queryByLabelText("提醒收件人姓名")).toBeNull();
@@ -296,16 +296,19 @@ describe("ProductionAnnualReturnCaseDetail", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "標記為缺少" }));
 
+    fireEvent.click(screen.getByRole("tab", { name: "付款" }));
     fireEvent.change(screen.getByLabelText("付款狀態"), {
       target: { value: "Payment pending" },
     });
     fireEvent.click(screen.getByRole("button", { name: "更新付款" }));
+    fireEvent.click(screen.getByRole("tab", { name: "現在要做" }));
 
     fireEvent.change(screen.getByLabelText("案件備註"), {
       target: { value: "Checked with the client." },
     });
     fireEvent.click(screen.getByRole("button", { name: "加入備註" }));
 
+    fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
     fireEvent.change(screen.getByLabelText("提醒收件人姓名"), {
       target: { value: "Ada Chan" },
     });
@@ -313,6 +316,7 @@ describe("ProductionAnnualReturnCaseDetail", () => {
       target: { value: "+85291234567" },
     });
     fireEvent.click(screen.getByRole("button", { name: "發送提醒" }));
+    fireEvent.click(screen.getByRole("tab", { name: "現在要做" }));
 
     await waitFor(() =>
       expect(
@@ -531,6 +535,7 @@ describe("ProductionAnnualReturnCaseDetail", () => {
 
     renderDetail();
     await screen.findByRole("heading", { name: "Acme Company Limited" });
+    fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
 
     const history = (await screen.findByText("審計記錄")).closest("section")!;
     await within(history).findByText("分配：手動");
@@ -544,6 +549,7 @@ describe("ProductionAnnualReturnCaseDetail", () => {
   it("shows an empty state when no history exists", async () => {
     renderDetail();
     await screen.findByRole("heading", { name: "Acme Company Limited" });
+    fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
 
     expect(await screen.findByText("暫時沒有記錄。")).toBeTruthy();
   });
@@ -671,8 +677,12 @@ it("hides cached case commands after a denied refresh and respects a newly locke
     finish({ ...caseItem, lockedAt: "2026-10-27T00:00:00Z" });
   });
   await screen.findByRole("heading", { name: "Acme Company Limited" });
-  for (const name of ["更新", "更新付款", "準備交件套件", "分配"])
+  for (const name of ["更新", "準備交件套件", "分配"])
     expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("tab", { name: "付款" }));
+  expect((screen.getByRole("button", { name: "更新付款" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
   expectNoCaseCommands();
 });
 
@@ -720,14 +730,16 @@ it.each(contextReads)(
     context.read.mockRejectedValueOnce(new Error("Context read unavailable"));
     renderDetail();
     await screen.findByRole("heading", { name: "Acme Company Limited" });
+    fireEvent.change(screen.getByLabelText("案件備註"), {
+      target: { value: "Unsaved follow-up draft" },
+    });
+    if (context.name === "history")
+      fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
     const panel = within(
       screen.getByRole("heading", { name: context.heading }).closest("section")!,
     );
     await panel.findByRole("alert");
     expect(panel.queryByText(context.empty)).toBeNull();
-    fireEvent.change(screen.getByLabelText("案件備註"), {
-      target: { value: "Unsaved follow-up draft" },
-    });
     const retry = panel.getByRole("button", { name: context.retry });
     let finish!: (value: unknown) => void;
     context.read.mockImplementationOnce(
@@ -749,6 +761,7 @@ it.each(contextReads)(
     });
     expect(await panel.findByText(context.text)).toBeTruthy();
     expect(panel.queryByRole("alert")).toBeNull();
+    if (context.name === "history") fireEvent.click(screen.getByRole("tab", { name: "現在要做" }));
     expect((screen.getByLabelText("案件備註") as HTMLTextAreaElement).value).toBe(
       "Unsaved follow-up draft",
     );
@@ -765,6 +778,8 @@ it.each(contextReads)(
     context.read.mockResolvedValue(context.data);
     const { queryClient } = renderDetail();
     await screen.findByRole("heading", { name: "Acme Company Limited" });
+    if (context.name === "history")
+      fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
     const panel = within(
       screen.getByRole("heading", { name: context.heading }).closest("section")!,
     );
@@ -815,15 +830,19 @@ it("does not retry failed history when explicitly recovering failed notes", asyn
   serverFns.listAnnualReturnCaseHistory.mockRejectedValue(new Error("History unavailable"));
   renderDetail();
   await screen.findByRole("heading", { name: "Acme Company Limited" });
-  const notes = within(screen.getByRole("heading", { name: "備註" }).closest("section")!);
-  const history = within(screen.getByRole("heading", { name: "審計記錄" }).closest("section")!);
-  await notes.findByRole("alert");
-  await history.findByRole("alert");
+  const notes = () => within(screen.getByRole("heading", { name: "備註" }).closest("section")!);
+  const history = () =>
+    within(screen.getByRole("heading", { name: "審計記錄" }).closest("section")!);
+  await notes().findByRole("alert");
+  fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
+  await history().findByRole("alert");
   serverFns.listAnnualReturnCaseNotes.mockResolvedValue(contextReads[0].data);
-  fireEvent.click(notes.getByRole("button", { name: "重新載入備註" }));
-  await notes.findByText("Recovered notes");
-  expect(history.getByRole("button", { name: "重新載入審計記錄" })).toBeTruthy();
-  expect(history.queryByText("暫時沒有記錄。")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "現在要做" }));
+  fireEvent.click(notes().getByRole("button", { name: "重新載入備註" }));
+  await notes().findByText("Recovered notes");
+  fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
+  expect(history().getByRole("button", { name: "重新載入審計記錄" })).toBeTruthy();
+  expect(history().queryByText("暫時沒有記錄。")).toBeNull();
   expect(serverFns.listAnnualReturnCaseHistory).toHaveBeenCalledTimes(1);
   expect(serverFns.listAnnualReturnCaseNotes).toHaveBeenCalledTimes(2);
   expectNoCaseCommands();
@@ -1566,6 +1585,149 @@ it("shows the immutable stored pair rather than an unsaved draft after backgroun
  * server-fn mock surface, so a broken query key or an exception swallowed by the
  * component fails the test rather than rendering a blank section.
  */
+describe("ProductionAnnualReturnCaseDetail guided next steps", () => {
+  it("keeps the inline checklist open until the required item is verified", async () => {
+    const pendingCase: AnnualReturnCase = {
+      ...caseItem,
+      currentStatus: "Payment received",
+      readiness: { ...caseItem.readiness!, readyToPrepare: false },
+      checklist: [{ ...caseItem.checklist[0]!, status: "Missing" }],
+    };
+    let serverCase = pendingCase;
+    serverFns.getAnnualReturnCase.mockImplementation(async () => structuredClone(serverCase));
+    serverFns.updateAnnualReturnChecklistItem.mockImplementation(
+      async ({
+        data,
+      }: {
+        data: {
+          itemId: string;
+          status: "Missing" | "Received" | "Verified" | "Rejected";
+        };
+      }) => {
+        serverCase = {
+          ...serverCase,
+          checklist: serverCase.checklist.map((item) =>
+            item.id === data.itemId ? { ...item, status: data.status } : item,
+          ),
+        };
+        return structuredClone(serverCase);
+      },
+    );
+
+    renderDetail();
+    await screen.findByRole("heading", { name: "Acme Company Limited" });
+    expect(screen.getByRole("button", { name: "標記為已收到" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "處理下一步" }));
+    expect(screen.queryByRole("button", { name: "標記為已收到" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "標記為已收到（下一步）" }));
+
+    await waitFor(() =>
+      expect(serverFns.updateAnnualReturnChecklistItem).toHaveBeenCalledWith({
+        data: {
+          caseId,
+          itemId: checklistItemId,
+          status: "Received",
+          documentId: checklistDocumentId,
+        },
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "核對證明（下一步）" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "下一步操作" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "核對證明（下一步）" }));
+    await waitFor(() =>
+      expect(serverFns.updateAnnualReturnChecklistItem).toHaveBeenLastCalledWith({
+        data: {
+          caseId,
+          itemId: checklistItemId,
+          status: "Verified",
+          documentId: checklistDocumentId,
+        },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("region", { name: "下一步操作" })).toBeNull());
+  });
+
+  it("keeps one payment update control while the inline next step is open", async () => {
+    const pendingPayment: AnnualReturnCase = {
+      ...caseItem,
+      currentStatus: "Payment received",
+      readiness: { ...caseItem.readiness!, readyToPrepare: false },
+      payment: { ...caseItem.payment!, status: "Payment pending" },
+    };
+    serverFns.getAnnualReturnCase.mockResolvedValue(pendingPayment);
+    serverFns.updateAnnualReturnPayment.mockResolvedValue(pendingPayment);
+
+    renderDetail();
+    await screen.findByRole("heading", { name: "Acme Company Limited" });
+    fireEvent.click(screen.getByRole("tab", { name: "付款" }));
+    expect(screen.getByRole("button", { name: "更新付款" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "處理下一步" }));
+    expect(screen.queryByRole("button", { name: "更新付款" })).toBeNull();
+    expect(screen.getByText(/請使用上方.*下一步/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "確認付款更新" }));
+
+    await waitFor(() =>
+      expect(serverFns.updateAnnualReturnPayment).toHaveBeenCalledWith({
+        data: { caseId, status: "Payment pending", paymentProofDocumentId: null },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("region", { name: "下一步操作" })).toBeNull());
+    expect(screen.getByRole("button", { name: "更新付款" })).toBeTruthy();
+  });
+
+  it("offers receipt acceptance inline only once the case is marked Filed", async () => {
+    serverFns.getAnnualReturnCase.mockResolvedValue({
+      ...caseItem,
+      currentStatus: "Ready to file",
+    });
+    renderDetail();
+    await screen.findByRole("heading", { name: "Acme Company Limited" });
+    const readyStep = within(screen.getByRole("region", { name: "下一步" }));
+    expect(readyStep.getByText("完成實際遞交並更新狀態")).toBeTruthy();
+    expect(readyStep.queryByText("接納遞交回條")).toBeNull();
+    expect(readyStep.queryByRole("button", { name: "處理下一步" })).toBeNull();
+    cleanup();
+
+    const filed: AnnualReturnCase = {
+      ...caseItem,
+      currentStatus: "Filed",
+      readiness: { ...caseItem.readiness!, readyToPrepare: false },
+    };
+    serverFns.getAnnualReturnCase.mockResolvedValue(filed);
+    serverFns.updateAnnualReturnFilingProof.mockResolvedValue({
+      ...filed,
+      filingReference: "NAR1-2026-001",
+      confirmationDocumentId: receiptId,
+    });
+    renderDetail();
+    await screen.findByRole("heading", { name: "Acme Company Limited" });
+    fireEvent.click(screen.getByRole("button", { name: "處理下一步" }));
+
+    expect(screen.queryByLabelText("遞交編號")).toBeNull();
+    const reference = screen.getByLabelText("下一步遞交編號");
+    fireEvent.change(reference, { target: { value: "NAR1-2026-001" } });
+    const receiptPicker = screen.getByLabelText("下一步已核對回條文件");
+    await waitFor(() =>
+      expect(within(receiptPicker).queryByText(/filing-receipt\.pdf/)).toBeTruthy(),
+    );
+    fireEvent.change(receiptPicker, { target: { value: receiptId } });
+    fireEvent.click(screen.getByRole("button", { name: "接納回條（下一步）" }));
+
+    await waitFor(() =>
+      expect(serverFns.updateAnnualReturnFilingProof).toHaveBeenCalledWith({
+        data: {
+          caseId,
+          filingReference: "NAR1-2026-001",
+          confirmationDocumentId: receiptId,
+        },
+      }),
+    );
+  });
+});
+
 describe("ProductionAnnualReturnCaseDetail delivery evidence", () => {
   const reminderOutboxId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
@@ -1609,6 +1771,8 @@ describe("ProductionAnnualReturnCaseDetail delivery evidence", () => {
     });
 
     renderDetail();
+    await screen.findByRole("heading", { name: "Acme Company Limited" });
+    fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
 
     expect(await screen.findByText(/送出結果未確定/)).toBeTruthy();
     expect(screen.queryByText(/供應商已接受/)).toBeNull();
@@ -1622,6 +1786,8 @@ describe("ProductionAnnualReturnCaseDetail delivery evidence", () => {
     });
 
     renderDetail();
+    await screen.findByRole("heading", { name: "Acme Company Limited" });
+    fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
 
     expect(await screen.findByText(/供應商已接受/)).toBeTruthy();
     expect(screen.getByText(reminderOutboxId)).toBeTruthy();
@@ -1644,6 +1810,8 @@ describe("ProductionAnnualReturnCaseDetail delivery evidence", () => {
     });
 
     renderDetail();
+    await screen.findByRole("heading", { name: "Acme Company Limited" });
+    fireEvent.click(screen.getByRole("tab", { name: "提醒與記錄" }));
 
     expect(await screen.findByText(/供應商已接受/)).toBeTruthy();
     expect(screen.queryByText(/客戶.*(確認|收到)/)).toBeNull();

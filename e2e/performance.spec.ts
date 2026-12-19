@@ -29,8 +29,7 @@ test("captures actual local demo browser timing and parser network boundaries", 
   });
   await page.goto("/login");
   await page.getByRole("button", { name: /Amy Chan/ }).click();
-  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/);
-  await page.goto("/today");
+  await expect(page).toHaveURL(/\/today(?:\?|$)/);
   await expect(page.getByRole("heading", { name: "今日工作", exact: true })).toBeVisible();
   await expect
     .poll(() =>
@@ -40,7 +39,12 @@ test("captures actual local demo browser timing and parser network boundaries", 
       ),
     )
     .not.toBeNull();
-  await page.getByRole("link", { name: "瀏覽周年申報案件" }).click();
+  await page.getByRole("tab", { name: "等待客戶", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "等待客戶", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.goto("/annual-returns");
   await expect(page).toHaveURL(/\/annual-returns/);
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),

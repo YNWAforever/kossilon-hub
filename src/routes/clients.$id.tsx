@@ -1,6 +1,6 @@
 import { pageTitle } from "@/lib/page-title";
 import { createFileRoute, type SearchSchemaInput } from "@tanstack/react-router";
-import { DemoClientNotice } from "@/features/clients/components/demo-client-notice";
+import { DemoClientDetail } from "@/features/demo/demo-screens";
 import { ProductionClientDetail } from "@/features/clients/components/production-client-detail";
 import { clientDetailSearch } from "@/features/clients/register-view-state";
 
@@ -16,7 +16,7 @@ function ClientDetailRoute() {
   const { returnTo } = Route.useSearch();
   const detailProps = { clientId: id, actorScope: actor, returnTo };
   return dataMode === "demo" ? (
-    <DemoClientNotice variant="detail" />
+    <DemoClientDetail clientId={id} returnTo={returnTo} />
   ) : (
     <ProductionClientDetail {...detailProps} />
   );

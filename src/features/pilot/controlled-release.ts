@@ -4,6 +4,36 @@ import { assessPilotRelease } from "./release-readiness.ts";
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const nonnegative = z.int().nonnegative();
 const trustedAttestations = new Set(["vercel-git", "build-embedded", "vercel-git-and-build"]);
+const conclusionSchema = z.enum(["success", "pending", "failure", "cancelled", "unknown"]);
+const allowedPostFreezePath = /^docs\/(?:releases|runbooks)\/[A-Za-z0-9._/-]+$/;
+
+/**
+ * A verified merge between the frozen runtime commit and production.
+ *
+ * The source SHA does not have to equal the deployed merge SHA. Instead the
+ * immutable evidence commit is carried by an annotated tag, merged with the
+ * last production commit, and the two commits must have the same tree. The
+ * only changes since the frozen runtime source are release documentation.
+ * Prepare this shape with scripts/verify-release-identity.ts, which derives
+ * every Git field from the repository rather than from an operator's claim.
+ */
+const releaseIdentitySchema = z
+  .strictObject({
+    sourceSha: sha,
+    sourceTree: sha,
+    tag: z.string().regex(/^pilot-rc-\d{4}-\d{2}-\d{2}$/),
+    tagCommit: sha,
+    tagTree: sha,
+    mergeCommit: sha,
+    mergeTree: sha,
+    mergeParents: z.tuple([sha, sha]),
+    changedPathsSinceSource: z.array(z.string().min(1).max(300)).max(500),
+    mergeCiConclusion: conclusionSchema,
+    postDeploySmokeConclusion: conclusionSchema,
+  })
+  .strict();
+
+export type ControlledPilotReleaseIdentity = z.infer<typeof releaseIdentitySchema>;
 
 /**
  * Reviewable slices of draft PR #260. This is a release plan, not a claim that
@@ -114,7 +144,7 @@ export const controlledPilotEvidenceSchema = z
       .strictObject({
         sha: sha,
         frozen: z.boolean(),
-        ciConclusion: z.enum(["success", "pending", "failure", "cancelled", "unknown"]),
+        ciConclusion: conclusionSchema,
       })
       .strict(),
     baseline: z
@@ -160,6 +190,7 @@ export const controlledPilotEvidenceSchema = z
         pilotReleaseEvidence: z.unknown(),
       })
       .strict(),
+    releaseIdentity: releaseIdentitySchema.optional(),
   })
   .strict();
 
@@ -228,7 +259,29 @@ export function assessControlledPilotRelease(value: unknown): ControlledPilotAss
   const deployment: string[] = [];
   const deploy = evidence.deployment;
   if (!deploy.approved) deployment.push("deployment-not-approved");
-  if (deploy.deployedSha !== evidence.candidate.sha) deployment.push("deployed-sha-mismatch");
+  const identity = evidence.releaseIdentity;
+  if (identity) {
+    if (identity.sourceSha !== evidence.candidate.sha) deployment.push("release-source-mismatch");
+    if (
+      identity.mergeCommit === identity.sourceSha ||
+      identity.mergeCommit === identity.tagCommit ||
+      identity.mergeParents[0] !== evidence.baseline.productionSha ||
+      identity.mergeParents[1] !== identity.tagCommit
+    )
+      deployment.push("release-lineage-mismatch");
+    if (identity.mergeTree !== identity.tagTree) deployment.push("release-tree-mismatch");
+    if (
+      identity.changedPathsSinceSource.some(
+        (path) =>
+          !allowedPostFreezePath.test(path) || path.split("/").some((part) => part === ".."),
+      )
+    )
+      deployment.push("post-freeze-runtime-change");
+    if (deploy.deployedSha !== identity.mergeCommit) deployment.push("deployed-sha-mismatch");
+    if (identity.mergeCiConclusion !== "success") deployment.push("merge-ci-not-successful");
+  } else if (deploy.deployedSha !== evidence.candidate.sha) {
+    deployment.push("deployed-sha-mismatch");
+  }
   if (!trustedAttestations.has(deploy.attestation)) deployment.push("attestation-untrusted");
   if (deploy.operatingProfileId !== "email-first-pilot")
     deployment.push("operating-profile-not-email-first-pilot");
@@ -239,6 +292,8 @@ export function assessControlledPilotRelease(value: unknown): ControlledPilotAss
 
   const shadow: string[] = [];
   if (!deploy.shadowChecksPassed) shadow.push("shadow-checks-not-passed");
+  if (identity && identity.postDeploySmokeConclusion !== "success")
+    shadow.push("post-deploy-smoke-not-passed");
   if (deployment.length > 0) shadow.push("deployment-gate-blocked");
 
   const firm: string[] = [];

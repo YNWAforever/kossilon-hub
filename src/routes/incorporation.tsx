@@ -1,6 +1,6 @@
 import { pageTitle } from "@/lib/page-title";
 import { createFileRoute, Outlet, useRouterState } from "@tanstack/react-router";
-import { DemoIncorporationNotice } from "@/features/incorporation/components/demo-incorporation-notice";
+import { DemoIncorporationListScreen } from "@/features/demo/demo-screens";
 import { ProductionIncorporationList } from "@/features/incorporation/components/production-incorporation-list";
 
 export const Route = createFileRoute("/incorporation")({
@@ -18,9 +18,5 @@ function IncorporationRoute() {
     return <Outlet />;
   }
 
-  return dataMode === "demo" ? (
-    <DemoIncorporationNotice variant="list" />
-  ) : (
-    <ProductionIncorporationList />
-  );
+  return dataMode === "demo" ? <DemoIncorporationListScreen /> : <ProductionIncorporationList />;
 }

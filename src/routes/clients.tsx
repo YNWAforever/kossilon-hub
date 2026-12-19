@@ -5,7 +5,7 @@ import {
   useRouterState,
   type SearchSchemaInput,
 } from "@tanstack/react-router";
-import { DemoClientNotice } from "@/features/clients/components/demo-client-notice";
+import { DemoClientRegister } from "@/features/demo/demo-screens";
 import { ProductionClientRegister } from "@/features/clients/components/production-client-register";
 import { clientRegisterSearch } from "@/features/clients/register-view-state";
 
@@ -38,7 +38,7 @@ function ClientsRoute() {
   }
 
   return dataMode === "demo" ? (
-    <DemoClientNotice variant="register" />
+    <DemoClientRegister />
   ) : (
     <ProductionClientRegister
       allowFixtureDiagnostics={actor?.active === true && actor.role === "Admin"}

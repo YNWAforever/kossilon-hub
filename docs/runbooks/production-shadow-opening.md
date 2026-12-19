@@ -1,6 +1,6 @@
 # Production shadow opening plan
 
-Status: **NOT AUTHORIZED — plan only**. Do not merge or deploy from this document. It becomes executable only after the operator approval packet records Decision 1 and Decision 2 for the frozen candidate.
+Status: **DEPLOYED AND RESTRICTED**. The approved shadow is live. This document does not authorize a production migration, a client invitation, a channel activation or first-firm use.
 
 Frozen candidate: `pilot-rc-2026-12-18`, runtime commit `941c2d30012ab4298adaad7198e384c4cf08db40`, release-candidate manifest `docs/releases/2026-12-18-h4e-release-candidate.json`.
 
@@ -14,7 +14,7 @@ Confirm the reviewed candidate operates safely in production for a named operato
 2. The operator approval packet is complete for candidate acceptance and production shadow deployment. A production shadow approval is not first-firm authorization.
 3. Record the current production `/api/version`, deployment ID and rollback target. The H4E release manifest records the expected rollback deployment for `c6066af33729ed5dd2ec880a0cc6c4cae8196ebb`.
 4. Confirm operator pausing authority, recovery contacts and the latest H4D evidence remain current. No unresolved unknown provider sends or database schema divergence may exist.
-5. Keep PR #260 draft until the separate release decision explicitly authorizes merge; the H4E packet alone does not authorize it.
+5. Treat a merge commit as the deployed candidate only after `scripts/verify-release-identity.ts` proves its parents, annotated tag, identical trees, docs-only post-freeze changes, merge CI and post-deploy smoke.
 
 ## Deploy configuration guardrails
 

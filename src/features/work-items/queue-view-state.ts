@@ -1,5 +1,6 @@
 import { parseEntityId } from "@/lib/entity-id";
 import { defaultStringifySearch } from "@tanstack/react-router";
+import type { QueueTriageFilter } from "./triage";
 
 export type QueueViewSearch = {
   view: "mine" | "team" | "breached";
@@ -8,6 +9,7 @@ export type QueueViewSearch = {
   sla: "all" | "none" | "warning" | "breach" | "acknowledged";
   priority: "all" | "high" | "normal";
   status: "all" | "open" | "in_progress" | "blocked";
+  group: QueueTriageFilter;
   q: string;
   sort: "deadline" | "priority";
   cursor?: string;
@@ -19,6 +21,7 @@ export function queueViewSearch(input: Record<string, unknown>): QueueViewSearch
     sla: ["all", "none", "warning", "breach", "acknowledged"],
     priority: ["all", "high", "normal"],
     status: ["all", "open", "in_progress", "blocked"],
+    group: ["all", "receipt_exception", "overdue", "unassigned", "client_waiting", "firm_work"],
     sort: ["deadline", "priority"],
   };
   const qScalar =
@@ -58,6 +61,9 @@ export function queueViewSearch(input: Record<string, unknown>): QueueViewSearch
       input.status === "open" || input.status === "in_progress" || input.status === "blocked"
         ? input.status
         : ("all" as const),
+    group: choices.group.includes(String(input.group))
+      ? (input.group as QueueTriageFilter)
+      : ("all" as const),
     q: qScalar && input.q !== undefined ? String(input.q).slice(0, 120) : "",
     sort: input.sort === "priority" ? ("priority" as const) : ("deadline" as const),
     ...(typeof input.cursor === "string" && input.cursor.length <= 8192

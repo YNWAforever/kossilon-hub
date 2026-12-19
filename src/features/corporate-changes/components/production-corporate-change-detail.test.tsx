@@ -12,6 +12,7 @@ const serverFns = vi.hoisted(() => ({
   getCorporateChangeRequest: vi.fn(),
   completeCorporateChangeRequest: vi.fn(),
   cancelCorporateChangeRequest: vi.fn(),
+  transitionCorporateChangeRequestStatus: vi.fn(),
   updateCorporateChangeChecklistItemStatus: vi.fn(),
 }));
 
@@ -93,11 +94,13 @@ describe("ProductionCorporateChangeDetail", () => {
     serverFns.getCorporateChangeRequest.mockReset();
     serverFns.completeCorporateChangeRequest.mockReset();
     serverFns.cancelCorporateChangeRequest.mockReset();
+    serverFns.transitionCorporateChangeRequestStatus.mockReset();
     serverFns.updateCorporateChangeChecklistItemStatus.mockReset();
 
     serverFns.getCorporateChangeRequest.mockResolvedValue(baseRequest);
     serverFns.completeCorporateChangeRequest.mockResolvedValue({ status: "Completed" });
     serverFns.cancelCorporateChangeRequest.mockResolvedValue({ status: "Cancelled" });
+    serverFns.transitionCorporateChangeRequestStatus.mockResolvedValue({});
     serverFns.updateCorporateChangeChecklistItemStatus.mockResolvedValue({});
 
     vi.mocked(toast.success).mockReset();
@@ -306,6 +309,91 @@ describe("ProductionCorporateChangeDetail", () => {
     expect(select.parentElement?.textContent).toContain(
       "NR1 註冊辦事處地址變更通知書NR1 form（選填）",
     );
+  });
+
+  it("advances a requested change inline and closes the panel after success", async () => {
+    serverFns.getCorporateChangeRequest.mockResolvedValue({
+      ...baseRequest,
+      status: "Requested",
+      checklistItems: [{ ...baseRequest.checklistItems[0], status: "Missing" }],
+    });
+
+    renderDetail();
+    await screen.findByRole("button", { name: "取消申請" });
+    fireEvent.click(screen.getByRole("button", { name: "處理下一步" }));
+
+    const advance = screen.getByRole("button", { name: "推進至「待收文件」" });
+    fireEvent.click(advance);
+
+    await waitFor(() =>
+      expect(serverFns.transitionCorporateChangeRequestStatus).toHaveBeenCalledWith({
+        data: { requestId, toStatus: "Documents pending" },
+      }),
+    );
+    expect(toast.success).toHaveBeenCalledWith("已更新申請狀態。");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "下一步操作" })).toBeNull());
+  });
+
+  it("uses one checklist control while the inline next step is open", async () => {
+    let currentRequest: CorporateChangeRequestDetail = {
+      ...baseRequest,
+      status: "Documents pending",
+      checklistItems: [{ ...baseRequest.checklistItems[0], status: "Missing" }],
+    };
+    serverFns.getCorporateChangeRequest.mockImplementation(async () =>
+      structuredClone(currentRequest),
+    );
+    serverFns.updateCorporateChangeChecklistItemStatus.mockImplementation(
+      async ({ data }: { data: { status: "Missing" | "Received" | "Verified" | "Rejected" } }) => {
+        currentRequest = {
+          ...currentRequest,
+          checklistItems: currentRequest.checklistItems.map((item) => ({
+            ...item,
+            status: data.status,
+          })),
+        };
+        return structuredClone(currentRequest);
+      },
+    );
+
+    renderDetail();
+    const mainSelect = await screen.findByRole("combobox", { name: /nr1 form.*狀態/i });
+    fireEvent.click(screen.getByRole("button", { name: "處理下一步" }));
+
+    expect(mainSelect.isConnected).toBe(false);
+    const inlineSelect = screen.getByRole("combobox", {
+      name: "下一步：NR1 註冊辦事處地址變更通知書（NR1 form） 狀態",
+    });
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+    fireEvent.change(inlineSelect, { target: { value: "Received" } });
+    await waitFor(() =>
+      expect(serverFns.updateCorporateChangeChecklistItemStatus).toHaveBeenCalledWith({
+        data: { requestId, itemId: "item-1", status: "Received", note: null },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("combobox", {
+            name: "下一步：NR1 註冊辦事處地址變更通知書（NR1 form） 狀態",
+          }) as HTMLSelectElement
+        ).value,
+      ).toBe("Received"),
+    );
+    expect(screen.getByRole("region", { name: "下一步操作" })).toBeTruthy();
+
+    fireEvent.change(
+      screen.getByRole("combobox", {
+        name: "下一步：NR1 註冊辦事處地址變更通知書（NR1 form） 狀態",
+      }),
+      { target: { value: "Verified" } },
+    );
+    await waitFor(() =>
+      expect(serverFns.updateCorporateChangeChecklistItemStatus).toHaveBeenLastCalledWith({
+        data: { requestId, itemId: "item-1", status: "Verified", note: null },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("region", { name: "下一步操作" })).toBeNull());
   });
 
   it("shows a loading state before the request resolves", () => {

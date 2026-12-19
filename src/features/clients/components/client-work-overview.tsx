@@ -8,9 +8,9 @@ import { listDocumentPage, downloadDocument } from "@/features/documents/server-
 import { SafeDocumentPreview } from "@/features/documents/safe-preview";
 import { documentSafetyOf } from "@/features/documents/safety";
 import type { DocumentSummary } from "@/features/documents/repository";
-import { listCompanyWorkPage } from "../company-work-server-fns";
 import type { CompanyWorkItem } from "../company-work";
 import { clientCaseReturnPath } from "../client-return-context";
+import type { CompanyWorkQuery } from "./company-work-query";
 
 const businessLabels = {
   annual_return: "周年申報",
@@ -34,28 +34,25 @@ function followUp(item: CompanyWorkItem) {
 }
 
 export function ClientWorkOverview({
+  query,
   companyId,
-  actorScope,
   returnTo,
+  kinds,
+  title = "客戶工作總覽",
 }: {
+  query: CompanyWorkQuery;
   companyId: string;
-  actorScope?: unknown;
   returnTo?: string;
+  kinds?: readonly CompanyWorkItem["kind"][];
+  title?: string;
 }) {
-  const query = useInfiniteQuery({
-    queryKey: ["clients", companyId, "company-work", { actorScope }],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) =>
-      listCompanyWorkPage({ data: { companyId, cursor: pageParam, limit: 100 } }),
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
-    retry: false,
-  });
-  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const allItems = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const items = kinds ? allItems.filter((item) => kinds.includes(item.kind)) : allItems;
   const metrics = query.data?.pages[0];
   const next = items.find((item) => item.active);
   return (
-    <section aria-label="客戶工作總覽" className="space-y-3 rounded-lg border bg-card p-4">
-      <h2 className="font-semibold">客戶工作總覽</h2>
+    <section aria-label={title} className="space-y-3 rounded-xl border bg-card p-4 md:p-5">
+      <h2 className="font-display text-lg font-semibold">{title}</h2>
       <p className="text-xs text-muted-foreground">
         只列出你獲授權讀取且已關聯此公司的案件；註冊受理中未關聯公司的案件請在公司註冊頁核對。
       </p>
@@ -72,7 +69,9 @@ export function ClientWorkOverview({
           首要跟進：{businessLabels[next.kind]} · {followUp(next)}
         </p>
       ) : null}
-      {metrics && !query.isError && metrics.total === 0 ? <p>此授權範圍未有已關聯案件。</p> : null}
+      {metrics && !query.isError && items.length === 0 ? (
+        <p>{kinds ? "此分類未有已關聯案件。" : "此授權範圍未有已關聯案件。"}</p>
+      ) : null}
       <div className="divide-y">
         {items.map((item) => (
           <div

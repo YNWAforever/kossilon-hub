@@ -1,6 +1,6 @@
 import { roleLabel } from "@/features/auth/role-labels";
 import { Link } from "@tanstack/react-router";
-import { LogOut } from "lucide-react";
+import { ChevronDown, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import { cn } from "@/lib/utils";
@@ -23,50 +23,73 @@ export function NavList({ pathname, onNavigate }: { pathname: string; onNavigate
   const { session } = useAuth();
   const { dataMode, configured } = useRuntimeCapabilities();
   const hiddenTo = hiddenNavPaths({ dataMode, configured });
+  const groups = navGroupsForRole(session?.role, { hiddenTo });
+
+  const renderItems = (items: ReturnType<typeof navGroupsForRole>[number]["items"]) => (
+    <ul className="space-y-0.5">
+      {items.map((item) => {
+        const active = isNavItemActive(item, pathname);
+        const Icon = item.icon;
+        return (
+          <li key={item.to}>
+            <Link
+              to={item.to as never}
+              activeOptions={item.exact ? { exact: true } : undefined}
+              onClick={onNavigate}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "group flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition",
+                item.nested && "ml-3",
+                active
+                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                  : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+              )}
+            >
+              <Icon
+                className={cn(
+                  "h-4 w-4 shrink-0",
+                  active ? "text-primary" : "text-muted-foreground group-hover:text-foreground",
+                )}
+              />
+              <span>{item.label}</span>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   return (
     <div className="space-y-5">
-      {navGroupsForRole(session?.role, { hiddenTo }).map((group) => (
-        <div key={group.heading}>
-          <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            {group.heading}
+      {groups.map((group) => {
+        const activeInGroup = group.items.some((item) => isNavItemActive(item, pathname));
+        if (group.collapsible) {
+          return (
+            <details
+              key={`${group.heading}:${pathname}`}
+              open={activeInGroup ? true : undefined}
+              className="group"
+            >
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md px-3 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hover:bg-sidebar-accent/40">
+                <span>{group.heading}</span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="ml-auto size-3.5 transition-transform group-open:rotate-180"
+                />
+              </summary>
+              <div className="pt-1">{renderItems(group.items)}</div>
+            </details>
+          );
+        }
+        return (
+          <div key={group.heading}>
+            <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {group.heading}
+            </div>
+            {renderItems(group.items)}
           </div>
-          <ul className="space-y-0.5">
-            {group.items.map((item) => {
-              const active = isNavItemActive(item, pathname);
-              const Icon = item.icon;
-              return (
-                <li key={item.to}>
-                  <Link
-                    to={item.to as never}
-                    // Without this, TanStack marks /whatsapp active on /whatsapp/automation.
-                    activeOptions={item.exact ? { exact: true } : undefined}
-                    onClick={onNavigate}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      // min-h-11 keeps every row at or above the 44px touch target.
-                      "group flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition",
-                      item.nested && "ml-3",
-                      active
-                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                        : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
-                    )}
-                  >
-                    <Icon
-                      className={cn(
-                        "h-4 w-4 shrink-0",
-                        active
-                          ? "text-primary"
-                          : "text-muted-foreground group-hover:text-foreground",
-                      )}
-                    />
-                    <span>{item.label}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

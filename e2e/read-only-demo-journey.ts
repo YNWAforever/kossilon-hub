@@ -42,12 +42,15 @@ export async function assertKeyboardFocus(target: Locator) {
       };
     });
   const focused = await appearance();
-  // Compare the actual same control after a real Tab away; a permanent card
-  // shadow/outline cannot be mistaken for a keyboard-specific indicator.
-  await target.page().keyboard.press("Tab");
+  // Compare the actual same control after a real keyboard step away; a
+  // permanent card shadow/outline cannot be mistaken for a keyboard-specific
+  // indicator. Step backwards first because controls near the end of the page
+  // can send a forward Tab to the browser chrome, where Shift+Tab does not
+  // reliably restore the same sequential-focus starting point.
+  await target.page().keyboard.press("Shift+Tab");
   await expect(target).not.toBeFocused();
   const unfocused = await appearance();
-  await target.page().keyboard.press("Shift+Tab");
+  await target.page().keyboard.press("Tab");
   await expect(target).toBeFocused();
   expect(
     (focused.outlineVisible && focused.outline !== unfocused.outline) ||
@@ -156,6 +159,10 @@ export async function openNavigation(page: Page) {
   }
   const nav = page.getByRole("navigation", { name: "主要導覽", exact: true });
   await expect(nav).toBeVisible();
+  const tools = nav.locator("details").first();
+  if ((await tools.count()) > 0 && !(await tools.evaluate((element) => element.open))) {
+    await tools.locator("summary").click();
+  }
   return nav;
 }
 
@@ -197,8 +204,8 @@ export async function assertReadonlyDelta(page: Page) {
   await expect(blockers).toContainText("Signed NAR1");
   await expect(blockers).toContainText("Updated significant controller register");
   await expect(blockers.getByRole("button", { name: "標記為已收到", exact: true })).toHaveCount(2);
-  expect(await main.locator("button, select").count()).toBeGreaterThan(10);
-  await expect(main.locator("button:enabled, select:enabled")).toHaveCount(0);
+  expect(await main.locator('button:not([role="tab"]), select').count()).toBeGreaterThan(10);
+  await expect(main.locator('button:not([role="tab"]):enabled, select:enabled')).toHaveCount(0);
   await expect(main.getByRole("button", { name: "遞交交件套件", exact: true })).toBeDisabled();
   await expect(main.getByRole("button", { name: "接納回條", exact: true })).toBeDisabled();
   await expect(main.getByRole("button", { name: "加入備註", exact: true })).toBeDisabled();
@@ -206,7 +213,9 @@ export async function assertReadonlyDelta(page: Page) {
   await expect(note).toHaveAttribute("readonly", "");
   await expect(note).toHaveValue("");
   await expect(main.getByText("暫時沒有備註。", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "客戶及時間線", exact: true }).click();
   await expect(main.getByText("Case seeded", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "現在要做", exact: true }).click();
   await expect(main.getByRole("status")).toContainText("唯讀示範。案件狀態只可在正式環境");
   return main.locator("select, textarea").evaluateAll((elements) =>
     elements.map((element) => {

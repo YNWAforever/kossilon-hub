@@ -53,13 +53,13 @@ test("LOCAL R22: keyboard demo boundaries, seeded annual-return reload/return an
       await page.goto("/login?redirect=%2F", { waitUntil: "networkidle" });
       await activate(page, page.getByRole("button", { name: new RegExp(persona.name) }));
       await expect(
-        page.getByRole("heading", { level: 1, name: "總覽", exact: true }),
+        page.getByRole("heading", { level: 1, name: "今日工作", exact: true }),
       ).toBeVisible();
       const nav = await openNavigation(page);
       const account = page.getByRole("button", { name: "登出", exact: true }).locator("..");
       await expect(account.getByText(persona.name, { exact: true })).toBeVisible();
       await expect(account.getByText(persona.label, { exact: true })).toBeVisible();
-      for (const name of ["用戶管理", "設定", "月表匯入"]) {
+      for (const name of ["管理", "設定", "月表匯入"]) {
         await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(
           persona.role === "Admin" ? 1 : 0,
         );
@@ -78,11 +78,14 @@ test("LOCAL R22: keyboard demo boundaries, seeded annual-return reload/return an
         page.getByRole("heading", { level: 1, name: "客戶", exact: true }),
       ).toBeVisible();
       const main = page.getByRole("main");
-      await expect(main.getByRole("region", { name: "示範模式未提供" })).toContainText(
-        "客戶名冊讀取實時公司紀錄，並無示範資料。請登入正式環境使用。",
+      await expect(
+        main.getByText("客戶名冊顯示虛構公司。示範模式不能新增或修改客戶。", { exact: true }),
+      ).toBeVisible();
+      await expect(main.getByRole("link", { name: "開啟", exact: true }).first()).toBeVisible();
+      await expect(main.locator('a[href^="/clients/"]').first()).toHaveAttribute(
+        "href",
+        "/clients/c-crestview",
       );
-      await expect(main.getByRole("table")).toHaveCount(0);
-      await expect(main.locator('a[href^="/clients/"]')).toHaveCount(0);
       await assertReflow(page, initialViewport!.width);
       await page.setViewportSize(REFLOW);
       await assertReflow(page, REFLOW.width);
@@ -108,8 +111,8 @@ test("LOCAL R22: keyboard demo boundaries, seeded annual-return reload/return an
     });
 
     await test.step(`${persona.role}: real fixture board -> detail -> read-only reload -> return`, async () => {
-      // This is DemoUnavailable's existing fallback, NOT a client-record link.
-      await activate(page, page.getByRole("link", { name: "瀏覽周年申報案件", exact: true }));
+      const annualNav = await openNavigation(page);
+      await activate(page, annualNav.getByRole("link", { name: "周年申報", exact: true }));
       await expect(page).toHaveURL(/\/annual-returns$/);
       await expect(
         page.getByRole("heading", { level: 1, name: "周年申報", exact: true }),
@@ -163,7 +166,7 @@ test("LOCAL R22: keyboard demo boundaries, seeded annual-return reload/return an
     await test.step(`${persona.role}: Admin read-only surface or Staff direct-route denial`, async () => {
       if (persona.role === "Admin") {
         const nav = await openNavigation(page);
-        await activate(page, nav.getByRole("link", { name: "用戶管理", exact: true }));
+        await activate(page, nav.getByRole("link", { name: "管理", exact: true }));
         await expect(page).toHaveURL(/\/admin$/);
         await expect(
           page.getByRole("heading", { level: 1, name: "用戶管理", exact: true }),

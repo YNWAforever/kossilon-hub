@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { AuthRole } from "@/features/auth/types";
+
 const auth = vi.hoisted(() => ({ role: "Admin" as AuthRole }));
 const caps = vi.hoisted(() => ({
   dataMode: "demo" as "demo" | "production",
@@ -34,65 +35,71 @@ vi.mock("@tanstack/react-router", () => ({
     </a>
   ),
 }));
-import { navGroups } from "./navigation";
 import { NavList } from "./nav-content";
+
 afterEach(cleanup);
-describe("daily role navigation", () => {
-  it("hides unprovisioned WhatsApp in production without touching the rest", () => {
+
+describe("simplified role navigation", () => {
+  it("shows four primary Admin destinations and keeps all other tools collapsed", () => {
     caps.dataMode = "production";
     caps.configured = {};
     auth.role = "Admin";
-    render(<NavList pathname="/today" />);
+    const view = render(<NavList pathname="/today" />);
 
-    expect(screen.getAllByRole("link")).toHaveLength(15);
+    expect(screen.getByRole("link", { name: "主頁" }).getAttribute("href")).toBe("/today");
+    expect(screen.getByRole("link", { name: "客戶" }).getAttribute("href")).toBe("/clients");
+    expect(screen.getByRole("link", { name: "工作" }).getAttribute("href")).toBe("/work-queue");
+    expect(screen.getByRole("link", { name: "管理" }).getAttribute("href")).toBe("/admin");
     expect(screen.queryByRole("link", { name: /WhatsApp/ })).toBeNull();
-    expect(screen.getByRole("link", { name: "系統運作" })).toBeTruthy();
 
+    const tools = view.container.querySelector("details");
+    expect(tools?.open).toBe(false);
+    expect(tools?.querySelectorAll("a")).toHaveLength(11);
+    fireEvent.click(screen.getByText("管理工具"));
+    expect(tools?.open).toBe(true);
+    expect(screen.getByRole("link", { name: "系統運作" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /WhatsApp/ })).toBeNull();
+  });
+
+  it("opens the tools group automatically when the current route is inside it", () => {
     caps.dataMode = "demo";
     caps.configured = {};
-  });
-  it("retains all seventeen Admin destinations in five business groups", () => {
-    expect(navGroups.map((g) => g.heading)).toEqual([
-      "今日工作",
-      "案件與客戶",
-      "文件與付款",
-      "通訊",
-      "管理",
-    ]);
     auth.role = "Admin";
-    render(<NavList pathname="/today" />);
-    expect(screen.getAllByRole("link")).toHaveLength(17);
-    expect(screen.getByRole("link", { name: "今日工作" }).getAttribute("aria-current")).toBe(
+    const view = render(<NavList pathname="/operations" />);
+    expect(view.container.querySelector("details")?.open).toBe(true);
+    expect(screen.getByRole("link", { name: "系統運作" }).getAttribute("aria-current")).toBe(
       "page",
     );
+    expect(screen.getAllByRole("link")).toHaveLength(17);
   });
+
   it.each(["Staff", "Manager"] as const)(
-    "hides Admin-only links from %s without removing deep routes",
+    "gives %s four primary destinations and hides Admin-only tools",
     (role) => {
       auth.role = role;
       render(<NavList pathname="/operations" />);
-      expect(screen.getAllByRole("link").map((x) => x.getAttribute("href"))).not.toContain(
-        "/admin",
-      );
-      expect(screen.getAllByRole("link").map((x) => x.getAttribute("href"))).not.toContain(
-        "/settings",
-      );
-      expect(screen.queryByRole("link", { name: "用戶管理" })).toBeNull();
+      expect(screen.getByRole("link", { name: "主頁" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "客戶" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "工作" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "文件" })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "管理" })).toBeNull();
       expect(screen.queryByRole("link", { name: "設定" })).toBeNull();
       expect(screen.queryByRole("link", { name: "月表匯入" })).toBeNull();
       expect(screen.queryByRole("link", { name: "試行控制中心" })).toBeNull();
       expect(screen.getByRole("link", { name: "系統運作" })).toBeTruthy();
     },
   );
-  it("retains monthly imports for Admin", () => {
+
+  it("retains monthly imports for Admin inside the management tools", () => {
     auth.role = "Admin";
     render(<NavList pathname="/imports" />);
     expect(screen.getByRole("link", { name: "月表匯入" }).getAttribute("href")).toBe("/imports");
   });
-  it("Client sees only existing document and portal routes", () => {
+
+  it("keeps Client navigation limited to documents and portal", () => {
     auth.role = "Client";
     render(<NavList pathname="/portal" />);
-    expect(screen.getAllByRole("link").map((x) => x.getAttribute("href"))).toEqual([
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
       "/documents",
       "/portal",
     ]);

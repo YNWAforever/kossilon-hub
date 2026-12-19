@@ -105,7 +105,9 @@ test("English demo entry reaches the Crestview filing and client preview", async
     "https://kossilon-hub.vercel.app/en/request-access?intent=pilot",
   );
   await page.getByRole("button", { name: /Amy Chan/ }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "總覽", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "今日工作", exact: true }),
+  ).toBeVisible();
 
   const pilot = page.getByRole("link", { name: "申請試行開通" });
   await expect(pilot).toHaveAttribute(
@@ -138,12 +140,12 @@ test("a restored demo session follows the entry language in each tab", async ({
 }) => {
   await page.goto("/login");
   await page.getByRole("button", { name: /Mei Lam/ }).click();
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page).toHaveURL(/\/today(?:\?|$)/);
   const other = await context.newPage();
   const request = other.getByRole("link", { name: "申請試行開通" });
   for (const prefix of ["/en", ""]) {
     await other.goto(`${prefix}/login`);
-    await expect(other).toHaveURL(/\/dashboard$/);
+    await expect(other).toHaveURL(/\/today(?:\?|$)/);
     await expect(request).toHaveAttribute(
       "href",
       `https://kossilon-hub.vercel.app${prefix}/request-access?intent=pilot`,
@@ -159,13 +161,11 @@ test("English demo sign-in preserves a filing deep link", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Crestview Logistics Limited" })).toBeVisible();
 });
 
-test("a demo identity still enters the fixture dashboard and can sign out", async ({
-  page,
-}, info) => {
+test("a demo identity still enters the action home and can sign out", async ({ page }, info) => {
   await page.goto("/login");
   await page.getByRole("button", { name: /Amy Chan/ }).click();
-  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "總覽", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/today(?:\?|$)/);
+  await expect(page.getByRole("heading", { name: "今日工作", exact: true })).toBeVisible();
 
   // Sign-out lives in the sidebar, which is a drawer on mobile.
   if (info.project.name === "mobile390")

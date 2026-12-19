@@ -1,0 +1,58 @@
+{
+  "candidate": {
+    "sha": "941c2d30012ab4298adaad7198e384c4cf08db40",
+    "frozen": true,
+    "ciConclusion": "success"
+  },
+  "baseline": {
+    "productionSha": "c6066af33729ed5dd2ec880a0cc6c4cae8196ebb",
+    "captured": true
+  },
+  "migrationPlan": {
+    "productionShapeRehearsalPassed": true,
+    "compatibleRollbackVerified": true
+  },
+  "deployment": {
+    "approved": true,
+    "deployedSha": "0c7954b97059db8db8e32b1e4ba3d2bac91b2c51",
+    "attestation": "vercel-git-and-build",
+    "operatingProfileId": "email-first-pilot",
+    "automaticRemindersPaused": true,
+    "clientMessagingPaused": true,
+    "documentIntakeQuarantined": true,
+    "liveCardPaymentsEnabled": false,
+    "shadowChecksPassed": false
+  },
+  "firstFirm": {
+    "authorized": false,
+    "nominatedFirmCount": 0,
+    "manualWorkflowOnly": false,
+    "approvedRecipientsOnly": false,
+    "documentsReleased": false,
+    "liveChargesEnabled": false,
+    "pilotReleaseEvidence": {}
+  },
+  "releaseIdentity": {
+    "sourceSha": "941c2d30012ab4298adaad7198e384c4cf08db40",
+    "sourceTree": "348b779be11437c9ea047616693720b6e725f595",
+    "tag": "pilot-rc-2026-12-18",
+    "tagCommit": "40aec26c98071fc0debc8fe4697a124f39ba304d",
+    "tagTree": "e24dbd88f25d28f839ce2762fdbfbd18adde5b7b",
+    "mergeCommit": "0c7954b97059db8db8e32b1e4ba3d2bac91b2c51",
+    "mergeTree": "e24dbd88f25d28f839ce2762fdbfbd18adde5b7b",
+    "mergeParents": [
+      "c6066af33729ed5dd2ec880a0cc6c4cae8196ebb",
+      "40aec26c98071fc0debc8fe4697a124f39ba304d"
+    ],
+    "changedPathsSinceSource": [
+      "docs/releases/2026-12-18-controlled-pilot-readiness.json",
+      "docs/releases/2026-12-18-h4d-protected-rehearsal.json",
+      "docs/releases/2026-12-18-h4e-operator-approval-packet.md",
+      "docs/releases/2026-12-18-h4e-release-candidate.json",
+      "docs/runbooks/controlled-pilot-release.md",
+      "docs/runbooks/production-shadow-opening.md"
+    ],
+    "mergeCiConclusion": "success",
+    "postDeploySmokeConclusion": "success"
+  }
+}

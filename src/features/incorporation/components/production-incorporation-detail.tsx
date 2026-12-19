@@ -15,25 +15,30 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { StatusPill } from "@/components/status-pill";
 import type { StatusTone } from "@/lib/status";
+import {
+  CaseInlineActionPanel,
+  CaseMetaItem,
+  CaseNextActionToggle,
+  CaseWorkspaceShell,
+} from "@/features/workspace/case-workspace";
 import {
   completeIncorporationCase,
   getIncorporationCase,
   updateIncorporationCaseStatus,
   updateIncorporationChecklistItem,
 } from "../server-fns";
-import { INCORPORATION_STATUSES } from "../types";
 import type {
   ChecklistItemStatus,
-  IncorporationStatus,
   IncorporationChecklistItem,
+  IncorporationStatus,
   IncorporationCase,
 } from "../types";
 import { CHECKLIST_ITEM_STATUS_LABELS, INCORPORATION_STATUS_LABELS } from "../labels";
+import { buildIncorporationGuidance } from "../presentation";
 
 const statusTone: Record<ChecklistItemStatus, StatusTone> = {
   Missing: "neutral",
@@ -42,14 +47,23 @@ const statusTone: Record<ChecklistItemStatus, StatusTone> = {
   Rejected: "red",
 };
 
-function nextStatus(current: IncorporationStatus): IncorporationStatus | null {
-  const index = INCORPORATION_STATUSES.indexOf(current);
-  return index >= 0 && index < INCORPORATION_STATUSES.length - 1
-    ? INCORPORATION_STATUSES[index + 1]
-    : null;
+const REGISTRY_NUMBERS_ERROR = "必須填寫 CR 號碼及 BR 號碼。";
+
+function incorporationStatusTone(status: IncorporationStatus): StatusTone {
+  if (status === "Completed") return "green";
+  if (status === "Filed with Registrar") return "blue";
+  return status === "Ready to file" ? "blue" : "yellow";
 }
 
-const REGISTRY_NUMBERS_ERROR = "必須填寫 CR 號碼及 BR 號碼。";
+function BackLink({ href }: { href: string }) {
+  return (
+    <div className="px-4 pt-4 md:px-6 md:pt-6">
+      <Button asChild variant="outline" className="min-h-11">
+        <a href={href}>返回工作列表</a>
+      </Button>
+    </div>
+  );
+}
 
 function ChecklistStatusControl({
   item,
@@ -174,17 +188,16 @@ export function ProductionIncorporationDetail({
   caseId: string;
   returnTo?: string;
 }) {
-  // A malformed link can never name a case; asking the server only fails its
-  // schema validation, which used to read as a temporary outage.
-  if (parseEntityId(caseId) === null) return <IncorporationNotFound />;
-  return (
-    <>
-      <Button asChild>
-        <a href={caseReturnPath(returnTo ?? "/incorporation")}>返回工作列表</a>
-      </Button>
-      <IncorporationDetail caseId={caseId} />
-    </>
-  );
+  const backHref = caseReturnPath(returnTo ?? "/incorporation");
+  if (parseEntityId(caseId) === null) {
+    return (
+      <>
+        <BackLink href={backHref} />
+        <IncorporationNotFound />
+      </>
+    );
+  }
+  return <IncorporationDetail caseId={caseId} backHref={backHref} />;
 }
 
 function IncorporationNotFound() {
@@ -196,9 +209,11 @@ function IncorporationNotFound() {
   );
 }
 
-function IncorporationDetail({ caseId }: { caseId: string }) {
+function IncorporationDetail({ caseId, backHref }: { caseId: string; backHref: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [activeSection, setActiveSection] = useState("work");
+  const [nextActionOpen, setNextActionOpen] = useState(false);
   const [completionForm, setCompletionForm] = useState({
     crNumber: "",
     brNumber: "",
@@ -223,7 +238,10 @@ function IncorporationDetail({ caseId }: { caseId: string }) {
   const advanceStatus = useMutation({
     mutationFn: (status: IncorporationStatus) =>
       updateIncorporationCaseStatus({ data: { caseId, status } }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setNextActionOpen(false);
+      invalidate();
+    },
     onError: () => toast.error("未能更新案件狀態，請再試一次。"),
   });
 
@@ -232,12 +250,11 @@ function IncorporationDetail({ caseId }: { caseId: string }) {
       completeIncorporationCase({
         data: {
           caseId,
-          crNumber: completionForm.crNumber,
-          brNumber: completionForm.brNumber,
-          incorporationDate: completionForm.incorporationDate,
+          ...completionForm,
         },
       }),
     onSuccess: (result) => {
+      setNextActionOpen(false);
       toast.success("公司註冊已完成，已建立公司紀錄。");
       invalidate();
       if (result.companyId) {
@@ -252,28 +269,55 @@ function IncorporationDetail({ caseId }: { caseId: string }) {
   });
 
   if (caseQuery.isPending) {
-    return <LoadingRows label="載入案件中" rows={6} className="p-6" />;
+    return (
+      <>
+        <BackLink href={backHref} />
+        <main className="flex-1 p-6">
+          <LoadingRows label="載入案件中" rows={6} />
+        </main>
+      </>
+    );
   }
 
   if (caseQuery.isError) {
     return (
-      <RecordUnavailable
-        title="案件無法載入"
-        message="案件資料暫時無法載入，請稍後再試。"
-        back={<Link to="/incorporation">返回公司註冊</Link>}
-        onRetry={() => void caseQuery.refetch()}
-      />
+      <>
+        <BackLink href={backHref} />
+        <RecordUnavailable
+          title="案件無法載入"
+          message="案件資料暫時無法載入，請稍後再試。"
+          back={<Link to="/incorporation">返回公司註冊</Link>}
+          onRetry={() => void caseQuery.refetch()}
+        />
+      </>
     );
   }
 
   const incorporationCase = caseQuery.data;
 
-  if (!incorporationCase) return <IncorporationNotFound />;
+  if (!incorporationCase) {
+    return (
+      <>
+        <BackLink href={backHref} />
+        <IncorporationNotFound />
+      </>
+    );
+  }
 
-  const upcoming = nextStatus(incorporationCase.status);
+  const guidance = buildIncorporationGuidance(incorporationCase);
+  const requiredItems = incorporationCase.checklist.filter((item) => item.required);
+  const verifiedRequired = requiredItems.filter((item) => item.status === "Verified").length;
   const checklistNames = incorporationCase.checklist.map((item) =>
     checklistItemText(item.itemLabel),
   );
+  const displayNames = checklistNames.map((name, index) =>
+    checklistNames.filter((candidate) => candidate === name).length > 1
+      ? `${name}（清單第 ${index + 1} 項）`
+      : name,
+  );
+  const displayName = (item: IncorporationChecklistItem) =>
+    displayNames[incorporationCase.checklist.findIndex((candidate) => candidate.id === item.id)] ??
+    checklistItemText(item.itemLabel);
 
   function checklistSaved(saved: IncorporationChecklistItem) {
     queryClient.setQueryData<IncorporationCase>(
@@ -287,186 +331,267 @@ function IncorporationDetail({ caseId }: { caseId: string }) {
     invalidate();
   }
 
-  return (
-    <main className="flex-1 space-y-6 p-4 md:p-6">
-      <PageHeader
-        eyebrow="案件與客戶"
-        title={incorporationCase.proposedCompanyNameEn}
-        subtitle={`目標完成日期 ${formatDate(incorporationCase.targetCompletionDate)}`}
-      />
+  const nextActionActionable = guidance.kind !== "none";
+  const nextActionVisible = nextActionOpen && nextActionActionable;
+  const inlineChecklistActive = nextActionVisible && guidance.kind === "checklist";
 
-      <section className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-3">
-        <div>
-          <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            狀態
-          </p>
-          <div className="mt-1 flex items-center gap-2">
-            <StatusPill tone={incorporationCase.status === "Completed" ? "green" : "yellow"}>
-              {INCORPORATION_STATUS_LABELS[incorporationCase.status]}
-            </StatusPill>
-            {upcoming ? (
-              <Button
-                size="sm"
-                className="h-auto whitespace-normal py-2"
-                onClick={() => advanceStatus.mutate(upcoming)}
-                disabled={advanceStatus.isPending}
-              >
-                推進至「{INCORPORATION_STATUS_LABELS[upcoming]}」
-              </Button>
-            ) : null}
-          </div>
-        </div>
-        <div>
-          <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            負責同事／團隊
-          </p>
-          <p className="mt-1 text-sm">
-            {incorporationCase.ownerName} · {incorporationCase.teamName}
-          </p>
-        </div>
-        <div>
-          <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            註冊辦事處
-          </p>
-          <p className="mt-1 text-sm">{incorporationCase.proposedRegisteredOffice}</p>
-        </div>
-      </section>
-
-      <section className="rounded-lg border bg-card p-4">
-        <h2 className="mb-3 text-sm font-semibold">清單</h2>
-        <div className="divide-y">
-          {incorporationCase.checklist.length === 0 ? (
-            <p className="text-sm text-muted-foreground">此案件暫未有清單項目。</p>
-          ) : null}
-          {incorporationCase.checklist.map((item, index) => (
-            <div
-              key={`${caseId}:${item.id}`}
-              className="flex items-center justify-between gap-3 py-3"
-            >
-              <ChecklistItemLabel label={item.itemLabel} className="truncate text-sm" />
-              <div className="flex shrink-0 items-center gap-2">
-                <StatusPill tone={statusTone[item.status]}>
-                  {CHECKLIST_ITEM_STATUS_LABELS[item.status]}
-                </StatusPill>
+  const checklistSection = (
+    <section className="rounded-xl border bg-card p-4 md:p-5" aria-label="公司註冊文件">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-display text-lg font-semibold">所需文件</h2>
+        <span className="text-sm text-muted-foreground">
+          已核對 {verifiedRequired}/{requiredItems.length}
+        </span>
+      </div>
+      <div className="divide-y">
+        {incorporationCase.checklist.length === 0 ? (
+          <p className="text-sm text-muted-foreground">此案件暫未有清單項目。</p>
+        ) : null}
+        {incorporationCase.checklist.map((item, index) => (
+          <div
+            key={`${caseId}:${item.id}`}
+            className="flex items-center justify-between gap-3 py-3"
+          >
+            <ChecklistItemLabel label={item.itemLabel} className="truncate text-sm" />
+            <div className="flex shrink-0 items-center gap-2">
+              <StatusPill tone={statusTone[item.status]}>
+                {CHECKLIST_ITEM_STATUS_LABELS[item.status]}
+              </StatusPill>
+              {inlineChecklistActive ? null : (
                 <ChecklistStatusControl
                   item={item}
                   onSaved={checklistSaved}
-                  name={
-                    checklistNames.filter((name) => name === checklistNames[index]).length > 1
-                      ? `${checklistNames[index]}（清單第 ${index + 1} 項）`
-                      : checklistNames[index]
-                  }
+                  name={displayNames[index] ?? checklistNames[index] ?? item.itemLabel}
                 />
-              </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+
+  const detailsSection = (
+    <section className="rounded-xl border bg-card p-4 md:p-5" aria-label="公司註冊資料">
+      <h2 className="font-display text-lg font-semibold">公司註冊資料</h2>
+      <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+        {[
+          ["建議中文名稱", incorporationCase.proposedCompanyNameZh ?? "未提供"],
+          ["註冊辦事處", incorporationCase.proposedRegisteredOffice],
+          ["公司秘書", incorporationCase.proposedCompanySecretary],
+          ["註冊資本", `HKD ${incorporationCase.registeredCapital.toLocaleString("en-US")}`],
+          ["業務性質", incorporationCase.businessNature],
+          ["開立日期", formatDate(incorporationCase.createdAt)],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-lg bg-muted/35 px-3 py-2.5">
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="mt-1 break-words font-medium text-foreground">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+
+  const completionPanel = (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!completionForm.crNumber.trim() || !completionForm.brNumber.trim()) {
+          setCompletionError(REGISTRY_NUMBERS_ERROR);
+          return;
+        }
+        if (!isValidCrNumber(completionForm.crNumber)) {
+          setCompletionError(CR_NUMBER_MESSAGE);
+          return;
+        }
+        if (!isValidBrNumber(completionForm.brNumber)) {
+          setCompletionError(BR_NUMBER_MESSAGE);
+          return;
+        }
+        setCompletionError(null);
+        complete.mutate();
+      }}
+      className="grid grid-cols-1 gap-4 md:grid-cols-3"
+    >
+      <div>
+        <label
+          className="text-[10px] uppercase tracking-wider text-muted-foreground"
+          htmlFor="complete-cr"
+        >
+          CR 號碼
+        </label>
+        <Input
+          id="complete-cr"
+          aria-invalid={crInvalid}
+          aria-describedby={crInvalid ? "complete-error" : undefined}
+          size="sm"
+          className="w-full"
+          value={completionForm.crNumber}
+          onChange={(event) =>
+            setCompletionForm((current) => ({ ...current, crNumber: event.target.value }))
+          }
+          required
+        />
+      </div>
+      <div>
+        <label
+          className="text-[10px] uppercase tracking-wider text-muted-foreground"
+          htmlFor="complete-br"
+        >
+          BR 號碼
+        </label>
+        <Input
+          id="complete-br"
+          aria-invalid={brInvalid}
+          aria-describedby={brInvalid ? "complete-error" : undefined}
+          size="sm"
+          className="w-full"
+          value={completionForm.brNumber}
+          onChange={(event) =>
+            setCompletionForm((current) => ({ ...current, brNumber: event.target.value }))
+          }
+          required
+        />
+      </div>
+      <div>
+        <label
+          className="text-[10px] uppercase tracking-wider text-muted-foreground"
+          htmlFor="complete-incorporation-date"
+        >
+          成立日期
+        </label>
+        <Input
+          id="complete-incorporation-date"
+          type="date"
+          size="sm"
+          className="w-full"
+          value={completionForm.incorporationDate}
+          onChange={(event) =>
+            setCompletionForm((current) => ({
+              ...current,
+              incorporationDate: event.target.value,
+            }))
+          }
+          required
+        />
+      </div>
+      {completionError ? (
+        <p id="complete-error" role="alert" className="text-xs text-destructive md:col-span-3">
+          {completionError}
+        </p>
+      ) : null}
+      <div className="md:col-span-3">
+        <Button variant="primary" size="sm" type="submit" disabled={complete.isPending}>
+          {complete.isPending ? "處理中…" : "完成受理"}
+        </Button>
+      </div>
+    </form>
+  );
+
+  const actionPanel = nextActionVisible ? (
+    <CaseInlineActionPanel
+      title={guidance.title}
+      description={guidance.description}
+      onClose={() => setNextActionOpen(false)}
+    >
+      {guidance.kind === "checklist" ? (
+        <div className="divide-y rounded-lg border">
+          {guidance.pendingRequired.map((item) => (
+            <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+              <ChecklistItemLabel label={item.itemLabel} className="min-w-0 text-sm" />
+              <ChecklistStatusControl
+                item={item}
+                name={`下一步：${displayName(item)}`}
+                onSaved={(saved) => {
+                  checklistSaved(saved);
+                  const stillPending =
+                    (saved.required && saved.status !== "Verified") ||
+                    incorporationCase.checklist.some(
+                      (candidate) =>
+                        candidate.required &&
+                        candidate.id !== saved.id &&
+                        candidate.status !== "Verified",
+                    );
+                  if (!stillPending) setNextActionOpen(false);
+                }}
+              />
             </div>
           ))}
         </div>
-      </section>
-
-      {incorporationCase.status === "Filed with Registrar" ? (
-        <section className="rounded-lg border bg-card p-4">
-          <h2 className="mb-3 text-sm font-semibold">完成受理</h2>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-
-              if (!completionForm.crNumber.trim() || !completionForm.brNumber.trim()) {
-                setCompletionError(REGISTRY_NUMBERS_ERROR);
-                return;
-              }
-              if (!isValidCrNumber(completionForm.crNumber)) {
-                setCompletionError(CR_NUMBER_MESSAGE);
-                return;
-              }
-              if (!isValidBrNumber(completionForm.brNumber)) {
-                setCompletionError(BR_NUMBER_MESSAGE);
-                return;
-              }
-
-              setCompletionError(null);
-              complete.mutate();
-            }}
-            className="grid grid-cols-1 gap-4 md:grid-cols-3"
+      ) : guidance.kind === "advance" && guidance.upcoming ? (
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">
+            確認後會將案件狀態更新至「{INCORPORATION_STATUS_LABELS[guidance.upcoming]}」。
+          </p>
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-11"
+            disabled={advanceStatus.isPending}
+            onClick={() => advanceStatus.mutate(guidance.upcoming!)}
           >
-            <div>
-              <label
-                className="text-[10px] uppercase tracking-wider text-muted-foreground"
-                htmlFor="complete-cr"
-              >
-                CR 號碼
-              </label>
-              <Input
-                id="complete-cr"
-                aria-invalid={crInvalid}
-                aria-describedby={crInvalid ? "complete-error" : undefined}
-                size="sm"
-                className="w-full"
-                value={completionForm.crNumber}
-                onChange={(event) =>
-                  setCompletionForm((current) => ({ ...current, crNumber: event.target.value }))
-                }
-                required
-              />
-            </div>
-            <div>
-              <label
-                className="text-[10px] uppercase tracking-wider text-muted-foreground"
-                htmlFor="complete-br"
-              >
-                BR 號碼
-              </label>
-              <Input
-                id="complete-br"
-                aria-invalid={brInvalid}
-                aria-describedby={brInvalid ? "complete-error" : undefined}
-                size="sm"
-                className="w-full"
-                value={completionForm.brNumber}
-                onChange={(event) =>
-                  setCompletionForm((current) => ({ ...current, brNumber: event.target.value }))
-                }
-                required
-              />
-            </div>
-            <div>
-              <label
-                className="text-[10px] uppercase tracking-wider text-muted-foreground"
-                htmlFor="complete-incorporation-date"
-              >
-                成立日期
-              </label>
-              <Input
-                id="complete-incorporation-date"
-                type="date"
-                size="sm"
-                className="w-full"
-                value={completionForm.incorporationDate}
-                onChange={(event) =>
-                  setCompletionForm((current) => ({
-                    ...current,
-                    incorporationDate: event.target.value,
-                  }))
-                }
-                required
-              />
-            </div>
-            {completionError && (
-              <p
-                id="complete-error"
-                role="alert"
-                className="text-xs text-destructive md:col-span-3"
-              >
-                {completionError}
-              </p>
-            )}
-            <div className="md:col-span-3">
-              <Button variant="primary" size="sm" type="submit" disabled={complete.isPending}>
-                {complete.isPending ? "處理中…" : "完成受理"}
-              </Button>
-            </div>
-          </form>
-        </section>
-      ) : null}
-    </main>
+            {advanceStatus.isPending
+              ? "處理中…"
+              : `推進至「${INCORPORATION_STATUS_LABELS[guidance.upcoming]}」`}
+          </Button>
+          {advanceStatus.isError ? (
+            <p role="alert" className="text-sm text-destructive">
+              未能更新案件狀態，請再試一次。
+            </p>
+          ) : null}
+        </div>
+      ) : guidance.kind === "complete" ? (
+        completionPanel
+      ) : (
+        <p className="text-sm text-muted-foreground">{guidance.description}</p>
+      )}
+    </CaseInlineActionPanel>
+  ) : undefined;
+
+  return (
+    <CaseWorkspaceShell
+      key={caseId}
+      eyebrow="案件與客戶"
+      title={incorporationCase.proposedCompanyNameEn}
+      subtitle={incorporationCase.proposedCompanyNameZh ?? undefined}
+      backHref={backHref}
+      meta={
+        <>
+          <CaseMetaItem label="狀態">
+            <StatusPill tone={incorporationStatusTone(incorporationCase.status)}>
+              {INCORPORATION_STATUS_LABELS[incorporationCase.status]}
+            </StatusPill>
+          </CaseMetaItem>
+          <CaseMetaItem label="負責同事">
+            {incorporationCase.ownerName} · {incorporationCase.teamName}
+          </CaseMetaItem>
+          <CaseMetaItem label="目標完成日">
+            {formatDate(incorporationCase.targetCompletionDate)}
+          </CaseMetaItem>
+          <CaseMetaItem label="註冊辦事處">
+            {incorporationCase.proposedRegisteredOffice}
+          </CaseMetaItem>
+        </>
+      }
+      steps={guidance.steps}
+      nextStep={{
+        title: guidance.title,
+        description: guidance.description,
+        action:
+          guidance.kind === "none" ? undefined : (
+            <CaseNextActionToggle
+              open={nextActionVisible}
+              onToggle={() => setNextActionOpen(nextActionVisible ? false : true)}
+            />
+          ),
+        actionPanel,
+      }}
+      activeSection={activeSection}
+      onActiveSectionChange={setActiveSection}
+      sections={[
+        { key: "work", label: "現在要做", content: checklistSection },
+        { key: "details", label: "案件資料", content: detailsSection },
+      ]}
+    />
   );
 }

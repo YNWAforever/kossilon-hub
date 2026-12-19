@@ -10,7 +10,7 @@ import {
   useRouterState,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -20,6 +20,9 @@ import { PRODUCT_DESCRIPTION_ZH, PRODUCT_NAME, PRODUCT_TAGLINE_ZH } from "@/lib/
 import { DemoBanner } from "@/components/demo-banner";
 import { AppSidebar } from "@/components/app-sidebar";
 import { AppMobileNav } from "@/components/app-mobile-nav";
+import { QuickSearchDialog } from "@/features/quick-search/quick-search-dialog";
+import { QuickSearchLauncherContext } from "@/features/quick-search/quick-search-launcher";
+import { clearQuickSearchRecents } from "@/features/quick-search/recents";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import {
@@ -263,6 +266,40 @@ function ProtectedAppShell() {
   const redirectPath = useRouterState({
     select: (state) => `${state.location.pathname}${state.location.searchStr}`,
   });
+  const locationKey = useRouterState({
+    select: (state) => `${state.location.pathname}${state.location.searchStr}`,
+  });
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const previousSessionId = useRef<string | null>(null);
+  const canUseQuickSearch = Boolean(session && session.role !== "Client");
+
+  useEffect(() => {
+    const currentId = session?.id ?? null;
+    if (!currentId) {
+      if (previousSessionId.current) clearQuickSearchRecents(previousSessionId.current);
+      previousSessionId.current = null;
+      return;
+    }
+    previousSessionId.current = currentId;
+  }, [session?.id]);
+
+  useEffect(() => {
+    setQuickSearchOpen(false);
+  }, [locationKey]);
+
+  useEffect(() => {
+    if (!canUseQuickSearch) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey) return;
+      if (event.shiftKey) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setQuickSearchOpen(true);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [canUseQuickSearch]);
 
   useEffect(() => {
     if (!isHydrated || session) return;
@@ -302,28 +339,35 @@ function ProtectedAppShell() {
   }
 
   return (
-    <div
-      key={JSON.stringify([session.id, session.role, session.team])}
-      className="flex min-h-screen w-full flex-col bg-background"
+    <QuickSearchLauncherContext.Provider
+      value={canUseQuickSearch ? () => setQuickSearchOpen(true) : null}
     >
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow focus:outline-none focus:ring-2 focus:ring-ring"
+      <div
+        key={JSON.stringify([session.id, session.role, session.team])}
+        className="flex min-h-screen w-full flex-col bg-background"
       >
-        跳至主要內容
-      </a>
-      {dataMode === "demo" && <DemoBanner />}
-      <div className="flex min-h-0 w-full flex-1">
-        <AppSidebar />
-        <div
-          id="main-content"
-          tabIndex={-1}
-          className="flex min-w-0 flex-1 flex-col focus:outline-none"
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow focus:outline-none focus:ring-2 focus:ring-ring"
         >
-          <AppMobileNav />
-          <Outlet />
+          跳至主要內容
+        </a>
+        {dataMode === "demo" && <DemoBanner />}
+        <div className="flex min-h-0 w-full flex-1">
+          <AppSidebar />
+          <div
+            id="main-content"
+            tabIndex={-1}
+            className="flex min-w-0 flex-1 flex-col focus:outline-none"
+          >
+            <AppMobileNav />
+            <Outlet />
+          </div>
         </div>
+        {canUseQuickSearch && quickSearchOpen ? (
+          <QuickSearchDialog open onOpenChange={setQuickSearchOpen} dataMode={dataMode} />
+        ) : null}
       </div>
-    </div>
+    </QuickSearchLauncherContext.Provider>
   );
 }

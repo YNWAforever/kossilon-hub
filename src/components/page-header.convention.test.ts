@@ -72,6 +72,8 @@ describe("page header convention", () => {
       "routes/corporate-changes.tsx",
       // A pass-through to ProductionCorporateChangeDetail / DemoCorporateChangeNotice, same reason.
       "routes/corporate-changes.$id.tsx",
+      // Renders PageHeader inside the shared ActionHome workspace shell.
+      "routes/today.tsx",
     ]);
 
     const missing = routeSources

@@ -223,9 +223,7 @@ describe("LoginPage", () => {
     });
     try {
       render(<LoginPage locale="en" />);
-      await waitFor(() =>
-        expect(navigate).toHaveBeenCalledWith({ href: "/dashboard", replace: true }),
-      );
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith({ href: "/today", replace: true }));
       expect(localeAtRedirect).toBe("en");
       expect(loginDemo).not.toHaveBeenCalled();
     } finally {
@@ -234,7 +232,7 @@ describe("LoginPage", () => {
     }
   });
 
-  it("lands demo staff on the populated dashboard instead of the empty 今日工作", async () => {
+  it("lands demo staff on the simplified today action home", async () => {
     const originalHref = window.location.href;
     history.replaceState(null, "", "/login");
     window.sessionStorage.clear();
@@ -250,9 +248,7 @@ describe("LoginPage", () => {
     };
     try {
       render(<LoginPage />);
-      await waitFor(() =>
-        expect(navigate).toHaveBeenCalledWith({ href: "/dashboard", replace: true }),
-      );
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith({ href: "/today", replace: true }));
     } finally {
       vi.unstubAllEnvs();
       history.replaceState(null, "", originalHref);

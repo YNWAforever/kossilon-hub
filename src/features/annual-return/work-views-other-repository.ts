@@ -6,6 +6,7 @@ import type { OtherWorkSource } from "./work-views-other";
 type Row = {
   business: OtherWorkSource["business"];
   id: string;
+  company_id: string | null;
   company_name: string;
   owner_id: string | null;
   owner_name: string | null;
@@ -28,7 +29,7 @@ export function createOtherWorkReadRepository(client: SqlClient): OtherWorkPageR
       return operationalRead(client, async (sql) => {
         const rows = await sql<Row[]>`
           with sources as (
-            select 'incorporation'::text business, ic.id,
+            select 'incorporation'::text business, ic.id, ic.company_id,
               coalesce(nullif(ic.proposed_company_name_zh,''),ic.proposed_company_name_en) company_name,
               ic.proposed_company_name_en||' '||coalesce(ic.proposed_company_name_zh,'') search_name,
               ic.owner_id, owner.name owner_name, null::uuid reviewer_id, null::text reviewer_name,
@@ -46,7 +47,7 @@ export function createOtherWorkReadRepository(client: SqlClient): OtherWorkPageR
             where (${input.incorporationScope.kind === "all"} or ic.team_id=${input.incorporationScope.teamId ?? null}::uuid)
               and ic.status<>'Completed' and ic.completed_at is null
             union all
-            select 'corporate_change',r.id,c.company_name,c.company_name,
+            select 'corporate_change',r.id,c.id company_id,c.company_name,c.company_name,
               r.owner_id,owner.name,w.reviewer_id,w.reviewer_name,
               to_char(w.sla_due_at at time zone 'Asia/Hong_Kong','YYYY-MM-DD'),r.status,
               greatest(r.updated_at,ci.updated_at,w.updated_at),ci.required_count,ci.missing_labels,ci.received_count,ci.rejected_count
@@ -92,6 +93,7 @@ export function createOtherWorkReadRepository(client: SqlClient): OtherWorkPageR
         return rows.map((r) => ({
           business: r.business,
           id: r.id,
+          companyId: r.company_id,
           companyName: r.company_name,
           ownerId: r.owner_id,
           ownerName: r.owner_name,

@@ -67,11 +67,13 @@ test.describe("entry accessibility", () => {
 async function demoLogin(page: Page) {
   await page.goto("/login");
   await page.getByRole("button", { name: /Amy Chan/ }).click();
-  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/);
+  await expect(page).toHaveURL(/\/today(?:\?|$)/);
 }
 
 const appShellPages = [
+  ["today", "/today"],
   ["dashboard", "/dashboard"],
+  ["company workspace", "/clients/c-crestview"],
   ["work queue", "/work-queue"],
   ["documents", "/documents"],
   ["portal", "/portal"],

@@ -8,10 +8,21 @@ export type AssignmentOption = {
   active: boolean;
   workload: number;
 };
+/**
+ * Handoff exceptions a person still has to review. `awaitingManual` is
+ * deliberately absent: a prepared package waiting for transmission is not a
+ * receipt exception (see `summarizeExceptions` in annual-return/handoff.ts).
+ */
+export type CaseReceiptExceptions = {
+  unreconciled: number;
+  rejected: number;
+  unknown: number;
+};
 export type CaseBusinessContext = {
   filingDueDate: string;
   sourceVersion: string | null;
   blockers: ReadinessBlocker[];
+  receiptExceptions?: CaseReceiptExceptions | null;
 };
 export function activeAssignmentOptions<T extends AssignmentOption>(options: readonly T[]): T[] {
   return options.filter((o) => o.active);
@@ -51,5 +62,12 @@ export function caseBusinessContext(
     filingDueDate: case_.filingDueDate,
     sourceVersion: case_.readiness.sourceVersion,
     blockers,
+    receiptExceptions: case_.handoffExceptions
+      ? {
+          unreconciled: case_.handoffExceptions.unreconciled,
+          rejected: case_.handoffExceptions.rejected,
+          unknown: case_.handoffExceptions.unknown,
+        }
+      : null,
   };
 }

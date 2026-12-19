@@ -131,6 +131,7 @@ describe("production client detail", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
   });
 
   it("renders the company overview once the query resolves", async () => {
@@ -146,6 +147,15 @@ describe("production client detail", () => {
     const returnTo = "/clients?q=Acme&status=active&cursor=preserved";
     renderDetail(returnTo);
     expect((await screen.findByRole("link", { name: "返回客戶清單" })).getAttribute("href")).toBe(
+      returnTo,
+    );
+  });
+
+  it("returns to the exact Today action-home view from a company link", async () => {
+    serverFns.getClient.mockResolvedValue(makeClient());
+    const returnTo = "/today?view=chaseToday&q=Acme";
+    renderDetail(returnTo);
+    expect((await screen.findByRole("link", { name: "返回今日工作" })).getAttribute("href")).toBe(
       returnTo,
     );
   });
@@ -274,6 +284,8 @@ describe("production client detail", () => {
     );
     renderDetail();
 
+    expect(await screen.findByText("Acme Company Limited")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "歷史" }));
     expect(await screen.findByText("申報年度 2026")).toBeTruthy();
     expect(screen.getByRole("link", { name: "開啟案件" })).toBeTruthy();
   });
@@ -413,9 +425,11 @@ describe("production client detail", () => {
     });
     renderDetail();
     await screen.findByText("Acme Company Limited");
+    fireEvent.click(screen.getByRole("tab", { name: "周年申報" }));
     expect(await screen.findByText("未完成案件：2")).toBeTruthy();
     expect(screen.getByRole("link", { name: "開啟周年申報案件 2026" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "開啟公司註冊案件 Acme intake" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "公司變更" }));
+    expect(await screen.findByRole("link", { name: "開啟公司註冊案件 Acme intake" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "開啟公司變更案件 name_change" })).toBeTruthy();
   });
 
@@ -446,6 +460,8 @@ describe("production client detail", () => {
       nextCursor: null,
     });
     renderDetail();
+    await screen.findByText("Acme Company Limited");
+    fireEvent.click(screen.getByRole("tab", { name: "文件" }));
     expect(await screen.findByRole("button", { name: "預覽 safe-proof.pdf" })).toBeTruthy();
     expect(screen.getByText("legacy.pdf")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "預覽 legacy.pdf" })).toBeNull();
@@ -480,6 +496,8 @@ describe("production client detail", () => {
       )
       .mockResolvedValueOnce(new Response(null, { status: 409 }));
     renderDetail();
+    await screen.findByText("Acme Company Limited");
+    fireEvent.click(screen.getByRole("tab", { name: "文件" }));
     fireEvent.click(await screen.findByRole("button", { name: "預覽 safe-proof.pdf" }));
     expect(await screen.findByTitle("文件預覽 safe-proof.pdf")).toBeTruthy();
     expect(serverFns.download).toHaveBeenCalledWith({
@@ -498,9 +516,70 @@ describe("production client detail", () => {
     serverFns.companyWork.mockRejectedValue(new Error("synthetic unavailable"));
     serverFns.documents.mockRejectedValue(new Error("synthetic unavailable"));
     renderDetail();
+    await screen.findByText("Acme Company Limited");
+    fireEvent.click(screen.getByRole("tab", { name: "周年申報" }));
     expect(await screen.findByText(/案件讀取失敗/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "文件" }));
     expect(await screen.findByText(/文件讀取失敗/)).toBeTruthy();
     expect(screen.queryByText("此授權範圍未有已關聯案件。")).toBeNull();
     expect(screen.queryByText("此授權範圍未有文件紀錄。")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "付款" }));
+    expect(await screen.findByText(/付款案件未能載入/)).toBeTruthy();
+  });
+
+  it.each(["contacts", "service-subscriptions"])(
+    "reveals the #%s arrival target after the client read resolves",
+    async (targetId) => {
+      const scrollIntoView = vi.fn();
+      const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+      Object.defineProperty(Element.prototype, "scrollIntoView", {
+        configurable: true,
+        value: scrollIntoView,
+      });
+      try {
+        serverFns.getClient.mockResolvedValue(makeClient());
+        window.history.replaceState(null, "", `/clients/${clientId}#${targetId}`);
+        renderDetail();
+        await screen.findByText("Acme Company Limited");
+        await waitFor(() => expect(document.getElementById(targetId)).toBeTruthy());
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+        expect(screen.getByRole("tab", { name: "概覽" }).getAttribute("aria-selected")).toBe(
+          "true",
+        );
+      } finally {
+        if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+        else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      }
+    },
+  );
+
+  it("resets the selected company workspace section when navigating to another company id", async () => {
+    const secondId = "99999999-9999-4999-8999-999999999999";
+    serverFns.getClient.mockImplementation(({ data }: { data: { id: string } }) =>
+      Promise.resolve(
+        makeClient({
+          id: data.id,
+          companyName: data.id === clientId ? "First Company Limited" : "Second Company Limited",
+        }),
+      ),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <ProductionClientDetail clientId={clientId} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("First Company Limited");
+    fireEvent.click(screen.getByRole("tab", { name: "文件" }));
+    expect(screen.getByRole("tab", { name: "文件" }).getAttribute("aria-selected")).toBe("true");
+
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <ProductionClientDetail clientId={secondId} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Second Company Limited");
+    expect(screen.getByRole("tab", { name: "概覽" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "文件" }).getAttribute("aria-selected")).toBe("false");
   });
 });

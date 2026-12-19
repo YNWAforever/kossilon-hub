@@ -313,7 +313,8 @@ describe("Operations trustworthy observation", () => {
     await mount();
     vi.useFakeTimers();
     await flush(120_000);
-    expect(screen.getByText(/示範模式沒有排程/)).toBeTruthy();
+    expect(screen.getByText(/示範模式只顯示虛構排程/)).toBeTruthy();
+    expect(screen.getByText(/已發送訊息：0/)).toBeTruthy();
     expect(state.query).not.toHaveBeenCalled();
   });
 });

@@ -14,13 +14,14 @@ const rpc = vi.hoisted(() => ({
   preview: vi.fn(),
   intent: vi.fn(),
   finalize: vi.fn(),
+  search: {} as Record<string, unknown>,
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   createFileRoute: () => (options: unknown) => ({
     options,
     useRouteContext: () => ({ dataMode: "production", actor: { role: rpc.role, active: true } }),
-    useSearch: () => ({}),
+    useSearch: () => rpc.search,
     useNavigate: () => vi.fn(),
   }),
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
@@ -72,6 +73,7 @@ const staffDocument = {
 };
 beforeEach(() => {
   vi.resetAllMocks();
+  rpc.search = {};
   rpc.role = "Staff";
   rpc.cases.mockResolvedValue([]);
   rpc.page.mockResolvedValue({ documents: [staffDocument], nextCursor: null });
@@ -95,6 +97,21 @@ function expectNoDocumentCommands() {
 }
 
 afterEach(cleanup);
+
+it("applies a quick-search document deep link query to the production archive", async () => {
+  rpc.search = { q: "fps-receipt.pdf" };
+  const client = await archive();
+  await waitFor(() =>
+    expect(rpc.page).toHaveBeenCalledWith({
+      data: { q: "fps-receipt.pdf", limit: 100 },
+    }),
+  );
+  expect((screen.getByRole("textbox", { name: "搜尋正式文件" }) as HTMLInputElement).value).toBe(
+    "fps-receipt.pdf",
+  );
+  expectNoDocumentCommands();
+  client.clear();
+});
 
 it("sends global filters to the RPC and restarts at page one after paging", async () => {
   rpc.page.mockImplementation(async ({ data }) => ({

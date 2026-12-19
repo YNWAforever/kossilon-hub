@@ -20,6 +20,7 @@ vi.mock("@/features/corporate-changes/server-fns", () => ({
   listCorporateChangeRequestPage: rpc.list,
   completeCorporateChangeRequest: rpc.write,
   cancelCorporateChangeRequest: rpc.write,
+  transitionCorporateChangeRequestStatus: rpc.write,
   updateCorporateChangeChecklistItemStatus: rpc.write,
 }));
 vi.mock("@/features/clients/server-fns", () => ({

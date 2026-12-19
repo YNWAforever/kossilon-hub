@@ -19,6 +19,13 @@ const mocks = vi.hoisted(() => ({
     sla: "all",
     priority: "all",
     status: "all",
+    group: "all" as
+      | "all"
+      | "receipt_exception"
+      | "overdue"
+      | "unassigned"
+      | "client_waiting"
+      | "firm_work",
     q: "",
     sort: "deadline",
     cursor: undefined as string | undefined,
@@ -30,16 +37,22 @@ vi.mock("@/components/bulk-selection-toolbar", () => ({
     resource,
     filters,
     selectionDisabled,
+    serverScopeMatchesPage,
+    selectionScopeKey,
   }: {
     resource: string;
     filters: unknown;
     selectionDisabled?: boolean;
+    serverScopeMatchesPage?: boolean;
+    selectionScopeKey?: string;
   }) => {
     mocks.bulk(filters);
     return (
       <section
         aria-label="Bulk assignment"
         data-selection-disabled={String(Boolean(selectionDisabled))}
+        data-filtered-scope={String(serverScopeMatchesPage !== false)}
+        data-selection-scope={selectionScopeKey}
       >
         {resource}
       </section>
@@ -94,6 +107,7 @@ beforeEach(() => {
     sla: "all",
     priority: "all",
     status: "all",
+    group: "all",
     q: "",
     sort: "deadline",
     cursor: undefined,
@@ -550,9 +564,7 @@ afterEach(() => {
   mocks.dataMode = "production";
 });
 describe("work queue in demo mode", () => {
-  it("explains the empty queue instead of calling the production server", () => {
-    // Demo mode has no database; the call used to spin on "Loading work
-    // queue..." through three retries and then report a load failure.
+  it("shows read-only demonstration work instead of calling the production server", () => {
     mocks.dataMode = "demo";
     mocks.list.mockClear();
     render(
@@ -563,7 +575,61 @@ describe("work queue in demo mode", () => {
 
     expect(mocks.list).not.toHaveBeenCalled();
     expect(screen.queryByText("工作隊列載入中…")).toBeNull();
-    expect(screen.getByText(/示範模式沒有可讀取的工作項目/)).toBeTruthy();
+    expect(screen.getByText(/以下是示範工作隊列/)).toBeTruthy();
+    expect(screen.getAllByText("Crestview Logistics Limited").length).toBeGreaterThan(0);
+    expect(screen.getByText(/提醒保持暫停/)).toBeTruthy();
+  });
+  it("keeps validated demo filters in the guided case return path and URL updates", async () => {
+    mocks.dataMode = "demo";
+    Object.assign(mocks.search, {
+      view: "team",
+      owner: "all",
+      workType: "annual_return_case",
+      sla: "warning",
+      priority: "high",
+      status: "open",
+      q: "Delta",
+      sort: "deadline",
+      group: "client_waiting",
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <WorkQueueRoute />
+      </QueryClientProvider>,
+    );
+    const link = await screen.findByRole("link", {
+      name: "追收更新重要控制人登記冊",
+    });
+    const returnTo = new URL(link.getAttribute("data-return-to")!, "https://local.invalid");
+    expect(returnTo.pathname).toBe("/work-queue");
+    for (const [key, value] of Object.entries({
+      view: "team",
+      owner: "all",
+      workType: "annual_return_case",
+      sla: "warning",
+      priority: "high",
+      status: "open",
+      q: "Delta",
+      sort: "deadline",
+      group: "client_waiting",
+    }))
+      expect(returnTo.searchParams.get(key)).toBe(value);
+    expect(screen.getByText("分流：等客戶回覆")).toBeTruthy();
+    expect(screen.getByText("工作類型：周年申報案件")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "我的工作" }));
+    expect(mocks.navigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        replace: true,
+        search: expect.objectContaining({
+          view: "mine",
+          owner: "all",
+          workType: "annual_return_case",
+          group: "client_waiting",
+          q: "Delta",
+        }),
+      }),
+    );
   });
 });
 describe("work queue assignment and blockers", () => {
@@ -580,6 +646,150 @@ describe("work queue assignment and blockers", () => {
     fireEvent.click(screen.getByRole("button", { name: "清除無效篩選" }));
     expect(mocks.navigate).toHaveBeenCalledWith(
       expect.objectContaining({ search: expect.objectContaining({ view: "mine", q: "" }) }),
+    );
+  });
+  it("groups triage over the authorized page, keeps exact context, and prevents widened bulk scope", async () => {
+    Object.assign(mocks.search, {
+      view: "team",
+      owner: "20000000-0000-0000-0000-000000000001",
+      workType: "annual_return_case",
+      sla: "warning",
+      priority: "high",
+      status: "open",
+      q: "Client",
+      sort: "priority",
+      group: "client_waiting",
+    });
+    const ownerId = "20000000-0000-0000-0000-000000000001";
+    const receiptException: PersistedWorkItem = {
+      ...assignmentWork,
+      id: "receipt-exception",
+      title: "Receipt exception work",
+      companyName: "Receipt company",
+      annualReturnCaseId: "receipt-case",
+      ownerId,
+      ownerName: "Amy Chan",
+      ownerTeamName: "Team A",
+      status: "in_progress",
+      escalationState: "none",
+      priority: 60,
+      businessContext: {
+        filingDueDate: "2026-11-01",
+        sourceVersion: "v",
+        blockers: [],
+        receiptExceptions: { unreconciled: 1, rejected: 0, unknown: 0 },
+      },
+    };
+    const clientWaiting: PersistedWorkItem = {
+      ...assignmentWork,
+      id: "client-waiting",
+      title: "Client document work",
+      companyName: "Client company",
+      annualReturnCaseId: "client-case",
+      ownerId,
+      ownerName: "Amy Chan",
+      ownerTeamName: "Team A",
+      status: "open",
+      escalationState: "warning",
+      priority: 75,
+      businessContext: {
+        filingDueDate: "2026-11-01",
+        sourceVersion: "v",
+        blockers: [
+          {
+            code: "required_document_missing",
+            stage: "prepare",
+            message: "Waiting for client document",
+            action: "/documents?caseId=client-case",
+          },
+        ],
+      },
+    };
+    mocks.list.mockResolvedValue({ items: [receiptException, clientWaiting], nextCursor: null });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <WorkQueueRoute />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("link", { name: "Client document work" });
+    const listed = mocks.list.mock.calls[0]?.[0]?.data as Record<string, unknown>;
+    expect(listed).not.toHaveProperty("group");
+    expect(screen.queryByText("Receipt exception work")).toBeNull();
+    expect(screen.getByText("Waiting for client document")).toBeTruthy();
+    expect(screen.getByText("分流：等客戶回覆")).toBeTruthy();
+    expect(screen.getByText("優先次序：高")).toBeTruthy();
+    expect(screen.getByText(/目前分流共 1 項/)).toBeTruthy();
+    expect(
+      screen.getByRole("region", { name: "Bulk assignment" }).getAttribute("data-filtered-scope"),
+    ).toBe("false");
+    expect(
+      screen.getByRole("region", { name: "Bulk assignment" }).getAttribute("data-selection-scope"),
+    ).toBe("client_waiting");
+
+    const returnTo = new URL(
+      screen.getByRole("link", { name: "Client document work" }).getAttribute("data-return-to")!,
+      "https://local.invalid",
+    );
+    for (const [key, value] of Object.entries({
+      view: "team",
+      owner: ownerId,
+      workType: "annual_return_case",
+      sla: "warning",
+      priority: "high",
+      status: "open",
+      q: "Client",
+      sort: "priority",
+      group: "client_waiting",
+    }))
+      expect(returnTo.searchParams.get(key)).toBe(value);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "顯示全部分流" })[0]);
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        replace: true,
+        search: expect.objectContaining({ group: "all", cursor: undefined }),
+      }),
+    );
+  });
+  it("resets active filters while preserving the current view and sort order", async () => {
+    Object.assign(mocks.search, {
+      view: "team",
+      owner: "unassigned",
+      workType: "annual_return_case",
+      sla: "warning",
+      priority: "high",
+      status: "open",
+      q: "Client",
+      sort: "priority",
+      group: "client_waiting",
+    });
+    mocks.list.mockResolvedValue({ items: [], nextCursor: null });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <WorkQueueRoute />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("負責同事：未分配")).toBeTruthy();
+    expect(screen.getByText("搜尋：Client")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重設篩選" }));
+    expect(mocks.navigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        replace: true,
+        search: expect.objectContaining({
+          view: "team",
+          sort: "priority",
+          owner: "all",
+          workType: "all",
+          sla: "all",
+          priority: "all",
+          status: "all",
+          group: "all",
+          q: "",
+        }),
+      }),
     );
   });
   it("retains successful rows when the next cursor fails, and clears them across actors", async () => {
@@ -659,7 +869,7 @@ describe("work queue assignment and blockers", () => {
     await waitFor(() => expect(screen.queryByText("Owned previous page")).toBeNull());
     expect(screen.queryByRole("dialog")).toBeNull();
   });
-  it("keeps the same return context on desktop and mobile case links", async () => {
+  it("keeps the same return context on the guided case link", async () => {
     mocks.search.q = "香港";
     mocks.list.mockResolvedValue({
       items: [
@@ -689,14 +899,10 @@ describe("work queue assignment and blockers", () => {
         <WorkQueueRoute />
       </QueryClientProvider>,
     );
-    const links = await screen.findAllByRole("link", { name: "Context task" });
-    expect(links).toHaveLength(2);
-    for (const link of links)
-      expect(
-        new URL(link.getAttribute("data-return-to")!, "https://local.invalid").searchParams.get(
-          "q",
-        ),
-      ).toBe("香港");
+    const link = await screen.findByRole("link", { name: "Context task" });
+    expect(
+      new URL(link.getAttribute("data-return-to")!, "https://local.invalid").searchParams.get("q"),
+    ).toBe("香港");
   });
   it("uses the effective breached predicate for both reads and all-results snapshots", async () => {
     mocks.search.view = "breached";
@@ -802,7 +1008,7 @@ describe("work queue assignment and blockers", () => {
         <WorkQueueRoute />
       </QueryClientProvider>,
     );
-    await screen.findByText("Amy Chan · Team A");
+    expect((await screen.findAllByText("Amy Chan · Team A")).length).toBeGreaterThan(0);
     expect(screen.getByText("work_item")).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText("搜尋案件或工作類型"), {
       target: { value: "Scoped company" },

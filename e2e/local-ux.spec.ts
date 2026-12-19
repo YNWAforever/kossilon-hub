@@ -8,9 +8,8 @@ test("Admin daily entry, all links, keyboard drawer, readable settings and touch
   page.on("pageerror", (e) => pageErrors.push(e.message));
   await page.goto("/login");
   await page.getByRole("button", { name: /Amy Chan/ }).click();
-  // The read-only demo lands on the fixture-backed dashboard; 今日工作 is production-only.
-  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "總覽", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/today(?:\?|$)/);
+  await expect(page.getByRole("heading", { name: "今日工作", exact: true })).toBeVisible();
   const mobile = info.project.name === "mobile390",
     trigger = page.getByRole("button", { name: "開啟導覽選單" });
   if (mobile) {
@@ -19,8 +18,8 @@ test("Admin daily entry, all links, keyboard drawer, readable settings and touch
     await expect(page.getByRole("dialog")).toBeVisible();
   }
   const nav = page.getByRole("navigation", { name: "主要導覽" });
-  await expect(nav.getByRole("link")).toHaveCount(17);
-  await expect(nav.getByRole("link", { name: "總覽", exact: true })).toHaveAttribute(
+  await expect(nav.getByRole("link")).toHaveCount(4);
+  await expect(nav.getByRole("link", { name: "主頁", exact: true })).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -44,6 +43,7 @@ test("Admin daily entry, all links, keyboard drawer, readable settings and touch
     await expect(trigger).toBeFocused();
     await trigger.click();
   }
+  await nav.locator("summary").click();
   await nav.getByRole("link", { name: "設定", exact: true }).click();
   await expect(page.getByRole("heading", { name: "設定", exact: true })).toBeVisible();
   await expect(page.getByLabel("模板名稱")).toBeDisabled();
@@ -66,11 +66,14 @@ test("Staff retains daily links while Admin settings/actions stay hidden", async
 }, info) => {
   await page.goto("/login");
   await page.getByRole("button", { name: /Mei Lam/ }).click();
-  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/);
+  await expect(page).toHaveURL(/\/today(?:\?|$)/);
   if (info.project.name === "mobile390")
     await page.getByRole("button", { name: "開啟導覽選單" }).click();
   const nav = page.getByRole("navigation", { name: "主要導覽" });
+  await expect(nav.getByRole("link")).toHaveCount(4);
   await expect(nav.getByRole("link", { name: "設定", exact: true })).toHaveCount(0);
   await expect(nav.getByRole("link", { name: "用戶管理" })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "管理", exact: true })).toHaveCount(0);
+  await nav.locator("summary").click();
   await expect(nav.getByRole("link", { name: "系統運作" })).toBeVisible();
 });

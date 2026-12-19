@@ -27,6 +27,7 @@ const ALLOWED_READERS: Record<string, "gated" | "demo-only"> = {
   "components/ai-assistant-panel.tsx": "demo-only", // mounted only by the demo WhatsApp inbox
   "features/annual-return/components/demo-case-detail.tsx": "demo-only", // demo branch of /annual-returns/$id
   "features/dashboard/demo-dashboard-data.ts": "demo-only", // the dashboard's demo dependency set
+  "features/demo/local-workspace.ts": "demo-only", // fixture adapters mounted only through demo-screens
   "routes/annual-returns.tsx": "gated",
   "routes/documents.tsx": "gated",
   "routes/payments.tsx": "gated",
@@ -35,6 +36,15 @@ const ALLOWED_READERS: Record<string, "gated" | "demo-only"> = {
   "routes/whatsapp.automation.tsx": "gated",
   "routes/whatsapp.tsx": "gated",
 };
+
+// Demo-only modules that do not import a fixture store directly, but sit
+// between a gated route and a demo-only reader. They are checked with the same
+// caller rule below so a production route cannot mount one without dataMode.
+const DEMO_ONLY_MODULES = [
+  "features/demo/demo-screens.tsx",
+  "features/demo/demo-quick-search.ts",
+] as const;
+const DEMO_ONLY_MODULE_SET = new Set<string>(DEMO_ONLY_MODULES);
 
 function sourcesUnder(dir: URL): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -46,16 +56,26 @@ function sourcesUnder(dir: URL): string[] {
 
 const relativeToSrc = (path: string) => path.slice(path.lastIndexOf("/src/") + "/src/".length);
 
-const read = (path: string) => readFileSync(new URL(path, srcDir), "utf8");
+let cachedSources: string[] | undefined;
+const allSources = () => {
+  cachedSources ??= sourcesUnder(srcDir).map(relativeToSrc);
+  return cachedSources;
+};
+
+const sourceBodies = new Map<string, string>();
+const read = (path: string) => {
+  const cached = sourceBodies.get(path);
+  if (cached !== undefined) return cached;
+  const body = readFileSync(new URL(path, srcDir), "utf8");
+  sourceBodies.set(path, body);
+  return body;
+};
 
 const importsFrom = (body: string, specifier: string) =>
   new RegExp(`from\\s+["'][^"']*${specifier}["']`).test(body);
 
 // src/lib is where the fixtures live; readers inside it are the stores themselves.
-const appSources = () =>
-  sourcesUnder(srcDir)
-    .map(relativeToSrc)
-    .filter((path) => !path.startsWith("lib/"));
+const appSources = () => allSources().filter((path) => !path.startsWith("lib/"));
 
 const demoStoreReaders = () =>
   appSources()
@@ -70,6 +90,7 @@ describe("demo fixture stores stay out of production paths", () => {
     // Without this, a broken traversal would make every assertion below pass
     // against an empty set.
     expect(appSources()).toContain("routes/documents.tsx");
+    for (const path of DEMO_ONLY_MODULES) expect(appSources()).toContain(path);
     expect(demoStoreReaders().length).toBeGreaterThan(0);
   });
 
@@ -91,9 +112,13 @@ describe("demo fixture stores stay out of production paths", () => {
     // A demo-only file carries no gate of its own, so its safety is entirely
     // its caller's. Importing one from a component that cannot tell which mode
     // it is in is how fixtures reach a production screen.
-    const demoOnly = Object.entries(ALLOWED_READERS)
-      .filter(([, reason]) => reason === "demo-only")
-      .map(([path]) => path);
+    const demoOnly = [
+      ...Object.entries(ALLOWED_READERS)
+        .filter(([, reason]) => reason === "demo-only")
+        .map(([path]) => path),
+      ...DEMO_ONLY_MODULES,
+    ];
+    const appSourceBodies = new Map(appSources().map((path) => [path, read(path)] as const));
 
     const leaks = demoOnly.flatMap((demoPath) => {
       const moduleName = demoPath
@@ -101,16 +126,19 @@ describe("demo fixture stores stay out of production paths", () => {
         .split("/")
         .pop()!;
 
-      return appSources()
-        .filter((path) => path !== demoPath)
-        .filter((path) => importsFrom(read(path), moduleName))
-        .filter((path) => {
-          const body = read(path);
+      return [...appSourceBodies.entries()]
+        .filter(([path]) => path !== demoPath)
+        .filter(([, body]) => importsFrom(body, moduleName))
+        .filter(([path, body]) => {
           // Either it picks a mode itself, or it is demo-only too and its own
           // caller carries the gate.
-          return !body.includes("dataMode") && ALLOWED_READERS[path] !== "demo-only";
+          return (
+            !body.includes("dataMode") &&
+            ALLOWED_READERS[path] !== "demo-only" &&
+            !DEMO_ONLY_MODULE_SET.has(path)
+          );
         })
-        .map((path) => `${path} imports ${demoPath} without a dataMode branch`);
+        .map(([path]) => `${path} imports ${demoPath} without a dataMode branch`);
     });
 
     expect(leaks).toEqual([]);

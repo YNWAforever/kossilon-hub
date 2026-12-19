@@ -11,6 +11,7 @@ document review, payments and SLAs.
 - **SaaS readiness:** [December 2026 audit and pilot plan](docs/saas-readiness.md).
 - [Local platform administrator console and fictional firm provisioning](tools/firm-admin/README.md)
 - [Guarded hosted provisioning rehearsal](tools/hosted-rehearsal/README.md)
+- [Local full-stack workflow validation](docs/runbooks/local-full-stack-validation.md)
 
 ## Local development
 
@@ -21,6 +22,7 @@ npm.cmd run test         # Vitest (node + jsdom projects)
 npm.cmd run lint
 npm.cmd run typecheck
 npm.cmd run format
+npm.cmd run validate:local-workflow  # isolated PostgreSQL 18 workflow (requires Docker)
 ```
 
 The app is **not** Next.js and **not** Supabase. Read `CLAUDE.md` for architecture and
