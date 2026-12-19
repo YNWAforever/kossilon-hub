@@ -16,8 +16,10 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 import {
+  DemoClientDetail,
   DemoCorporateChangeDetailScreen,
   DemoCorporateChangeListScreen,
+  DemoTodayScreen,
   DemoImportsScreen,
   DemoIncorporationDetailScreen,
   DemoIncorporationListScreen,
@@ -25,6 +27,62 @@ import {
 } from "./demo-screens";
 
 afterEach(cleanup);
+
+describe("DemoTodayScreen and DemoClientDetail", () => {
+  it("shows the simplified four-group action home with paused reminders and workspace links", () => {
+    render(<DemoTodayScreen />);
+    expect(screen.getByRole("heading", { level: 1, name: "今日工作" })).toBeTruthy();
+    expect(screen.getByText(/所有提醒保持暫停/)).toBeTruthy();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "今天需要你",
+      "等待客戶",
+      "可準備交件",
+      "需要管理層",
+    ]);
+    expect(screen.getByText("Crestview Logistics Limited")).toBeTruthy();
+    const crestviewCard = screen.getByRole("article", {
+      name: /Crestview Logistics Limited/,
+    });
+    expect(within(crestviewCard).getByRole("link", { name: "開始覆核" })).toBeTruthy();
+    expect(within(crestviewCard).getByRole("link", { name: "公司檔案" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "等待客戶" }));
+    expect(screen.getByText("Delta Bloom Ventures Limited")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "跟進文件" })).toBeTruthy();
+  });
+
+  it("shows the guided company workspace with one next step and focused sections", () => {
+    const returnTo = "/today?view=awaitingMyReview&q=%E6%B5%B7%E6%B8%AF&sort=deadline";
+    render(<DemoClientDetail clientId="c-crestview" returnTo={returnTo} />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Crestview Logistics Limited" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("region", { name: "下一步" })).toBeTruthy();
+    expect(screen.getByText(/提醒保持暫停/)).toBeTruthy();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "概覽",
+      "周年申報",
+      "文件",
+      "付款",
+      "公司變更",
+      "歷史",
+    ]);
+    expect(screen.getByText("Samuel Cheng · +852 9555 1122")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "返回今日工作" }).getAttribute("href")).toBe(returnTo);
+
+    fireEvent.click(screen.getByRole("tab", { name: "文件" }));
+    expect(screen.getByText("Signed NAR1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "公司變更" }));
+    expect(screen.getByText(/更改註冊辦事處地址/)).toBeTruthy();
+  });
+
+  it("keeps registration work out of the annual-return section", () => {
+    render(<DemoClientDetail clientId="c-summit" />);
+    fireEvent.click(screen.getByRole("tab", { name: "周年申報" }));
+    expect(screen.getByRole("link", { name: "開啟周年申報案件" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "開啟公司註冊" })).toBeNull();
+  });
+});
 
 describe("DemoWorkQueueScreen", () => {
   it("starts on my work, then filters the team queue by search, SLA and priority with case links", () => {

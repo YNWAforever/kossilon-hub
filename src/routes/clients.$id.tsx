@@ -16,7 +16,7 @@ function ClientDetailRoute() {
   const { returnTo } = Route.useSearch();
   const detailProps = { clientId: id, actorScope: actor, returnTo };
   return dataMode === "demo" ? (
-    <DemoClientDetail clientId={id} />
+    <DemoClientDetail clientId={id} returnTo={returnTo} />
   ) : (
     <ProductionClientDetail {...detailProps} />
   );

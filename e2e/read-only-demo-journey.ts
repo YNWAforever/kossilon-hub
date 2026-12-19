@@ -42,12 +42,15 @@ export async function assertKeyboardFocus(target: Locator) {
       };
     });
   const focused = await appearance();
-  // Compare the actual same control after a real Tab away; a permanent card
-  // shadow/outline cannot be mistaken for a keyboard-specific indicator.
-  await target.page().keyboard.press("Tab");
+  // Compare the actual same control after a real keyboard step away; a
+  // permanent card shadow/outline cannot be mistaken for a keyboard-specific
+  // indicator. Step backwards first because controls near the end of the page
+  // can send a forward Tab to the browser chrome, where Shift+Tab does not
+  // reliably restore the same sequential-focus starting point.
+  await target.page().keyboard.press("Shift+Tab");
   await expect(target).not.toBeFocused();
   const unfocused = await appearance();
-  await target.page().keyboard.press("Shift+Tab");
+  await target.page().keyboard.press("Tab");
   await expect(target).toBeFocused();
   expect(
     (focused.outlineVisible && focused.outline !== unfocused.outline) ||
@@ -156,6 +159,10 @@ export async function openNavigation(page: Page) {
   }
   const nav = page.getByRole("navigation", { name: "主要導覽", exact: true });
   await expect(nav).toBeVisible();
+  const tools = nav.locator("details").first();
+  if ((await tools.count()) > 0 && !(await tools.evaluate((element) => element.open))) {
+    await tools.locator("summary").click();
+  }
   return nav;
 }
 

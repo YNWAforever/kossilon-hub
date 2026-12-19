@@ -34,8 +34,8 @@ async function installNetworkGuard(page: Page, tracker: NetworkTracker) {
 async function openDemoAsAdmin(page: Page) {
   await page.goto("/login");
   await page.getByRole("button", { name: /Amy Chan/ }).click();
-  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "總覽", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/today(?:\?|$)/);
+  await expect(page.getByRole("heading", { name: "今日工作", exact: true })).toBeVisible();
 }
 
 async function navigateTo(page: Page, name: string, url: RegExp): Promise<Locator> {
@@ -48,10 +48,101 @@ async function navigateTo(page: Page, name: string, url: RegExp): Promise<Locato
     nav = dialog;
   }
   await expect(nav).toBeVisible();
+  const tools = nav.locator("details").first();
+  if ((await tools.count()) > 0 && !(await tools.evaluate((element) => element.open))) {
+    await tools.locator("summary").click();
+  }
   await nav.getByRole("link", { name, exact: true }).click();
   await expect(page).toHaveURL(url);
   return nav;
 }
+
+test("Phase J1 simplifies the action home, company workspace and primary navigation on desktop and mobile", async ({
+  page,
+}, info) => {
+  const tracker: NetworkTracker = { external: [], serverCalls: [], pageErrors: [] };
+  await installNetworkGuard(page, tracker);
+  await openDemoAsAdmin(page);
+
+  const mobile = info.project.name === "mobile390";
+  if (mobile) {
+    await page.getByRole("button", { name: "開啟導覽選單", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "導覽", exact: true })).toBeVisible();
+  }
+  const nav = page.getByRole("navigation", { name: "主要導覽", exact: true });
+  await expect(nav.getByRole("link")).toHaveCount(4);
+  expect(await nav.getByRole("link").allTextContents()).toEqual(["主頁", "客戶", "工作", "管理"]);
+  const tools = nav.locator("details").first();
+  expect(await tools.evaluate((element) => element.open)).toBe(false);
+  await tools.locator("summary").click();
+  expect(await tools.evaluate((element) => element.open)).toBe(true);
+  await expect(nav.getByRole("link", { name: "周年申報", exact: true })).toBeVisible();
+  if (mobile) {
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "導覽", exact: true })).not.toBeVisible();
+  }
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "今日工作", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/所有提醒保持暫停/)).toBeVisible();
+  expect(await page.getByRole("tab").allTextContents()).toEqual([
+    "今天需要你",
+    "等待客戶",
+    "可準備交件",
+    "需要管理層",
+  ]);
+  await expect(page.getByRole("tab", { name: "今天需要你", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const cards = page.locator("main article");
+  expect(await cards.count()).toBeGreaterThan(0);
+  for (let index = 0; index < (await cards.count()); index += 1) {
+    await expect(cards.nth(index).locator("a.bg-primary")).toHaveCount(1);
+  }
+  const advanced = page.locator("main > details").first();
+  expect(await advanced.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(false);
+  await advanced.locator("summary").click();
+  expect(await advanced.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(true);
+
+  const initialTab = page.getByRole("tab", { name: "今天需要你", exact: true });
+  await initialTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "等待客戶", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("tab", { name: "今天需要你", exact: true }).click();
+
+  const crestview = page.getByRole("article", { name: /Crestview Logistics Limited/ }).first();
+  await expect(crestview.getByRole("link", { name: "開始覆核", exact: true })).toBeVisible();
+  await crestview.getByRole("link", { name: "公司檔案", exact: true }).click();
+  await expect(page).toHaveURL(/\/clients\/c-crestview(?:\?|$)/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Crestview Logistics Limited" }),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "下一步" })).toContainText(/下一步/);
+  expect(await page.getByRole("tab").allTextContents()).toEqual([
+    "概覽",
+    "周年申報",
+    "文件",
+    "付款",
+    "公司變更",
+    "歷史",
+  ]);
+  await page.getByRole("tab", { name: "文件", exact: true }).click();
+  await expect(page.getByText("Signed NAR1", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "公司變更", exact: true }).click();
+  await expect(page.getByText(/更改註冊辦事處地址/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+  expect(tracker.external).toEqual([]);
+  expect(tracker.serverCalls).toEqual([]);
+  expect(tracker.pageErrors).toEqual([]);
+});
 
 test("Admin reviews the local demo filters and cross-module links without production calls", async ({
   page,
@@ -60,9 +151,7 @@ test("Admin reviews the local demo filters and cross-module links without produc
   await installNetworkGuard(page, tracker);
   await openDemoAsAdmin(page);
 
-  await navigateTo(page, "今日工作", /\/today(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "今日工作", exact: true })).toBeVisible();
-  await expect(page.getByText(/以下是示範案件/)).toBeVisible();
+  await expect(page.getByText(/所有提醒保持暫停/)).toBeVisible();
   await expect(page.getByText("Crestview Logistics Limited")).toBeVisible();
 
   await navigateTo(page, "客戶", /\/clients(?:\?|$)/);
@@ -74,16 +163,16 @@ test("Admin reviews the local demo filters and cross-module links without produc
   await page.getByRole("link", { name: "開啟", exact: true }).click();
   await expect(page).toHaveURL(/\/clients\/c-harbour(?:\?|$)/);
   await expect(page.getByRole("heading", { name: "Harbour Pixel Studio Limited" })).toBeVisible();
-  await expect(page.getByText("CR：DEMO-CR-1004")).toBeVisible();
+  await expect(page.getByText("CR DEMO-CR-1004 · BR DEMO-BR-1004")).toBeVisible();
 
-  await navigateTo(page, "工作隊列", /\/work-queue(?:\?|$)/);
+  await navigateTo(page, "工作", /\/work-queue(?:\?|$)/);
   await expect(page.getByRole("heading", { name: "工作隊列", exact: true })).toBeVisible();
   await expect(page.getByText(/以下是示範工作隊列/)).toBeVisible();
   await page.getByRole("link", { name: "內部覆核周年申報", exact: true }).click();
   await expect(page).toHaveURL(/\/annual-returns\/ar-crestview(?:\?|$)/);
   await expect(page.getByRole("heading", { name: "Crestview Logistics Limited" })).toBeVisible();
 
-  await navigateTo(page, "工作隊列", /\/work-queue(?:\?|$)/);
+  await navigateTo(page, "工作", /\/work-queue(?:\?|$)/);
   await page.getByRole("button", { name: "團隊隊列", exact: true }).click();
   await expect(page.getByText("Aurora Trading Limited")).toBeVisible();
   await page.getByPlaceholder("搜尋案件或工作類型").fill("Delta");

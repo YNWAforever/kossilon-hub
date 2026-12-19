@@ -7,15 +7,21 @@ export type DailyViewSearch = {
   q: string;
   sort: "deadline" | "company";
   cursor?: string;
+  receivedCursor?: string;
   otherCursor?: string;
 };
 export function dailyViewSearch(input: Record<string, unknown>): DailyViewSearch {
   return {
-    view: WORK_VIEWS.some((x) => x.key === input.view) ? (input.view as WorkViewKey) : "chaseToday",
+    view: WORK_VIEWS.some((x) => x.key === input.view)
+      ? (input.view as WorkViewKey)
+      : "awaitingMyReview",
     q: typeof input.q === "string" ? input.q.slice(0, 200) : "",
     sort: input.sort === "company" ? "company" : "deadline",
     ...(typeof input.cursor === "string" && input.cursor.length <= 2048
       ? { cursor: input.cursor }
+      : {}),
+    ...(typeof input.receivedCursor === "string" && input.receivedCursor.length <= 2048
+      ? { receivedCursor: input.receivedCursor }
       : {}),
     ...(typeof input.otherCursor === "string" && input.otherCursor.length <= 4096
       ? { otherCursor: input.otherCursor }

@@ -21,6 +21,7 @@ export type WorkViewPage = { rows: WorkViewRow[]; nextCursor: string | null };
 export type WorkViewCounts = Record<WorkViewKey, number>;
 type Row = {
   id: string;
+  company_id: string;
   company_name: string;
   return_year: number;
   filing_due_date: string;
@@ -83,7 +84,7 @@ async function workPageQuery(
       ||' · '||(select count(*) from package_handoffs where case_id=arc.id and (delivery_fact is null or delivery_fact='unknown'))::text||' 筆未知 · '||(select count(*) from package_handoffs where case_id=arc.id and status='prepared' and delivery_fact in ('prepared','exported'))::text||' 筆待人工提交'`;
   const rows = await sql<
     Row[]
-  >`select arc.id,c.company_name,arc.return_year,arc.filing_due_date::text,owner.name owner_name,${blocker} blocker
+  >`select arc.id,c.id company_id,c.company_name,arc.return_year,arc.filing_due_date::text,owner.name owner_name,${blocker} blocker
     from annual_return_cases arc join companies c on c.id=arc.company_id join users owner on owner.id=arc.owner_id
     where ${caseScopeSql(sql, input.scope, today)} and ${predicate(sql, input.view, today, input.viewerUserId)}
       and (${cursor === null} or ${sort === "company" ? sql`(c.company_name,arc.id)>(${cursor?.[2] ?? ""},${cursor?.[3] ?? null}::uuid)` : sql`(arc.filing_due_date,arc.id)>(${cursor?.[1] ?? null}::date,${cursor?.[3] ?? null}::uuid)`})
@@ -100,6 +101,7 @@ async function workPageQuery(
         : undefined;
       return {
         caseId: r.id,
+        companyId: r.company_id,
         companyName: r.company_name,
         returnYear: r.return_year,
         filingDueDate: r.filing_due_date,

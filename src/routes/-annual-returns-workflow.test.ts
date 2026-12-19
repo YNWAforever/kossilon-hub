@@ -135,16 +135,13 @@ describe("annual return workflow route regressions", () => {
     expect(desktopNavigation?.indexOf('href="/portal"')).toBeLessThan(
       desktopNavigation?.indexOf('href="/whatsapp/automation"') ?? -1,
     );
-    // Destinations are grouped rather than presented as one flat list. The
-    // headings changed from Operations / Messaging / Administration to groups
-    // named after what a staff member is doing: the old set had thirteen
-    // destinations and nothing shaped like "what do I do today". Every previous
-    // destination is still reachable, which the loop above checks.
-    expect(desktopNavigation).toContain(">今日工作<");
-    expect(desktopNavigation).toContain(">案件與客戶<");
-    expect(desktopNavigation).toContain(">文件與付款<");
-    expect(desktopNavigation).toContain(">通訊<");
-    expect(desktopNavigation).toContain(">管理<");
+    // The primary shell is four destinations; every operational route remains
+    // reachable inside the collapsible management tools group.
+    expect(desktopNavigation).toContain(">主導覽<");
+    expect(desktopNavigation).toContain(">管理工具<");
+    for (const label of ["主頁", "客戶", "工作", "管理"]) {
+      expect(desktopNavigation).toContain(`>${label}</span>`);
+    }
   });
 
   it("keeps blockers, packet and follow-ups on every command-center row", async () => {

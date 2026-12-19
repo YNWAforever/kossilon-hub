@@ -12,7 +12,7 @@ import { test, expect } from "@playwright/test";
 
 const PERSONAS = ["Amy Chan", "Ken Wong", "Mei Lam"] as const;
 
-const PRODUCTION_ONLY_VIEWS = ["/today", "/work-queue", "/operations"] as const;
+const OPERATIONAL_DEMO_VIEWS = ["/work-queue", "/operations"] as const;
 
 test("the demo picker offers every persona and signs in as the presenter", async ({ page }) => {
   await page.goto("/login");
@@ -26,7 +26,7 @@ test("the demo picker offers every persona and signs in as the presenter", async
   // The redirect effect used to accept only the Chinese login route, which left
   // an English visitor on the sign-in page indefinitely.
   await expect(page).not.toHaveURL(/\/login/, { timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: "總覽" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "今日工作" })).toBeVisible({ timeout: 20_000 });
 });
 
 test("English sign-in reaches the workspace", async ({ page }) => {
@@ -34,7 +34,7 @@ test("English sign-in reaches the workspace", async ({ page }) => {
   await page.getByText("Amy Chan", { exact: false }).first().click();
 
   await expect(page).not.toHaveURL(/\/en\/login/, { timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: "總覽" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "今日工作" })).toBeVisible({ timeout: 20_000 });
 });
 
 test("the presenter route reaches a filing and the client preview", async ({ page }) => {
@@ -53,16 +53,19 @@ test("the presenter route reaches a filing and the client preview", async ({ pag
   await expect(page.getByText(/Crestview/).first()).toBeVisible({ timeout: 20_000 });
 });
 
-test("production-only views explain themselves instead of failing", async ({ page }) => {
+test("operational demo views are populated, read-only and send nothing", async ({ page }) => {
   await page.goto("/login");
   await page.getByText("Amy Chan", { exact: false }).first().click();
   await expect(page).not.toHaveURL(/\/login/, { timeout: 15_000 });
 
-  for (const path of PRODUCTION_ONLY_VIEWS) {
+  for (const path of OPERATIONAL_DEMO_VIEWS) {
     await page.goto(path);
-    await expect(page.getByText("示範模式未提供此資料").first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/以下|只顯示/).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/提醒保持暫停|提醒：全部暫停/).first()).toBeVisible();
     // The notice is the honest answer; a missing page or a crash is not.
     await expect(page.getByText("404")).toHaveCount(0);
     await expect(page.getByText("暫時無法載入")).toHaveCount(0);
   }
+  await page.goto("/operations");
+  await expect(page.getByText("已發送訊息：0", { exact: true })).toBeVisible();
 });

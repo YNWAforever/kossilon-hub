@@ -3,6 +3,7 @@ import { daysBetween } from "@/lib/date-math";
 export type OtherWorkSource = {
   business: "incorporation" | "corporate_change";
   id: string;
+  companyId?: string | null;
   companyName: string;
   ownerId: string | null;
   ownerName: string | null;
@@ -21,6 +22,7 @@ export type OtherWorkRow = {
   business: OtherWorkSource["business"];
   target: "/incorporation/$id" | "/corporate-changes/$id";
   caseId: string;
+  companyId?: string | null;
   companyName: string;
   ownerName: string | null;
   reviewerName: string | null;
@@ -52,6 +54,7 @@ export function otherWorkRow(source: OtherWorkSource, today: string): OtherWorkR
     business: source.business,
     target: source.business === "incorporation" ? "/incorporation/$id" : "/corporate-changes/$id",
     caseId: source.id,
+    companyId: source.companyId ?? null,
     companyName: source.companyName,
     ownerName: source.ownerName,
     reviewerName: source.reviewerName,

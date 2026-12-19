@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { CircleAlert, Clock3, FileText, Mail, MessageCircle, UserRound } from "lucide-react";
+import { CircleAlert, Clock3, FileText, Mail, MessageCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { AuthenticatedActor } from "@/features/auth/types";
@@ -9,6 +8,8 @@ import { getTodayReminderDecisions } from "@/features/operations/today-reminders
 import type { TodayDecision } from "@/features/operations/today-reminders";
 import { dailyReturnPath, type DailyViewSearch } from "../daily-view-state";
 import type { OutstandingDocument, WorkViewRow } from "../work-views";
+import type { ActionItem } from "@/features/workspace/action-model";
+import { ActionCard } from "@/features/workspace/action-home";
 
 function documentName(item: OutstandingDocument) {
   return item.status === "Rejected" ? `已退回 ${item.label}` : `欠缺${item.label}`;
@@ -107,10 +108,10 @@ export function TodayChaseList({
   );
 
   return (
-    <>
+    <div className="space-y-3">
       {enabled && missing && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-2 text-sm"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-4 py-2 text-sm"
           role="status"
         >
           {preview.isFetching ? (
@@ -128,59 +129,74 @@ export function TodayChaseList({
           )}
         </div>
       )}
-      <ul aria-label="周年申報追件" className="divide-y">
+      <div className="grid gap-4 lg:grid-cols-2">
         {rows.map((row) => {
           const decision = decisions.get(row.caseId);
           const { icon: Icon, text, tone } = reminderLabel(decision);
-          const days = row.daysRemaining;
+          const item: ActionItem = {
+            id: `annual:${row.caseId}`,
+            companyId: row.companyId,
+            companyName: row.companyName,
+            workLabel: `${row.returnYear} 周年申報 · 等待文件`,
+            nextStep: "向客戶跟進尚未提交的文件",
+            reason: "先核對缺少或已退回的文件，再決定下一步。",
+            dueLabel:
+              row.daysRemaining < 0
+                ? `已逾期 ${-row.daysRemaining} 日`
+                : row.daysRemaining === 0
+                  ? "今日到期"
+                  : `尚餘 ${row.daysRemaining} 日`,
+            urgency:
+              row.daysRemaining < 0
+                ? "overdue"
+                : row.daysRemaining === 0
+                  ? "today"
+                  : row.daysRemaining <= 7
+                    ? "soon"
+                    : "normal",
+            primaryLabel: "跟進文件",
+            primaryTarget: {
+              kind: "annual-return",
+              id: row.caseId,
+              returnTo: dailyReturnPath(search),
+            },
+            ...(row.companyId
+              ? {
+                  secondaryLabel: "公司檔案",
+                  secondaryTarget: {
+                    kind: "company" as const,
+                    id: row.companyId,
+                    returnTo: dailyReturnPath(search),
+                  },
+                }
+              : {}),
+            details: [
+              { label: "負責同事", value: row.ownerName },
+              { label: "申報到期日", value: row.filingDueDate },
+            ],
+          };
           return (
-            <li
+            <ActionCard
               key={row.caseId}
-              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-3 p-4 text-sm lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1.6fr)_8rem_auto]"
-            >
-              <div className="min-w-0 [overflow-wrap:anywhere]">
-                <p className="font-semibold">{row.companyName}</p>
-                <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <UserRound className="size-3.5 shrink-0" aria-hidden="true" />
-                  {row.returnYear} · {row.ownerName}
-                </p>
-              </div>
-              <div className="col-start-2 row-start-1 text-right tabular-nums lg:col-start-3 lg:text-left">
-                <p className={days < 0 ? "font-semibold text-status-red-text" : "font-medium"}>
-                  {days < 0 ? `已逾期 ${-days} 日` : days === 0 ? "今日到期" : `尚餘 ${days} 日`}
-                </p>
-                <time dateTime={row.filingDueDate} className="text-xs text-muted-foreground">
-                  {row.filingDueDate}
-                </time>
-              </div>
-              <div className="col-span-2 min-w-0 space-y-1 lg:col-span-1 lg:col-start-2 lg:row-start-1">
-                <Evidence row={row} />
-                {!preview.isFetching && (
-                  <div className={`flex items-start gap-2 text-[13px] ${tone}`}>
-                    <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      <span>{text}</span>
-                      {decision?.status === "skipped" && " · 不會自動提醒"}
-                    </span>
-                  </div>
-                )}
-              </div>
-              <Button
-                asChild
-                className="col-span-2 min-h-11 lg:col-span-1 lg:col-start-4 lg:row-start-1"
-              >
-                <Link
-                  to="/annual-returns/$id"
-                  params={{ id: row.caseId }}
-                  search={{ returnTo: dailyReturnPath(search) }}
-                >
-                  開啟案件
-                </Link>
-              </Button>
-            </li>
+              item={item}
+              extra={
+                <>
+                  <Evidence row={row} />
+                  {!preview.isFetching ? (
+                    <div className={`flex items-start gap-2 text-[13px] ${tone}`}>
+                      <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        <span>{text}</span>
+                        {decision?.status === "skipped" && " · 不會自動提醒"}
+                      </span>
+                    </div>
+                  ) : null}
+                </>
+              }
+            />
           );
         })}
-      </ul>
-    </>
+      </div>
+    </div>
   );
 }

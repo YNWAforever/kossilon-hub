@@ -94,9 +94,9 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
 
     const searchRedirect = new URLSearchParams(window.location.search).get("redirect");
     const safeSearchRedirect = getSafeRedirectPath(searchRedirect);
-    // 今日工作 reads production work views only, so in the read-only demo it is an
-    // empty state; demo staff start on the fixture-backed dashboard instead.
-    const fallback = session.role === "Client" ? "/portal" : demoAuth ? "/dashboard" : "/today";
+    // Both production and the read-only demo now open on the simplified
+    // action home; Clients still land on their portal.
+    const fallback = session.role === "Client" ? "/portal" : "/today";
     const storedRedirect = consumeRedirectPath(undefined, fallback);
     const redirectPath =
       searchRedirect && safeSearchRedirect === searchRedirect ? safeSearchRedirect : storedRedirect;

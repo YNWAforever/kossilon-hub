@@ -1,8 +1,13 @@
 import {
+  getAnnualReturnCaseById,
+  getBlockers,
   getAnnualReturnCases,
+  getNextAction,
+  getRiskLevel,
   hongKongDaysUntil,
   type AnnualReturnCase,
   type AnnualReturnPaymentStatus,
+  type AnnualReturnStatus,
 } from "@/lib/annual-return-store";
 import type { WorkViewKey, WorkViewRow } from "@/features/annual-return/work-views";
 import { WORK_VIEWS } from "@/features/annual-return/work-views";
@@ -11,6 +16,14 @@ import type { CorporateChangeRequestDetail } from "@/features/corporate-changes/
 import type { IncorporationCase } from "@/features/incorporation/types";
 import type { NarRowDisposition } from "@/features/nar-import/mapping";
 import { demoDate } from "@/lib/demo-calendar";
+import { checklistItemText } from "@/lib/checklist-item-label";
+import { CORPORATE_CHANGE_TYPE_LABELS } from "@/features/corporate-changes/labels";
+import {
+  ACTION_GROUP_DEFINITIONS,
+  type ActionGroupModel,
+  type ActionItem,
+  type ActionUrgency,
+} from "@/features/workspace/action-model";
 
 export type DemoClientRecord = {
   id: string;
@@ -25,14 +38,65 @@ export type DemoClientRecord = {
   dueDate: string;
   paymentStatus: ClientPaymentStatus;
   status: "active";
+  incorporationDate: string;
+  annualReturnBasisDate: string;
+  registeredOffice: string;
+  companySecretary: string;
+  invoiceAmount: number;
 };
 
-const DEMO_REGISTRATION: Record<string, { crNumber: string; brNumber: string }> = {
-  "c-crestview": { crNumber: "DEMO-CR-1001", brNumber: "DEMO-BR-1001" },
-  "c-delta": { crNumber: "DEMO-CR-1002", brNumber: "DEMO-BR-1002" },
-  "c-aurora": { crNumber: "DEMO-CR-1003", brNumber: "DEMO-BR-1003" },
-  "c-harbour": { crNumber: "DEMO-CR-1004", brNumber: "DEMO-BR-1004" },
-  "c-summit": { crNumber: "DEMO-CR-1005", brNumber: "DEMO-BR-1005" },
+const DEMO_COMPANY_PROFILES: Record<
+  string,
+  {
+    crNumber: string;
+    brNumber: string;
+    registeredOffice: string;
+    incorporationDate: string;
+    companySecretary: string;
+    invoiceAmount: number;
+  }
+> = {
+  "c-crestview": {
+    crNumber: "DEMO-CR-1001",
+    brNumber: "DEMO-BR-1001",
+    registeredOffice: "Unit 501, Sample Harbour Building, 10 Demo Road, Central, Hong Kong",
+    incorporationDate: "2021-04-14",
+    companySecretary: "Kossilon Secretaries Limited (Demo)",
+    invoiceAmount: 3800,
+  },
+  "c-delta": {
+    crNumber: "DEMO-CR-1002",
+    brNumber: "DEMO-BR-1002",
+    registeredOffice: "Flat C, 12/F, Sample Commercial Centre, 22 Demo Road, Wan Chai, Hong Kong",
+    incorporationDate: "2020-08-03",
+    companySecretary: "Kossilon Secretaries Limited (Demo)",
+    invoiceAmount: 4200,
+  },
+  "c-aurora": {
+    crNumber: "DEMO-CR-1003",
+    brNumber: "DEMO-BR-1003",
+    registeredOffice: "Room 1502, Example Tower, 68 Sample Avenue, Tsim Sha Tsui, Hong Kong",
+    incorporationDate: "2019-11-18",
+    companySecretary: "Kossilon Secretaries Limited (Demo)",
+    invoiceAmount: 3800,
+  },
+  "c-harbour": {
+    crNumber: "DEMO-CR-1004",
+    brNumber: "DEMO-BR-1004",
+    registeredOffice: "Unit 808, Sample Tower, 18 Demo Street, Quarry Bay, Hong Kong",
+    incorporationDate: "2022-01-10",
+    companySecretary: "Kossilon Secretaries Limited (Demo)",
+    invoiceAmount: 3800,
+  },
+  "c-summit": {
+    crNumber: "DEMO-CR-1005",
+    brNumber: "DEMO-BR-1005",
+    registeredOffice:
+      "Room 1501, 15/F, Sample Commercial Centre, 66 Demo Road, Tsim Sha Tsui, Hong Kong",
+    incorporationDate: "2020-06-22",
+    companySecretary: "Kossilon Secretaries Limited (Demo)",
+    invoiceAmount: 5000,
+  },
 };
 
 const PAYMENT: Record<AnnualReturnPaymentStatus, ClientPaymentStatus> = {
@@ -42,9 +106,13 @@ const PAYMENT: Record<AnnualReturnPaymentStatus, ClientPaymentStatus> = {
 };
 
 function toClient(caseItem: AnnualReturnCase): DemoClientRecord {
-  const registration = DEMO_REGISTRATION[caseItem.clientId] ?? {
+  const profile = DEMO_COMPANY_PROFILES[caseItem.clientId] ?? {
     crNumber: "DEMO-CR-0000",
     brNumber: "DEMO-BR-0000",
+    registeredOffice: "1 Demo Street, Hong Kong",
+    incorporationDate: "2020-01-01",
+    companySecretary: "Kossilon Secretaries Limited (Demo)",
+    invoiceAmount: 3800,
   };
   return {
     id: caseItem.clientId,
@@ -52,13 +120,18 @@ function toClient(caseItem: AnnualReturnCase): DemoClientRecord {
     companyName: caseItem.companyName,
     contactName: caseItem.contactName,
     phone: caseItem.phone,
-    crNumber: registration.crNumber,
-    brNumber: registration.brNumber,
+    crNumber: profile.crNumber,
+    brNumber: profile.brNumber,
     ownerName: caseItem.owner,
     teamName: "示範團隊",
     dueDate: caseItem.dueDate,
     paymentStatus: PAYMENT[caseItem.paymentStatus],
     status: "active",
+    incorporationDate: profile.incorporationDate,
+    annualReturnBasisDate: caseItem.basisDate,
+    registeredOffice: profile.registeredOffice,
+    companySecretary: profile.companySecretary,
+    invoiceAmount: profile.invoiceAmount,
   };
 }
 
@@ -146,6 +219,47 @@ export function demoTodayPage(input: {
         : left.filingDueDate.localeCompare(right.filingDueDate),
     );
   return { rows, counts };
+}
+
+export type DemoAnnualReturnCaseView = {
+  id: string;
+  companyName: string;
+  status: AnnualReturnStatus;
+  dueDate: string;
+  documents: AnnualReturnCase["documents"];
+  timeline: AnnualReturnCase["timeline"];
+  blockers: Array<{ id: string; type: string; label: string }>;
+  daysRemaining: number;
+  nextAction: string;
+  readyForInternalApproval: boolean;
+  filed: boolean;
+};
+
+export function demoAnnualReturnCaseView(caseId: string): DemoAnnualReturnCaseView | undefined {
+  const caseItem = getAnnualReturnCaseById(caseId);
+  if (!caseItem) return undefined;
+  const blockers = getBlockers(caseItem);
+  const riskLevel = getRiskLevel(caseItem);
+  const filed = caseItem.status === "filed";
+  const readyForInternalApproval =
+    !filed && (caseItem.status === "ready-to-file" || riskLevel === "ready-to-file");
+  return {
+    id: caseItem.id,
+    companyName: caseItem.companyName,
+    status: caseItem.status,
+    dueDate: caseItem.dueDate,
+    documents: caseItem.documents.map((document) => ({ ...document })),
+    timeline: caseItem.timeline.map((event) => ({ ...event })),
+    blockers: blockers.map(({ id, type, label }) => ({ id, type, label })),
+    daysRemaining: hongKongDaysUntil(caseItem.dueDate),
+    nextAction: filed
+      ? "毋須跟進"
+      : readyForInternalApproval
+        ? "核對交件套件及人手批准"
+        : getNextAction(caseItem),
+    readyForInternalApproval,
+    filed,
+  };
 }
 
 export type DemoWorkQueueView = "mine" | "team" | "breached";
@@ -945,4 +1059,221 @@ export function demoPilotSnapshot() {
       { label: "已發送訊息", value: "0" },
     ],
   };
+}
+
+function demoUrgency(daysRemaining: number | null): ActionUrgency {
+  if (daysRemaining === null) return "normal";
+  if (daysRemaining < 0) return "overdue";
+  if (daysRemaining === 0) return "today";
+  if (daysRemaining <= 7) return "soon";
+  return "normal";
+}
+
+function demoDueLabel(daysRemaining: number | null, dueDate: string | null | undefined) {
+  if (daysRemaining === null) return dueDate ?? undefined;
+  if (daysRemaining < 0) return `已逾期 ${-daysRemaining} 日`;
+  if (daysRemaining === 0) return "今日到期";
+  return `尚餘 ${daysRemaining} 日`;
+}
+
+export function demoActionGroups(): ActionGroupModel[] {
+  const clients = demoClients();
+  const clientByCase = new Map(clients.map((client) => [client.caseId, client]));
+  const seenAnnualCases = new Set<string>();
+  const annualRows = (view: Parameters<typeof demoTodayPage>[0]["view"]) =>
+    demoTodayPage({ view, q: "", sort: "deadline" }).rows;
+
+  const takeAnnual = (view: Parameters<typeof demoTodayPage>[0]["view"]) =>
+    annualRows(view).filter((row) => !seenAnnualCases.has(row.caseId));
+
+  const annualAction = (
+    row: ReturnType<typeof annualRows>[number],
+    group: "needs" | "waiting" | "ready" | "manager",
+  ): ActionItem => {
+    seenAnnualCases.add(row.caseId);
+    const client = clientByCase.get(row.caseId);
+    const nextStep = {
+      needs: "開啟案件並覆核已收到的文件",
+      waiting: "向客戶跟進尚未提交的文件",
+      ready: "核對交件套件及人手批准",
+      manager: "核對回件及異常",
+    }[group];
+    const primaryLabel = {
+      needs: "開始覆核",
+      waiting: "跟進文件",
+      ready: "核對交件套件",
+      manager: "處理回件",
+    }[group];
+    const workLabel = {
+      needs: `${row.returnYear} 周年申報 · 內部覆核`,
+      waiting: `${row.returnYear} 周年申報 · 等待文件`,
+      ready: `${row.returnYear} 周年申報 · 待核對交件`,
+      manager: `${row.returnYear} 周年申報 · 回件異常`,
+    }[group];
+    return {
+      id: `annual:${row.caseId}`,
+      companyId: client?.id,
+      companyName: row.companyName,
+      workLabel,
+      nextStep,
+      reason: row.blocker,
+      dueLabel: demoDueLabel(row.daysRemaining, row.filingDueDate),
+      urgency: demoUrgency(row.daysRemaining),
+      primaryLabel,
+      primaryTarget: { kind: "annual-return", id: row.caseId, returnTo: "/today" },
+      ...(client
+        ? {
+            secondaryLabel: "公司檔案",
+            secondaryTarget: { kind: "company", id: client.id, returnTo: "/today" } as const,
+          }
+        : {}),
+      details: [
+        { label: "負責同事", value: row.ownerName },
+        { label: "申報到期日", value: row.filingDueDate },
+        { label: "申報年度", value: String(row.returnYear) },
+      ],
+    };
+  };
+
+  const needsYouAnnual = [...takeAnnual("awaitingMyReview"), ...takeAnnual("newlyReceived")].map(
+    (row) => annualAction(row, "needs"),
+  );
+  const waitingAnnual = takeAnnual("chaseToday").map((row) => annualAction(row, "waiting"));
+  const readyAnnual = takeAnnual("readyToFile").map((row) => annualAction(row, "ready"));
+  const managerAnnual = takeAnnual("returnsAndExceptions").map((row) =>
+    annualAction(row, "manager"),
+  );
+
+  const approvalOther: ActionItem[] = [];
+  const waitingOther: ActionItem[] = [];
+  const managerOther: ActionItem[] = [];
+
+  for (const incorporation of demoIncorporationCases()) {
+    if (incorporation.status === "Completed") continue;
+    const missing = incorporation.checklist.filter(
+      (item) => item.required && item.status !== "Verified",
+    );
+    const base = {
+      id: `incorporation:${incorporation.id}`,
+      companyName: incorporation.proposedCompanyNameEn,
+      workLabel: "公司註冊",
+      primaryTarget: {
+        kind: "incorporation" as const,
+        id: incorporation.id,
+        returnTo: "/today",
+      },
+      details: [
+        { label: "負責同事", value: incorporation.ownerName },
+        { label: "目標完成日", value: incorporation.targetCompletionDate },
+        { label: "狀態", value: incorporation.status },
+      ],
+    };
+    const dueDate = incorporation.targetCompletionDate;
+    const daysRemaining = hongKongDaysUntil(dueDate);
+    if (incorporation.status === "Ready to file") {
+      approvalOther.push({
+        ...base,
+        nextStep: "覆核公司註冊文件及交件資格",
+        reason: "文件清單已核對，仍需人手核對交件證據；狀態標籤不代表已可交件。",
+        dueLabel: demoDueLabel(daysRemaining, dueDate),
+        urgency: demoUrgency(daysRemaining),
+        primaryLabel: "覆核公司註冊",
+      });
+    } else if (incorporation.status === "Filed with Registrar") {
+      managerOther.push({
+        ...base,
+        nextStep: "核對公司註冊回件及結果",
+        reason: "已遞交但仍待核對登記結果，不能當作已完成。",
+        dueLabel: demoDueLabel(daysRemaining, dueDate),
+        urgency: demoUrgency(daysRemaining),
+        primaryLabel: "核對公司註冊",
+      });
+    } else if (incorporation.status === "Documents pending" || incorporation.status === "Intake") {
+      waitingOther.push({
+        ...base,
+        nextStep: "追收及核對缺少文件",
+        reason:
+          missing.length > 0
+            ? `尚欠：${checklistItemText(missing[0]!.itemLabel)}`
+            : "文件清單仍待核對。",
+        dueLabel: demoDueLabel(daysRemaining, dueDate),
+        urgency: demoUrgency(daysRemaining),
+        primaryLabel: "開啟公司註冊",
+      });
+    }
+  }
+
+  for (const change of demoCorporateChanges()) {
+    if (["Completed", "Cancelled"].includes(change.status)) continue;
+    const missing = change.checklistItems.filter(
+      (item) => item.required && item.status !== "Verified",
+    );
+    const client = clients.find((candidate) => candidate.id === change.companyId);
+    const base = {
+      id: `corporate-change:${change.id}`,
+      companyId: client?.id,
+      companyName: change.companyName,
+      workLabel: `公司變更 · ${CORPORATE_CHANGE_TYPE_LABELS[change.changeType]}`,
+      primaryTarget: {
+        kind: "corporate-change" as const,
+        id: change.id,
+        returnTo: "/today",
+      },
+      ...(client
+        ? {
+            secondaryLabel: "公司檔案",
+            secondaryTarget: { kind: "company" as const, id: client.id, returnTo: "/today" },
+          }
+        : {}),
+      details: [
+        { label: "負責同事", value: change.ownerName },
+        { label: "狀態", value: change.status },
+        { label: "報價", value: `HKD ${change.quotedFee.toLocaleString("en-HK")}` },
+      ],
+    };
+    const daysRemaining = hongKongDaysUntil(change.dueDate);
+    if (change.status === "Ready to file") {
+      approvalOther.push({
+        ...base,
+        nextStep: "覆核公司變更文件及交件資格",
+        reason: "文件清單已核對，仍需在個案內完成人手覆核；狀態標籤不代表已可交件。",
+        dueLabel: demoDueLabel(daysRemaining, change.dueDate),
+        urgency: demoUrgency(daysRemaining),
+        primaryLabel: "覆核公司變更",
+      });
+    } else if (change.status === "Filed with Registrar") {
+      managerOther.push({
+        ...base,
+        nextStep: "核對公司變更回件及結果",
+        reason: "已遞交但仍待核對登記結果，不能當作已完成。",
+        dueLabel: demoDueLabel(daysRemaining, change.dueDate),
+        urgency: demoUrgency(daysRemaining),
+        primaryLabel: "核對公司變更",
+      });
+    } else {
+      waitingOther.push({
+        ...base,
+        nextStep: "追收及核對缺少文件",
+        reason:
+          missing.length > 0
+            ? `尚欠：${checklistItemText(missing[0]!.itemLabel)}`
+            : "文件清單仍待核對。",
+        dueLabel: demoDueLabel(daysRemaining, change.dueDate),
+        urgency: demoUrgency(daysRemaining),
+        primaryLabel: "處理公司變更",
+      });
+    }
+  }
+
+  const itemsByGroup: Record<string, ActionItem[]> = {
+    "needs-you": needsYouAnnual,
+    "waiting-client": [...waitingAnnual, ...waitingOther],
+    "ready-submit": readyAnnual,
+    manager: [...managerAnnual, ...approvalOther, ...managerOther],
+  };
+
+  return ACTION_GROUP_DEFINITIONS.map((definition) => ({
+    ...definition,
+    items: itemsByGroup[definition.key] ?? [],
+  }));
 }

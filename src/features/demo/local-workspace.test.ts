@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  demoActionGroups,
+  demoAnnualReturnCaseView,
   demoClient,
   demoClients,
   demoCorporateChange,
@@ -16,6 +18,61 @@ import {
 } from "./local-workspace";
 
 describe("local demo workspace", () => {
+  it("organizes the demo into four populated next-action groups with company workspace links", () => {
+    const groups = demoActionGroups();
+    expect(groups.map((group) => group.key)).toEqual([
+      "needs-you",
+      "waiting-client",
+      "ready-submit",
+      "manager",
+    ]);
+    expect(groups.every((group) => group.items.length > 0)).toBe(true);
+    expect(groups.find((group) => group.key === "needs-you")?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ companyName: "Crestview Logistics Limited" }),
+      ]),
+    );
+    expect(groups.find((group) => group.key === "waiting-client")?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ companyName: "Delta Bloom Ventures Limited" }),
+      ]),
+    );
+    expect(groups.find((group) => group.key === "ready-submit")?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ companyName: "Harbour Pixel Studio Limited" }),
+      ]),
+    );
+    expect(
+      groups
+        .find((group) => group.key === "ready-submit")
+        ?.items.every((item) => item.primaryTarget.kind === "annual-return"),
+    ).toBe(true);
+    expect(groups.find((group) => group.key === "manager")?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "incorporation:inc-amber-field",
+          primaryLabel: "覆核公司註冊",
+          reason: expect.stringContaining("不代表已可交件"),
+        }),
+        expect.objectContaining({
+          id: "corporate-change:cc-delta-name",
+          primaryLabel: "覆核公司變更",
+          reason: expect.stringContaining("不代表已可交件"),
+        }),
+      ]),
+    );
+    expect(groups.find((group) => group.key === "manager")?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ companyName: "Delta Bloom Ventures Limited" }),
+      ]),
+    );
+    const withCompanyLink = groups
+      .flatMap((group) => group.items)
+      .filter((item) => item.secondaryTarget?.kind === "company");
+    expect(withCompanyLink.length).toBeGreaterThan(0);
+    expect(withCompanyLink.every((item) => item.primaryTarget.kind !== "company")).toBe(true);
+  });
+
   it("lists the sample companies already used by the annual-return demo", () => {
     const names = demoClients().map((client) => client.companyName);
     expect(names).toEqual(
@@ -45,6 +102,13 @@ describe("local demo workspace", () => {
     expect(ready.rows.map((row) => row.companyName)).toContain("Harbour Pixel Studio Limited");
     const searched = demoTodayPage({ view: "chaseToday", q: "Delta", sort: "company" });
     expect(searched.rows.map((row) => row.companyName)).toEqual(["Delta Bloom Ventures Limited"]);
+  });
+
+  it("describes ready annual work as an internal approval step, never an external submission", () => {
+    const view = demoAnnualReturnCaseView("ar-harbour");
+    expect(view?.readyForInternalApproval).toBe(true);
+    expect(view?.nextAction).toBe("核對交件套件及人手批准");
+    expect(view?.nextAction).not.toContain("遞交");
   });
 
   it("describes a paused demonstration operations view with nothing sent", () => {

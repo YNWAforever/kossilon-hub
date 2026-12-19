@@ -1,12 +1,13 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { checklistItemText } from "@/lib/checklist-item-label";
-import { WORK_VIEWS, type WorkViewKey } from "@/features/annual-return/work-views";
+import { formatDate, formatDateTime } from "@/lib/format-date";
 import { COMPANY_STATUS_LABELS, PAYMENT_STATUS_LABELS } from "@/features/clients/labels";
+import { clientDetailSearch } from "@/features/clients/register-view-state";
 import {
   CORPORATE_CHANGE_STATUS_LABELS,
   CORPORATE_CHANGE_TYPE_LABELS,
@@ -27,7 +28,16 @@ import {
   WORK_ITEM_STATUS_LABELS,
   workTypeLabel,
 } from "@/features/work-items/labels";
+import { ActionHome } from "@/features/workspace/action-home";
+import type { ActionGroupKey, ActionUrgency } from "@/features/workspace/action-model";
 import {
+  CompanyWorkspaceShell,
+  type CompanyNextStep,
+  type CompanyWorkspaceSection,
+} from "@/features/workspace/company-workspace";
+import {
+  demoAnnualReturnCaseView,
+  demoActionGroups,
   demoClient,
   demoClients,
   demoCorporateChange,
@@ -37,8 +47,8 @@ import {
   demoIncorporationCases,
   demoOperationsSnapshot,
   demoPilotSnapshot,
-  demoTodayPage,
   demoWorkQueuePage,
+  type DemoAnnualReturnCaseView,
   type DemoCorporateChange,
   type DemoWorkQueuePriority,
   type DemoWorkQueueSla,
@@ -55,94 +65,44 @@ function DemoNote({ children }: { children: string }) {
   );
 }
 
+const DEMO_ANNUAL_STATUS_LABELS: Record<DemoAnnualReturnCaseView["status"], string> = {
+  preparing: "準備中",
+  "waiting-documents": "等待文件",
+  "payment-pending": "待付款",
+  "internal-review": "內部覆核",
+  "ready-to-file": "可遞交",
+  filed: "已遞交",
+};
+
 export function DemoTodayScreen() {
-  const [view, setView] = useState<WorkViewKey>("chaseToday");
-  const [q, setQ] = useState("");
-  const [sort, setSort] = useState<"deadline" | "company">("deadline");
-  const page = useMemo(() => demoTodayPage({ view, q, sort }), [view, q, sort]);
-  const definition = WORK_VIEWS.find((item) => item.key === view)!;
+  const [activeGroup, setActiveGroup] = useState<ActionGroupKey>("needs-you");
+  const groups = useMemo(() => demoActionGroups(), []);
 
   return (
-    <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="今日工作" title="今日工作" />
-      <DemoNote>以下是示範案件，只供本機檢視。開啟案件不會寫入正式資料，也不會發送提醒。</DemoNote>
-      <div className="flex flex-wrap gap-3">
-        <label className="flex flex-col gap-1 text-sm">
-          搜尋今日工作
-          <Input className="min-h-11" value={q} onChange={(event) => setQ(event.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          排列
-          <Select
-            className="min-h-11"
-            value={sort}
-            onChange={(event) => setSort(event.target.value as "deadline" | "company")}
-          >
-            <option value="deadline">到期日先後</option>
-            <option value="company">公司名稱</option>
-          </Select>
-        </label>
-      </div>
-      <nav className="flex flex-wrap gap-2" aria-label="今日工作分類">
-        {WORK_VIEWS.map((item) => (
-          <Button
-            key={item.key}
-            aria-pressed={item.key === view}
-            variant={item.key === view ? "primary" : "outline"}
-            className="min-h-11"
-            onClick={() => setView(item.key)}
-            type="button"
-          >
-            {item.label} ({page.counts[item.key]})
+    <ActionHome
+      eyebrow="主頁"
+      title="今日工作"
+      subtitle="先處理需要你的事，其餘工作已按下一步整理。"
+      notice={
+        <DemoNote>虛構示範資料。所有提醒保持暫停，開啟案件不會發送訊息或修改正式資料。</DemoNote>
+      }
+      groups={groups}
+      activeGroup={activeGroup}
+      onGroupChange={setActiveGroup}
+      advancedTools={
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline" className="min-h-11">
+            <Link to="/annual-returns">查看周年申報總表</Link>
           </Button>
-        ))}
-      </nav>
-      <section className="rounded-lg border bg-card">
-        <div className="border-b p-4">
-          <h2 className="text-base font-semibold">{definition.label}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{definition.description}</p>
+          <Button asChild variant="outline" className="min-h-11">
+            <Link to="/work-queue">查看工作隊列</Link>
+          </Button>
+          <Button asChild variant="outline" className="min-h-11">
+            <Link to="/clients">查看所有客戶</Link>
+          </Button>
         </div>
-        {page.rows.length === 0 ? (
-          <p className="p-4 text-sm text-muted-foreground">
-            {q ? "此搜尋沒有符合的工作。可清除搜尋或選擇另一分類。" : "現時沒有這一類工作。"}
-          </p>
-        ) : (
-          <div className="divide-y">
-            {page.rows.map((row) => (
-              <div
-                key={row.caseId}
-                className="grid gap-2 p-4 text-sm md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_140px_auto] md:items-center"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{row.companyName}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {row.returnYear} · {row.ownerName}
-                  </p>
-                </div>
-                <p className="text-muted-foreground">{row.blocker}</p>
-                <p
-                  className={
-                    row.daysRemaining < 0 ? "text-status-red-text" : "text-muted-foreground"
-                  }
-                >
-                  {row.daysRemaining < 0
-                    ? `已逾期 ${-row.daysRemaining} 日`
-                    : `尚餘 ${row.daysRemaining} 日`}
-                </p>
-                <Button asChild className="min-h-11 justify-self-start md:justify-self-end">
-                  <Link to="/annual-returns/$id" params={{ id: row.caseId }}>
-                    開啟案件
-                  </Link>
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-      <p className="text-sm text-muted-foreground">
-        公司註冊及公司變更在示範模式沒有另備案件。周年申報的示範案件列於上方。
-      </p>
-    </main>
+      }
+    />
   );
 }
 
@@ -200,7 +160,7 @@ export function DemoClientRegister() {
   );
 }
 
-export function DemoClientDetail({ clientId }: { clientId: string }) {
+export function DemoClientDetail({ clientId, returnTo }: { clientId: string; returnTo?: string }) {
   const client = demoClient(clientId);
   if (!client) {
     return (
@@ -214,28 +174,323 @@ export function DemoClientDetail({ clientId }: { clientId: string }) {
     );
   }
 
+  const safeReturnTo = clientDetailSearch({ returnTo }).returnTo;
+  const returnTarget =
+    safeReturnTo.startsWith("/today") || safeReturnTo.startsWith("/clients")
+      ? safeReturnTo
+      : "/clients";
+  const returnLabel = safeReturnTo.startsWith("/today") ? "返回今日工作" : "返回客戶";
+  const caseItem = demoAnnualReturnCaseView(client.caseId);
+  const changes = demoCorporateChanges().filter((change) => change.companyId === client.id);
+  const incorporations = demoIncorporationCases().filter(
+    (incorporation) => incorporation.companyId === client.id,
+  );
+  const blockers = caseItem?.blockers ?? [];
+  const daysRemaining = caseItem?.daysRemaining ?? null;
+  const urgency: ActionUrgency =
+    daysRemaining === null
+      ? "normal"
+      : daysRemaining < 0
+        ? "overdue"
+        : daysRemaining === 0
+          ? "today"
+          : daysRemaining <= 7
+            ? "soon"
+            : "normal";
+  const nextAction = caseItem?.nextAction ?? "核對公司資料";
+  const filed = caseItem?.filed ?? false;
+  const ready = caseItem?.readyForInternalApproval ?? false;
+  const documentOutstanding = blockers.some(
+    (blocker) => blocker.type === "document" || blocker.type === "signature",
+  );
+  const paymentOutstanding = blockers.some((blocker) => blocker.type === "payment");
+  const dueLabel =
+    daysRemaining === null
+      ? undefined
+      : daysRemaining < 0
+        ? `已逾期 ${-daysRemaining} 日`
+        : daysRemaining === 0
+          ? "今日到期"
+          : `尚餘 ${daysRemaining} 日`;
+
+  const nextStep: CompanyNextStep = filed
+    ? {
+        title: "周年申報已遞交",
+        description: "此公司目前沒有需要你跟進的周年申報工作。",
+        steps: [
+          { label: "確認公司資料", state: "done" },
+          { label: "收集文件", state: "done" },
+          { label: "核對付款", state: "done" },
+          { label: "核對交件", state: "done" },
+        ],
+      }
+    : {
+        title: nextAction,
+        description: ready
+          ? "請只在系統內核對交件套件及人手批准；示範模式不會向外部遞交。"
+          : blockers.length > 0
+            ? blockers
+                .slice(0, 2)
+                .map((blocker) => blocker.label)
+                .join("、")
+            : "文件及付款資料已齊備，可繼續核對下一步。",
+        dueLabel,
+        urgency,
+        steps: [
+          { label: "確認公司資料", state: "done" },
+          { label: "收集文件", state: documentOutstanding ? "current" : "done" },
+          {
+            label: "核對付款",
+            state: paymentOutstanding ? (documentOutstanding ? "upcoming" : "current") : "done",
+          },
+          { label: "核對交件", state: ready ? "current" : "upcoming" },
+        ],
+        ...(caseItem
+          ? {
+              action: {
+                label: ready ? "核對交件套件" : "開啟周年申報",
+                target: { kind: "annual-return" as const, id: caseItem.id },
+              },
+            }
+          : {}),
+      };
+
+  const sections: CompanyWorkspaceSection[] = [
+    {
+      key: "overview",
+      label: "概覽",
+      content: (
+        <WorkspacePanel title="公司資料">
+          <dl className="grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-3">
+            {[
+              ["公司狀態", COMPANY_STATUS_LABELS[client.status]],
+              ["負責同事", client.ownerName],
+              ["團隊", client.teamName],
+              ["成立日期", formatDate(client.incorporationDate)],
+              ["周年申報基準日", formatDate(client.annualReturnBasisDate)],
+              ["公司秘書", client.companySecretary],
+              ["註冊辦事處", client.registeredOffice],
+              ["聯絡人", `${client.contactName} · ${client.phone}`],
+              ["付款狀態", PAYMENT_STATUS_LABELS[client.paymentStatus]],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-lg bg-muted/35 px-3 py-2.5">
+                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dd className="mt-1 break-words font-medium text-foreground">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </WorkspacePanel>
+      ),
+    },
+    {
+      key: "filings",
+      label: "周年申報",
+      content: (
+        <WorkspacePanel title="周年申報案件">
+          {caseItem ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="font-medium">{caseItem.companyName}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {DEMO_ANNUAL_STATUS_LABELS[caseItem.status]} · 到期日{" "}
+                    {formatDate(caseItem.dueDate)}
+                  </p>
+                </div>
+                <Button asChild variant="outline" className="min-h-11">
+                  <Link to="/annual-returns/$id" params={{ id: caseItem.id }}>
+                    開啟周年申報案件
+                  </Link>
+                </Button>
+              </div>
+              <div className="rounded-lg bg-muted/35 p-3 text-sm">
+                <p className="font-medium">{nextAction}</p>
+                <p className="mt-1 text-muted-foreground">
+                  {blockers.length > 0
+                    ? blockers.map((blocker) => blocker.label).join("、")
+                    : "目前沒有阻礙事項。"}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">尚未有周年申報案件。</p>
+          )}
+        </WorkspacePanel>
+      ),
+    },
+    {
+      key: "documents",
+      label: "文件",
+      content: (
+        <WorkspacePanel title="文件清單">
+          {caseItem?.documents.length ? (
+            <div className="divide-y">
+              {caseItem.documents.map((document) => (
+                <div
+                  key={document.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
+                >
+                  <span>{checklistItemText(document.label)}</span>
+                  <span
+                    className={
+                      document.received
+                        ? "rounded-full bg-status-green-soft px-2.5 py-1 text-xs text-status-green-text"
+                        : "rounded-full bg-status-yellow-soft px-2.5 py-1 text-xs text-status-yellow-text"
+                    }
+                  >
+                    {document.received ? "已收到" : "尚欠"}
+                  </span>
+                </div>
+              ))}
+              <div className="pt-3">
+                <Button asChild variant="outline" className="min-h-11">
+                  <Link to="/documents" search={{ caseId: client.caseId }}>
+                    查看案件文件
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">尚未有文件紀錄。</p>
+          )}
+        </WorkspacePanel>
+      ),
+    },
+    {
+      key: "payments",
+      label: "付款",
+      content: (
+        <WorkspacePanel title="付款">
+          <div className="flex flex-wrap items-center justify-between gap-4 text-sm">
+            <div>
+              <p className="text-lg font-semibold">
+                HK${client.invoiceAmount.toLocaleString("en-HK")}
+              </p>
+              <p className="mt-1 text-muted-foreground">
+                {PAYMENT_STATUS_LABELS[client.paymentStatus]}
+              </p>
+            </div>
+            <span
+              className={
+                client.paymentStatus === "Payment received"
+                  ? "rounded-full bg-status-green-soft px-3 py-1 text-xs font-medium text-status-green-text"
+                  : "rounded-full bg-status-yellow-soft px-3 py-1 text-xs font-medium text-status-yellow-text"
+              }
+            >
+              {client.paymentStatus === "Payment received" ? "款項已確認" : "仍待核對"}
+            </span>
+          </div>
+          <p className="mt-3 text-sm text-muted-foreground">
+            付款證據及金額以周年申報案件內的覆核紀錄為準。
+          </p>
+        </WorkspacePanel>
+      ),
+    },
+    {
+      key: "changes",
+      label: "公司變更",
+      content: (
+        <WorkspacePanel title="公司變更及註冊">
+          {changes.length === 0 && incorporations.length === 0 ? (
+            <p className="text-sm text-muted-foreground">目前沒有公司變更或註冊案件。</p>
+          ) : (
+            <div className="divide-y">
+              {changes.map((change) => (
+                <div
+                  key={change.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                >
+                  <div>
+                    <p className="font-medium">{CORPORATE_CHANGE_TYPE_LABELS[change.changeType]}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {CORPORATE_CHANGE_STATUS_LABELS[change.status]} · 到期日{" "}
+                      {formatDate(change.dueDate)}
+                    </p>
+                  </div>
+                  <Button asChild variant="outline" className="min-h-11">
+                    <Link to="/corporate-changes/$id" params={{ id: change.id }}>
+                      開啟公司變更
+                    </Link>
+                  </Button>
+                </div>
+              ))}
+              {incorporations.map((incorporation) => (
+                <div
+                  key={incorporation.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                >
+                  <div>
+                    <p className="font-medium">公司註冊 · {incorporation.proposedCompanyNameEn}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {INCORPORATION_STATUS_LABELS[incorporation.status]}
+                    </p>
+                  </div>
+                  <Button asChild variant="outline" className="min-h-11">
+                    <Link to="/incorporation/$id" params={{ id: incorporation.id }}>
+                      開啟公司註冊
+                    </Link>
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </WorkspacePanel>
+      ),
+    },
+    {
+      key: "history",
+      label: "歷史",
+      content: (
+        <WorkspacePanel title="最近紀錄">
+          {caseItem?.timeline.length ? (
+            <ol className="space-y-3">
+              {caseItem.timeline.map((event) => (
+                <li key={event.id} className="rounded-lg border bg-background px-3 py-2.5 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">{event.label}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {formatDateTime(event.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-muted-foreground">{event.detail}</p>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="text-sm text-muted-foreground">尚未有紀錄。</p>
+          )}
+        </WorkspacePanel>
+      ),
+    },
+  ];
+
   return (
-    <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="案件與客戶" title={client.companyName} />
-      <DemoNote>這是虛構客戶資料，只供本機檢視。提醒保持暫停。</DemoNote>
-      <section className="grid gap-3 rounded-lg border bg-card p-4 text-sm md:grid-cols-2">
-        <p>CR：{client.crNumber}</p>
-        <p>BR：{client.brNumber}</p>
-        <p>狀態：{COMPANY_STATUS_LABELS[client.status]}</p>
-        <p>負責人：{client.ownerName}</p>
-        <p>團隊：{client.teamName}</p>
-        <p>付款：{PAYMENT_STATUS_LABELS[client.paymentStatus]}</p>
-        <p>周年申報限期：{client.dueDate}</p>
-        <p>
-          主要聯絡人：{client.contactName} · {client.phone}
-        </p>
-      </section>
-      <Button asChild>
-        <Link to="/annual-returns/$id" params={{ id: client.caseId }}>
-          開啟周年申報案件
-        </Link>
-      </Button>
-    </main>
+    <CompanyWorkspaceShell
+      key={client.id}
+      title={client.companyName}
+      crNumber={client.crNumber}
+      brNumber={client.brNumber}
+      statusLabel={COMPANY_STATUS_LABELS[client.status]}
+      ownerName={client.ownerName}
+      teamName={client.teamName}
+      notice={<DemoNote>這是虛構客戶資料，只供本機檢視。提醒保持暫停。</DemoNote>}
+      headerActions={
+        <Button asChild variant="outline" className="min-h-11">
+          <a href={returnTarget}>{returnLabel}</a>
+        </Button>
+      }
+      nextStep={nextStep}
+      sections={sections}
+    />
+  );
+}
+
+function WorkspacePanel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border bg-card p-4 md:p-5">
+      <h2 className="font-display text-lg font-semibold">{title}</h2>
+      <div className="mt-4">{children}</div>
+    </section>
   );
 }
 

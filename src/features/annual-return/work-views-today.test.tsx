@@ -38,10 +38,21 @@ vi.mock("@tanstack/react-router", async (original) => ({
     children,
   }: {
     to: string;
-    params: { id: string };
-    search: Record<string, string>;
+    params?: { id?: string };
+    search?: Record<string, string>;
     children: import("react").ReactNode;
-  }) => <a href={to.replace("$id", params.id) + "?" + new URLSearchParams(search)}>{children}</a>,
+  }) => (
+    <a
+      href={
+        to.replace("$id", params?.id ?? "") +
+        (search && Object.keys(search).length > 0
+          ? `?${new URLSearchParams(search).toString()}`
+          : "")
+      }
+    >
+      {children}
+    </a>
+  ),
 }));
 import { Route } from "@/routes/today";
 const Page = Route.options.component!;
@@ -131,9 +142,9 @@ describe("Today incorporation and corporate change work", () => {
       nextCursor: null,
     });
     await mount();
-    await screen.findByRole("link", { name: "開啟案件" }, { timeout: 5000 });
+    await screen.findByRole("link", { name: "跟進文件" }, { timeout: 5000 });
     await screen.findByRole("link", { name: "開啟公司註冊" }, { timeout: 5000 });
-    for (const name of ["開啟案件", "開啟公司註冊", "開啟公司變更"]) {
+    for (const name of ["跟進文件", "開啟公司註冊", "處理公司變更"]) {
       const detail = new URL(
         screen.getByRole("link", { name }).getAttribute("href")!,
         "https://local.test",
@@ -150,22 +161,23 @@ describe("Today incorporation and corporate change work", () => {
     expect(screen.getByRole("link", { name: "開啟公司註冊" }).getAttribute("href")).toContain(
       "/incorporation/inc-a?",
     );
-    const change = screen.getByRole("link", { name: "開啟公司變更" }).getAttribute("href")!;
+    const change = screen.getByRole("link", { name: "處理公司變更" }).getAttribute("href")!;
     expect(change).toContain("/corporate-changes/change-a?");
     expect(new URL(change, "https://local.test").searchParams.get("returnTo")).toContain(
       "q=%E6%B5%B7%E6%B8%AF",
     );
     expect(screen.getAllByText("追收及核對缺少文件")).toHaveLength(2);
-    expect(screen.getByText("期限未能判定")).toBeTruthy();
+    expect(screen.getAllByText("期限未能判定").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/覆核人未指定/)).toHaveLength(2);
     expect(screen.getAllByText(/2026\/10\/23.*00:30/)).toHaveLength(2);
   });
   it("keeps read failures separate from zero work and offers retry", async () => {
     state.read.mockRejectedValue(new Error("unavailable"));
     await mount();
-    await screen.findByText(/公司註冊及公司變更未能載入/);
-    expect(screen.queryByText("此分類沒有符合的公司註冊或公司變更工作。")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "重試其他業務" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("不可視為完整");
+    expect(screen.queryByText("目前沒有等待客戶補交的工作。")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重新載入" }));
     await waitFor(() => expect(state.read).toHaveBeenCalledTimes(2));
   });
   it("requests a bounded page and uses an independent continuation", async () => {

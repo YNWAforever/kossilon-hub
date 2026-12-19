@@ -75,6 +75,8 @@ export type OutstandingDocument = { label: string; status: "Missing" | "Rejected
 
 export type WorkViewRow = {
   caseId: string;
+  /** Canonical company id for the guided company workspace. */
+  companyId?: string;
   companyName: string;
   returnYear: number;
   filingDueDate: string;
@@ -103,6 +105,7 @@ function isMutable(case_: AnnualReturnCase): boolean {
 function baseRow(case_: AnnualReturnCase, today: string, blocker: string): WorkViewRow {
   return {
     caseId: case_.id,
+    companyId: case_.companyId,
     companyName: case_.companyName,
     returnYear: case_.returnYear,
     filingDueDate: case_.filingDueDate,
