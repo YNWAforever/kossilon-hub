@@ -92,11 +92,12 @@ describe("clients route across data modes", () => {
     expect(html).not.toContain("並無示範資料");
   });
 
-  it("renders the demo notice at /clients in demo mode", async () => {
+  it("renders the demo client register at /clients in demo mode", async () => {
     const html = await renderRoute("/clients", "demo");
 
-    expect(html).toContain("並無示範資料");
-    expect(html).not.toContain("搜尋公司名稱、CR 或 BR 號碼");
+    expect(html).toContain("Crestview Logistics Limited");
+    expect(html).toContain("搜尋公司名稱、CR 或 BR 號碼");
+    expect(html).not.toContain("並無示範資料");
   });
 
   it("renders the production detail screen at /clients/$id in production mode", async () => {
@@ -106,10 +107,12 @@ describe("clients route across data modes", () => {
     expect(html).not.toContain("並無示範資料");
   });
 
-  it("renders the demo notice at /clients/$id in demo mode", async () => {
-    const html = await renderRoute("/clients/11111111-1111-4111-8111-111111111111", "demo");
+  it("renders the demo client detail at /clients/$id in demo mode", async () => {
+    const html = await renderRoute("/clients/c-crestview", "demo");
 
-    expect(html).toContain("並無示範資料");
+    expect(html).toContain("Crestview Logistics Limited");
+    expect(html).toContain("Samuel Cheng");
     expect(html).not.toContain("載入客戶資料中");
+    expect(html).not.toContain("並無示範資料");
   });
 });

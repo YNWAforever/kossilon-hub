@@ -2,7 +2,7 @@ import { pageTitle } from "@/lib/page-title";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, type SearchSchemaInput } from "@tanstack/react-router";
 
-import { DemoUnavailable } from "@/components/demo-unavailable";
+import { DemoOperationsScreen } from "@/features/demo/demo-screens";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { NotificationDispatchCard } from "@/features/operations/notification-dispatch-card";
@@ -126,12 +126,7 @@ function OperationsRoute() {
   });
 
   if (dataMode !== "production") {
-    return (
-      <main className="flex-1 space-y-4 p-6">
-        <PageHeader eyebrow="管理" title="系統運作" />
-        <DemoUnavailable message="系統運作讀取正式資料。示範模式沒有排程，也沒有可讀取的執行紀錄。" />
-      </main>
-    );
+    return <DemoOperationsScreen />;
   }
 
   if (search.view === "portfolio") {

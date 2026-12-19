@@ -10,7 +10,7 @@ import {
   type SearchSchemaInput,
 } from "@tanstack/react-router";
 
-import { DemoUnavailable } from "@/components/demo-unavailable";
+import { DemoTodayScreen } from "@/features/demo/demo-screens";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
@@ -129,12 +129,7 @@ function TodayRoute() {
   );
 
   if (dataMode !== "production") {
-    return (
-      <main className="flex-1 space-y-4 p-6">
-        <PageHeader eyebrow="今日工作" title="今日工作" />
-        <DemoUnavailable message="今日工作讀取正式資料，示範模式沒有可讀取的案件。" />
-      </main>
-    );
+    return <DemoTodayScreen />;
   }
 
   const annualReadBlocked = viewsQuery.isError || viewsQuery.isFetching;

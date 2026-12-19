@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PageHeader } from "@/components/page-header";
+import { useAuth } from "@/features/auth/auth-context-neon";
+import { DemoPilotScreen } from "@/features/demo/demo-screens";
 import { ClientRequestPanel } from "@/features/pilot/client-request-panel";
 import { PilotScorecardPanel } from "@/features/pilot/scorecard-panel";
 import { PilotControlsPanel } from "@/features/pilot/controls-panel";
@@ -13,7 +15,11 @@ export const Route = createFileRoute("/pilot")({
 
 function PilotRoute() {
   const { dataMode, actor } = Route.useRouteContext();
+  const { session } = useAuth();
   const allowed = dataMode === "production" && actor?.role === "Admin" && actor.active === true;
+  if (dataMode !== "production") {
+    return <DemoPilotScreen allowed={session?.role === "Admin"} />;
+  }
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
@@ -21,11 +27,7 @@ function PilotRoute() {
         title="試行控制中心"
         subtitle="以虛構資料及受控證據準備設計夥伴試行；不發送訊息或啟動公司提醒。"
       />
-      {dataMode !== "production" ? (
-        <p className="rounded-md border bg-card p-4 text-sm">
-          試行控制中心只在正式資料模式讀取已驗證的公司及操作紀錄。示範模式不含此頁資料。
-        </p>
-      ) : !allowed ? (
+      {!allowed ? (
         <p className="rounded-md border bg-card p-4 text-sm">只有有效管理員可管理試行控制。</p>
       ) : (
         <>
