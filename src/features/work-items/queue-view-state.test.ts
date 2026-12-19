@@ -12,6 +12,7 @@ describe("UC124 work queue URL and safe return", () => {
       sla: "warning",
       status: "blocked",
       priority: "high",
+      group: "client_waiting",
       sort: "priority",
       cursor: '{"third":"page"}',
     });
@@ -38,12 +39,15 @@ describe("UC124 work queue URL and safe return", () => {
     expect(decoded.cursor).toBe(cursor);
     expect(queueViewSearch(defaultParseSearch("?q=123")).q).toBe("123");
   });
-  it.each(["?view=team&q=a&q=b", "?owner=all&owner=unassigned", "?status=open&status=blocked"])(
-    "rejects repeated filters instead of widening %s",
-    (raw) => {
-      expect(queueViewSearch(defaultParseSearch(raw)).contextError).toBe(true);
-    },
-  );
+  it.each([
+    "?view=team&q=a&q=b",
+    "?owner=all&owner=unassigned",
+    "?status=open&status=blocked",
+    "?group=unassigned&group=overdue",
+    "?group=made_up",
+  ])("rejects repeated filters instead of widening %s", (raw) => {
+    expect(queueViewSearch(defaultParseSearch(raw)).contextError).toBe(true);
+  });
   it.each([
     "https://outside.invalid/work-queue",
     "//outside.invalid",

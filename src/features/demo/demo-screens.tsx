@@ -24,11 +24,25 @@ import {
 import type { IncorporationStatus } from "@/features/incorporation/types";
 import { buildIncorporationGuidance } from "@/features/incorporation/presentation";
 import type { NarRowDisposition } from "@/features/nar-import/mapping";
+import { WORK_ITEM_STATUS_LABELS, workTypeLabel } from "@/features/work-items/labels";
 import {
-  ESCALATION_STATE_LABELS,
-  WORK_ITEM_STATUS_LABELS,
-  workTypeLabel,
-} from "@/features/work-items/labels";
+  GuidedWorkQueueCard,
+  QueueFilterPanel,
+  QueueTriageOverview,
+  QueueWorkloadSummary,
+  type QueueFilterKey,
+} from "@/features/work-items/guided-work-queue";
+import { queueActiveFilterLabels } from "@/features/work-items/queue-filter-labels";
+import {
+  groupQueueTriage,
+  receiptExceptionSummary,
+  summarizeQueueWorkload,
+} from "@/features/work-items/triage";
+import {
+  queueReturnPath,
+  queueViewSearch,
+  type QueueViewSearch,
+} from "@/features/work-items/queue-view-state";
 import { ActionHome } from "@/features/workspace/action-home";
 import type { ActionGroupKey, ActionUrgency } from "@/features/workspace/action-model";
 import { CaseMetaItem, CaseWorkspaceShell } from "@/features/workspace/case-workspace";
@@ -56,10 +70,6 @@ import {
   demoOperationsSnapshot,
   demoPilotSnapshot,
   demoWorkQueuePage,
-  type DemoWorkQueuePriority,
-  type DemoWorkQueueSla,
-  type DemoWorkQueueSort,
-  type DemoWorkQueueStatus,
   type DemoWorkQueueView,
 } from "./local-workspace";
 
@@ -614,22 +624,52 @@ export function DemoPilotScreen({ allowed }: { allowed: boolean }) {
 
 export function DemoWorkQueueScreen({
   initialView = "mine",
-}: { initialView?: DemoWorkQueueView } = {}) {
-  const [view, setView] = useState<DemoWorkQueueView>(initialView);
-  const [owner, setOwner] = useState("all");
-  const [workType, setWorkType] = useState("all");
-  const [sla, setSla] = useState<DemoWorkQueueSla>("all");
-  const [priority, setPriority] = useState<DemoWorkQueuePriority>("all");
-  const [status, setStatus] = useState<DemoWorkQueueStatus>("all");
-  const [q, setQ] = useState("");
-  const [sort, setSort] = useState<DemoWorkQueueSort>("deadline");
+  search: controlledSearch,
+  onSearchChange,
+}: {
+  initialView?: DemoWorkQueueView;
+  search?: QueueViewSearch;
+  onSearchChange?: (next: QueueViewSearch) => void;
+} = {}) {
+  const [localSearch, setLocalSearch] = useState<QueueViewSearch>(() =>
+    queueViewSearch({ view: initialView }),
+  );
+  const activeSearch = controlledSearch ?? localSearch;
+  const { view, owner, workType, sla, priority, status, q, sort, group } = activeSearch;
+  const effectiveSla = view === "breached" ? ("breach" as const) : sla;
+  const updateSearch = (patch: Partial<QueueViewSearch>) => {
+    const next = queueViewSearch({ ...activeSearch, ...patch, cursor: undefined });
+    if (onSearchChange) onSearchChange(next);
+    else setLocalSearch(next);
+  };
   const page = useMemo(
     () => demoWorkQueuePage({ view, owner, workType, sla, priority, status, q, sort }),
     [view, owner, workType, sla, priority, status, q, sort],
   );
+  const triageGroups = useMemo(() => groupQueueTriage(page.items), [page.items]);
+  const shownGroups =
+    group === "all"
+      ? triageGroups.filter((candidate) => candidate.count > 0)
+      : triageGroups.filter((candidate) => candidate.key === group && candidate.count > 0);
+  const workload = summarizeQueueWorkload(
+    group === "all" ? page.items : shownGroups.flatMap((candidate) => candidate.items),
+  );
+  const ownerLabel = page.owners.find((candidate) => candidate.id === owner);
+  const activeFilters = queueActiveFilterLabels({
+    owner,
+    ownerLabel: ownerLabel ? `${ownerLabel.name} · ${ownerLabel.teamName}` : null,
+    workType,
+    effectiveSla,
+    breachedView: view === "breached",
+    priority,
+    status,
+    q,
+    group,
+  });
+  const returnTo = queueReturnPath(activeSearch);
 
   return (
-    <main className="min-w-0 flex-1 space-y-4 p-4 md:p-6">
+    <main className="min-w-0 flex-1 space-y-5 p-4 md:p-6">
       <PageHeader eyebrow="今日工作" title="工作隊列" subtitle="分配、工作量及 SLA 管控" />
       <DemoNote>
         以下是示範工作隊列，只供本機檢視。開啟案件不會修改正式資料，所有提醒保持暫停。
@@ -647,15 +687,24 @@ export function DemoWorkQueueScreen({
           </div>
         ))}
       </div>
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
+      <QueueTriageOverview
+        groups={triageGroups}
+        selected={group}
+        scopeLabel="此示範頁"
+        onSelect={(next) => updateSearch({ group: next })}
+      />
+      <div className="grid gap-3 border-b border-border pb-4 lg:grid-cols-[auto_1fr_minmax(16rem,20rem)] lg:items-end">
         <label className="text-sm">
           排序
           <Select
             aria-label="工作排序"
             value={sort}
             onChange={(event) =>
-              setSort(event.target.value === "priority" ? "priority" : "deadline")
+              updateSearch({
+                sort: event.target.value === "priority" ? "priority" : "deadline",
+              })
             }
+            className="mt-1"
           >
             <option value="deadline">SLA 到期</option>
             <option value="priority">優先次序</option>
@@ -675,7 +724,7 @@ export function DemoWorkQueueScreen({
               size="sm"
               aria-pressed={view === value}
               variant={view === value ? "primary" : "outline"}
-              onClick={() => setView(value)}
+              onClick={() => updateSearch({ view: value })}
             >
               {label}
             </Button>
@@ -685,126 +734,104 @@ export function DemoWorkQueueScreen({
           <span className="sr-only">搜尋工作隊列</span>
           <Input
             value={q}
-            onChange={(event) => setQ(event.target.value)}
+            onChange={(event) => updateSearch({ q: event.target.value })}
             placeholder="搜尋案件或工作類型"
             className="w-full"
           />
         </label>
       </div>
-      <div className="grid gap-2 border-b border-border py-3 sm:grid-cols-2 xl:grid-cols-5">
-        <Select
-          aria-label="按負責同事篩選"
-          size="sm"
-          value={owner}
-          onChange={(event) => setOwner(event.target.value)}
-        >
-          <option value="all">全部負責同事</option>
-          <option value="unassigned">未分配</option>
-          {page.owners.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </Select>
-        <Select
-          aria-label="按工作類型篩選"
-          size="sm"
-          value={workType}
-          onChange={(event) => setWorkType(event.target.value)}
-        >
-          <option value="all">全部工作類型</option>
-          {page.workTypes.map((value) => (
-            <option key={value} value={value}>
-              {workTypeLabel(value)}
-            </option>
-          ))}
-        </Select>
-        <Select
-          aria-label="按 SLA 狀態篩選"
-          size="sm"
-          value={view === "breached" ? "breach" : sla}
-          disabled={view === "breached"}
-          onChange={(event) => setSla(event.target.value as DemoWorkQueueSla)}
-        >
-          <option value="all">全部 SLA 狀態</option>
-          <option value="none">{ESCALATION_STATE_LABELS.none}</option>
-          <option value="warning">{ESCALATION_STATE_LABELS.warning}</option>
-          <option value="breach">{ESCALATION_STATE_LABELS.breach}</option>
-          <option value="acknowledged">{ESCALATION_STATE_LABELS.acknowledged}</option>
-        </Select>
-        <Select
-          aria-label="按優先次序篩選"
-          size="sm"
-          value={priority}
-          onChange={(event) => setPriority(event.target.value as DemoWorkQueuePriority)}
-        >
-          <option value="all">全部優先次序</option>
-          <option value="high">高（70 或以上）</option>
-          <option value="normal">一般</option>
-        </Select>
-        <Select
-          aria-label="按狀態篩選"
-          size="sm"
-          value={status}
-          onChange={(event) => setStatus(event.target.value as DemoWorkQueueStatus)}
-        >
-          <option value="all">全部狀態</option>
-          <option value="open">{WORK_ITEM_STATUS_LABELS.open}</option>
-          <option value="in_progress">{WORK_ITEM_STATUS_LABELS.in_progress}</option>
-          <option value="blocked">{WORK_ITEM_STATUS_LABELS.blocked}</option>
-        </Select>
-      </div>
+      <QueueFilterPanel
+        owner={owner}
+        workType={workType}
+        effectiveSla={effectiveSla}
+        priority={priority}
+        status={status}
+        breachedView={view === "breached"}
+        owners={page.owners.map((candidate) => ({
+          value: candidate.id,
+          label: `${candidate.name} · ${candidate.teamName}`,
+        }))}
+        workTypes={page.workTypes}
+        activeFilters={activeFilters}
+        onFilterChange={(key: QueueFilterKey, value) =>
+          updateSearch({ [key]: value } as Partial<QueueViewSearch>)
+        }
+        onReset={() =>
+          updateSearch({
+            owner: "all",
+            workType: "all",
+            sla: "all",
+            priority: "all",
+            status: "all",
+            q: "",
+            group: "all",
+          })
+        }
+      />
+      <QueueWorkloadSummary
+        summary={workload}
+        scopeLabel={group === "all" ? "此示範頁" : "目前分流"}
+      />
       <section aria-label="工作項目" className="divide-y divide-border">
-        {page.items.length === 0 ? (
+        {page.items.length === 0 || shownGroups.length === 0 ? (
           <p className="px-3 py-10 text-center text-sm text-muted-foreground">
-            此示範檢視沒有符合的工作項目。
+            {group !== "all" ? "此示範分流沒有符合的工作項目。" : "此示範檢視沒有符合的工作項目。"}
           </p>
         ) : (
-          page.items.map((item) => (
-            <article
-              key={item.id}
-              className="grid gap-3 px-3 py-4 text-sm md:grid-cols-[1.4fr_1fr_1fr_auto] md:items-center"
-            >
-              <div className="min-w-0">
-                <p className="text-xs text-muted-foreground">{item.companyName}</p>
-                {item.caseType === "corporate_change_request" ? (
-                  <Link
-                    to="/corporate-changes/$id"
-                    params={{ id: item.caseId }}
-                    search={{ returnTo: "/work-queue" }}
-                    className="font-medium hover:underline"
-                  >
-                    {item.title}
-                  </Link>
-                ) : (
-                  <Link
-                    to="/annual-returns/$id"
-                    params={{ id: item.caseId }}
-                    search={{ returnTo: "/work-queue" }}
-                    className="font-medium hover:underline"
-                  >
-                    {item.title}
-                  </Link>
-                )}
-                <p className="text-xs text-muted-foreground">
-                  {workTypeLabel(item.workType)} · 優先次序 {item.priority}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">負責同事</p>
-                <p>{item.ownerName ?? "未分配"}</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">SLA</p>
-                <p>{ESCALATION_STATE_LABELS[item.escalationState]}</p>
-                <p className="text-xs text-muted-foreground">{item.slaDueAt.slice(0, 10)}</p>
-              </div>
-              <div className="md:text-right">
-                <p>{WORK_ITEM_STATUS_LABELS[item.status]}</p>
-                <p className="text-xs text-muted-foreground">{item.blocker}</p>
-              </div>
-            </article>
-          ))
+          <div className="space-y-4">
+            {shownGroups.map((triageGroup) => (
+              <section
+                key={triageGroup.key}
+                aria-labelledby={`demo-work-queue-${triageGroup.key}`}
+                className="overflow-hidden rounded-xl border border-border bg-card shadow-sm"
+              >
+                <div className="border-b border-border bg-muted/25 px-4 py-3">
+                  <h2 id={`demo-work-queue-${triageGroup.key}`} className="text-sm font-semibold">
+                    {triageGroup.label}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {triageGroup.description} · {triageGroup.count} 項
+                  </p>
+                </div>
+                <div className="divide-y divide-border">
+                  {triageGroup.items.map((item) => {
+                    const receiptSummary = receiptExceptionSummary(item.businessContext);
+                    const blockerSummary = receiptSummary
+                      ? `${receiptSummary}${item.blocker ? ` · ${item.blocker}` : ""}`
+                      : item.blocker;
+                    return (
+                      <GuidedWorkQueueCard
+                        key={item.id}
+                        item={item}
+                        companyName={item.companyName}
+                        nextStep={item.title}
+                        caseLink={
+                          item.caseType === "corporate_change_request"
+                            ? { to: "/corporate-changes/$id", id: item.caseId }
+                            : { to: "/annual-returns/$id", id: item.caseId }
+                        }
+                        returnTo={returnTo}
+                        workTypeText={workTypeLabel(item.workType)}
+                        ownerLabel={item.ownerName ?? "未分配"}
+                        ownerTeamName={item.ownerTeamName}
+                        statusLabel={WORK_ITEM_STATUS_LABELS[item.status]}
+                        priority={item.priority}
+                        slaState={item.escalationState}
+                        slaDueText={formatDateTime(item.slaDueAt)}
+                        secondaryDueLabel={
+                          item.caseType === "annual_return" ? "法定申報日" : "目標日期"
+                        }
+                        secondaryDueText={
+                          item.filingDueDate ? formatDate(item.filingDueDate) : null
+                        }
+                        blockerSummary={blockerSummary}
+                      />
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
         )}
       </section>
       <p className="text-sm text-muted-foreground">

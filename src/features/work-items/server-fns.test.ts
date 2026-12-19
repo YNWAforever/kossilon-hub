@@ -125,6 +125,10 @@ describe("work queue route contract", () => {
     "utf8",
   );
   const repositorySource = readFileSync(new URL("./repository.ts", import.meta.url), "utf8");
+  const guidedQueueSource = readFileSync(
+    new URL("./guided-work-queue.tsx", import.meta.url),
+    "utf8",
+  );
 
   it("registers the daily queue with its operational views", () => {
     expect(routeSource).toContain('createFileRoute("/work-queue")');
@@ -133,9 +137,9 @@ describe("work queue route contract", () => {
     expect(routeSource).toContain("已逾時");
     expect(sidebarSource).toContain("/work-queue");
     expect(routeSource).toContain('role="table"');
-    expect(routeSource).toContain("按負責同事篩選");
-    expect(routeSource).toContain("按工作類型篩選");
-    expect(routeSource).toContain("按 SLA 狀態篩選");
+    expect(guidedQueueSource).toContain("按負責同事篩選");
+    expect(guidedQueueSource).toContain("按工作類型篩選");
+    expect(guidedQueueSource).toContain("按 SLA 狀態篩選");
     expect(routeSource).toContain("公司");
     expect(routeSource).toContain("阻礙事項");
     expect(repositorySource).toContain("getWorkItem(tx, id, true)");

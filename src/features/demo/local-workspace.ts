@@ -19,6 +19,7 @@ import type { NarRowDisposition } from "@/features/nar-import/mapping";
 import { demoDate } from "@/lib/demo-calendar";
 import { checklistItemText } from "@/lib/checklist-item-label";
 import { CORPORATE_CHANGE_TYPE_LABELS } from "@/features/corporate-changes/labels";
+import type { CaseBusinessContext } from "@/features/work-items/assignment-labels";
 import {
   ACTION_GROUP_DEFINITIONS,
   type ActionGroupModel,
@@ -296,30 +297,66 @@ export type DemoWorkQueueItem = {
   companyName: string;
   title: string;
   workType: string;
+  ownerId: string | null;
   ownerName: string | null;
+  ownerTeamName: string | null;
   status: "open" | "in_progress" | "blocked";
   escalationState: "none" | "warning" | "breach" | "acknowledged";
   priority: number;
   slaDueAt: string;
   filingDueDate: string;
   blocker: string;
+  businessContext: CaseBusinessContext | null;
 };
 
-const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
-  Omit<DemoWorkQueueItem, "companyName" | "filingDueDate">
-> = [
+export type DemoWorkQueueOwner = {
+  id: string;
+  name: string;
+  teamName: string;
+};
+
+const DEMO_QUEUE_OWNER_IDS = {
+  amy: "11111111-1111-4111-8111-111111111111",
+  calvin: "22222222-2222-4222-8222-222222222222",
+  iris: "33333333-3333-4333-8333-333333333333",
+  mandy: "44444444-4444-4444-8444-444444444444",
+} as const;
+
+type DemoWorkQueueBlockerCode =
+  | "required_document_missing"
+  | "payment_not_received"
+  | "internal_review_pending"
+  | "required_evidence_unverified";
+
+type DemoWorkQueueSeed = Omit<
+  DemoWorkQueueItem,
+  "companyName" | "filingDueDate" | "businessContext"
+> & {
+  blockerCode?: DemoWorkQueueBlockerCode;
+  receiptExceptions?: {
+    unreconciled: number;
+    rejected: number;
+    unknown: number;
+    awaitingManual: number;
+  };
+};
+
+const DEMO_WORK_QUEUE_SEED: ReadonlyArray<DemoWorkQueueSeed> = [
   {
     id: "wq-crestview-missing",
     caseId: "ar-crestview",
     caseType: "annual_return",
     title: "追收 Signed NAR1",
     workType: "annual_return_case",
+    ownerId: DEMO_QUEUE_OWNER_IDS.calvin,
     ownerName: "Calvin Ho",
+    ownerTeamName: "示範團隊 A",
     status: "blocked",
     escalationState: "breach",
     priority: 95,
     slaDueAt: `${demoDate(-1)}T01:30:00.000Z`,
     blocker: "欠缺 Signed NAR1",
+    blockerCode: "required_document_missing",
   },
   {
     id: "wq-crestview-review",
@@ -327,12 +364,31 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
     caseType: "annual_return",
     title: "內部覆核周年申報",
     workType: "annual_return_case",
+    ownerId: DEMO_QUEUE_OWNER_IDS.amy,
     ownerName: "Amy Chan",
+    ownerTeamName: "示範團隊 A",
     status: "in_progress",
     escalationState: "warning",
     priority: 80,
     slaDueAt: `${demoDate(0)}T01:30:00.000Z`,
     blocker: "等待內部覆核",
+    blockerCode: "internal_review_pending",
+  },
+  {
+    id: "wq-crestview-receipt",
+    caseId: "ar-crestview",
+    caseType: "annual_return",
+    title: "核對周年申報回件收據",
+    workType: "annual_return_case",
+    ownerId: DEMO_QUEUE_OWNER_IDS.calvin,
+    ownerName: "Calvin Ho",
+    ownerTeamName: "示範團隊 A",
+    status: "in_progress",
+    escalationState: "none",
+    priority: 65,
+    slaDueAt: `${demoDate(2)}T01:30:00.000Z`,
+    blocker: "周年申報回件待核對，暫不可視為已受理",
+    receiptExceptions: { unreconciled: 1, rejected: 0, unknown: 0, awaitingManual: 0 },
   },
   {
     id: "wq-delta-missing",
@@ -340,12 +396,15 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
     caseType: "annual_return",
     title: "追收更新重要控制人登記冊",
     workType: "annual_return_case",
+    ownerId: DEMO_QUEUE_OWNER_IDS.iris,
     ownerName: "Iris Wong",
+    ownerTeamName: "示範團隊 B",
     status: "open",
     escalationState: "warning",
     priority: 75,
     slaDueAt: `${demoDate(1)}T01:30:00.000Z`,
     blocker: "欠缺 Updated significant controller register",
+    blockerCode: "required_document_missing",
   },
   {
     id: "wq-aurora-unassigned",
@@ -353,12 +412,15 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
     caseType: "annual_return",
     title: "跟進周年申報文件",
     workType: "annual_return_case",
+    ownerId: null,
     ownerName: null,
+    ownerTeamName: null,
     status: "open",
     escalationState: "none",
     priority: 60,
     slaDueAt: `${demoDate(10)}T01:30:00.000Z`,
     blocker: "欠缺 Signed NAR1",
+    blockerCode: "required_document_missing",
   },
   {
     id: "wq-harbour-ready",
@@ -366,7 +428,9 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
     caseType: "annual_return",
     title: "準備周年申報交件套件",
     workType: "annual_return_case",
+    ownerId: DEMO_QUEUE_OWNER_IDS.iris,
     ownerName: "Iris Wong",
+    ownerTeamName: "示範團隊 B",
     status: "open",
     escalationState: "acknowledged",
     priority: 40,
@@ -379,7 +443,9 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
     caseType: "corporate_change_request",
     title: "準備股份轉讓文件",
     workType: "corporate_change_request",
+    ownerId: DEMO_QUEUE_OWNER_IDS.mandy,
     ownerName: "Mandy Lee",
+    ownerTeamName: "示範團隊 B",
     status: "in_progress",
     escalationState: "warning",
     priority: 85,
@@ -390,12 +456,40 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
 
 export function demoWorkQueueItems(): DemoWorkQueueItem[] {
   const cases = new Map(getAnnualReturnCases().map((caseItem) => [caseItem.id, caseItem]));
+  const changes = new Map(demoCorporateChanges().map((request) => [request.id, request]));
   return DEMO_WORK_QUEUE_SEED.map((seed) => {
-    const caseItem = cases.get(seed.caseId);
+    const { blockerCode, receiptExceptions, ...base } = seed;
+    const annualCase = cases.get(seed.caseId);
+    const corporateChange = changes.get(seed.caseId);
+    const blockers =
+      blockerCode && annualCase
+        ? [
+            {
+              code: blockerCode,
+              stage: "prepare" as const,
+              message: seed.blocker,
+              action: `/annual-returns/${seed.caseId}`,
+            },
+          ]
+        : [];
     return {
-      ...seed,
-      companyName: caseItem?.companyName ?? "未知示範公司",
-      filingDueDate: caseItem?.dueDate ?? "",
+      ...base,
+      companyName: annualCase?.companyName ?? corporateChange?.companyName ?? "公司已不在記錄中",
+      filingDueDate: annualCase?.dueDate ?? corporateChange?.dueDate ?? "",
+      businessContext: annualCase
+        ? {
+            filingDueDate: annualCase.dueDate,
+            sourceVersion: null,
+            blockers,
+            receiptExceptions: receiptExceptions
+              ? {
+                  unreconciled: receiptExceptions.unreconciled,
+                  rejected: receiptExceptions.rejected,
+                  unknown: receiptExceptions.unknown,
+                }
+              : null,
+          }
+        : null,
     };
   });
 }
@@ -403,7 +497,7 @@ export function demoWorkQueueItems(): DemoWorkQueueItem[] {
 export function demoWorkQueuePage(input: Partial<DemoWorkQueueFilters> = {}): {
   items: DemoWorkQueueItem[];
   metrics: { dueToday: number; atRisk: number; breached: number; unassigned: number };
-  owners: string[];
+  owners: DemoWorkQueueOwner[];
   workTypes: string[];
 } {
   const all = demoWorkQueueItems();
@@ -422,13 +516,13 @@ export function demoWorkQueuePage(input: Partial<DemoWorkQueueFilters> = {}): {
   const query = filters.q.trim().toLowerCase();
   const items = all
     .filter((item) => {
-      if (filters.view === "mine" && item.ownerName !== "Amy Chan") return false;
+      if (filters.view === "mine" && item.ownerId !== DEMO_QUEUE_OWNER_IDS.amy) return false;
       if (filters.view === "breached" && item.escalationState !== "breach") return false;
-      if (filters.owner === "unassigned" && item.ownerName !== null) return false;
+      if (filters.owner === "unassigned" && item.ownerId !== null) return false;
       if (
         filters.owner !== "all" &&
         filters.owner !== "unassigned" &&
-        item.ownerName !== filters.owner
+        item.ownerId !== filters.owner
       )
         return false;
       if (filters.workType !== "all" && item.workType !== filters.workType) return false;
@@ -457,9 +551,30 @@ export function demoWorkQueuePage(input: Partial<DemoWorkQueueFilters> = {}): {
       dueToday: items.filter((item) => item.slaDueAt.slice(0, 10) === today).length,
       atRisk: items.filter((item) => item.escalationState === "warning").length,
       breached: items.filter((item) => item.escalationState === "breach").length,
-      unassigned: items.filter((item) => item.ownerName === null).length,
+      unassigned: items.filter((item) => item.ownerId === null).length,
     },
-    owners: [...new Set(all.flatMap((item) => (item.ownerName ? [item.ownerName] : [])))].sort(),
+    owners: [
+      ...new Map(
+        all.flatMap((item) =>
+          item.ownerId
+            ? [
+                [
+                  item.ownerId,
+                  {
+                    id: item.ownerId,
+                    name: item.ownerName ?? "姓名待補",
+                    teamName: item.ownerTeamName ?? "團隊待補",
+                  },
+                ] as const,
+              ]
+            : [],
+        ),
+      ).values(),
+    ].sort(
+      (left, right) =>
+        left.name.localeCompare(right.name, "zh-HK") ||
+        left.teamName.localeCompare(right.teamName, "zh-HK"),
+    ),
     workTypes: [...new Set(all.map((item) => item.workType))].sort(),
   };
 }

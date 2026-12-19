@@ -108,4 +108,26 @@ describe("actionable work assignment identity and business context", () => {
     ]);
     expect(caseBusinessContext({ ...case_, readiness: undefined }, "2026-10-01")).toBeNull();
   });
+  it("carries filed handoff receipt exceptions without counting manual awaiting handoff", () => {
+    const base = {
+      id: "case",
+      filingDueDate: "2026-11-01",
+      currentStatus: "Filed",
+      readiness: { sourceVersion: "v", blockers: [] },
+      handoffExceptions: {
+        unreconciled: 1,
+        rejected: 0,
+        unknown: 2,
+        awaitingManual: 4,
+      },
+    } as unknown as AnnualReturnCase;
+    expect(caseBusinessContext(base, "2026-10-01")?.receiptExceptions).toEqual({
+      unreconciled: 1,
+      rejected: 0,
+      unknown: 2,
+    });
+    expect(
+      caseBusinessContext({ ...base, currentStatus: "Completed" }, "2026-10-01")?.receiptExceptions,
+    ).toEqual({ unreconciled: 1, rejected: 0, unknown: 2 });
+  });
 });

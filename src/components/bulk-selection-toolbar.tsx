@@ -42,6 +42,14 @@ type Props = {
   maintenanceActions?: MaintenanceActionKind[];
   /** Disable new selection/commands while the source list is unverified. */
   selectionDisabled?: boolean;
+  /**
+   * False when a client-side grouping narrows the visible rows without narrowing
+   * the server filters. Explicit selection remains safe for loaded rows, while
+   * "all filtered results" must wait until that grouping is cleared.
+   */
+  serverScopeMatchesPage?: boolean;
+  /** Reset explicit selection when a client-side grouping changes visibility. */
+  selectionScopeKey?: string;
 };
 const maintenanceLabels: Record<MaintenanceActionKind, string> = {
   client_maintenance: "客戶負責同事／團隊維護（更改資料）",
@@ -105,7 +113,7 @@ function BulkSession(props: Props) {
         <div className="border-t px-4 py-4">
           <fieldset className="min-w-0" disabled={props.selectionDisabled}>
             <SelectionControls
-              key={JSON.stringify([props.resource, props.filters])}
+              key={JSON.stringify([props.resource, props.filters, props.selectionScopeKey])}
               {...props}
               onCreated={setJobId}
             />
@@ -133,6 +141,7 @@ function SelectionControls({
   total,
   pageSize = 50,
   maintenanceActions,
+  serverScopeMatchesPage,
   onCreated,
 }: Props & { onCreated: (jobId: string) => void }) {
   const [selection, setSelection] = useState<BulkSelection>({ mode: "explicit_ids", ids: [] }),
@@ -276,6 +285,7 @@ function SelectionControls({
       ? selection.ids.length
       : fixedCount - selection.excludedIds.length;
   const busy = snapshot.isPending || dryRun.isPending || execute.isPending;
+  const canSelectFilteredScope = serverScopeMatchesPage !== false;
   return (
     <div className="space-y-3 text-muted-foreground [&_label]:text-foreground">
       {maintenanceActions ? (
@@ -315,13 +325,24 @@ function SelectionControls({
         >
           選取已載入紀錄
         </Button>
-        <Button size="sm" disabled={busy} onClick={() => snapshot.mutate()}>
+        <Button
+          size="sm"
+          disabled={busy || !canSelectFilteredScope}
+          onClick={() => {
+            if (canSelectFilteredScope) snapshot.mutate();
+          }}
+        >
           選取全部篩選結果
         </Button>
         <Button size="sm" disabled={busy} onClick={() => change({ mode: "explicit_ids", ids: [] })}>
           清空選取
         </Button>
       </div>
+      {!canSelectFilteredScope ? (
+        <p className="text-xs">
+          目前顯示的是本頁分流結果。如要選取全部篩選結果，請先清除分流分組。
+        </p>
+      ) : null}
       {snapshot.isPending ? <p role="status">正在計算範圍…</p> : null}
       {snapshot.isError ? <p role="alert">未能計算範圍；請重試選取全部篩選結果。</p> : null}
       {selection.mode === "filtered_snapshot" && fixedCount === 0 ? (

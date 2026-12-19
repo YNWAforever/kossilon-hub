@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@tanstack/react-router", () => ({
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   Link: ({
     children,
     to,
@@ -97,7 +98,7 @@ describe("DemoWorkQueueScreen", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "團隊隊列" }));
-    expect(screen.getByText("Aurora Trading Limited")).toBeTruthy();
+    expect(screen.getAllByText("Aurora Trading Limited").length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: "準備股份轉讓文件" }).getAttribute("href")).toBe(
       "/corporate-changes/cc-aurora-share",
     );
@@ -135,6 +136,40 @@ describe("DemoWorkQueueScreen", () => {
     });
     expect(screen.getByText("Aurora Trading Limited")).toBeTruthy();
     expect(within(screen.getByRole("article")).getByText("未分配")).toBeTruthy();
+  });
+
+  it("groups triage, summarizes page workload, and resets collapsible filters in one step", () => {
+    render(<DemoWorkQueueScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "團隊隊列" }));
+
+    expect(screen.getByRole("heading", { level: 2, name: "團隊分流" })).toBeTruthy();
+    for (const label of ["收據或回件異常", "已逾時", "未分配", "等客戶回覆", "公司內部跟進"])
+      expect(screen.getByRole("heading", { level: 2, name: label })).toBeTruthy();
+    expect(screen.getByText(/此示範頁共 7 項 · 未分配 1 項/)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "此示範頁工作量摘要" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /等客戶回覆/ }));
+    expect(screen.getByRole("button", { name: /等客戶回覆/ }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByText("Delta Bloom Ventures Limited")).toBeTruthy();
+    expect(screen.queryByText("Crestview Logistics Limited")).toBeNull();
+    expect(screen.getByText("分流：等客戶回覆")).toBeTruthy();
+
+    const advanced = screen.getByText("進階篩選").closest("details") as HTMLDetailsElement;
+    expect(advanced.open).toBe(false);
+    fireEvent.change(screen.getByLabelText("按優先次序篩選"), {
+      target: { value: "high" },
+    });
+    expect(screen.getByText("優先次序：高")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "重設篩選" }));
+    expect(screen.queryByText("優先次序：高")).toBeNull();
+    expect(screen.queryByText("分流：等客戶回覆")).toBeNull();
+    expect(screen.getByRole("button", { name: "團隊隊列" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "收據或回件異常" })).toBeTruthy();
   });
 });
 

@@ -95,6 +95,38 @@ describe("explicit scope and durable bulk toolbar", () => {
       data: { resource: "annual_return_case", filters: { q: "scoped" } },
     });
   });
+  it("disables server-wide snapshots and clears explicit selection when a local triage group changes", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const renderToolbar = (selectionScopeKey: string) => (
+      <QueryClientProvider client={client}>
+        <BulkSelectionToolbar
+          actorScope="manager-A"
+          resource="work_item"
+          filters={{ q: "scoped" }}
+          page={[page[0]]}
+          total={null}
+          serverScopeMatchesPage={false}
+          selectionScopeKey={selectionScopeKey}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(renderToolbar("client_waiting"));
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "選取全部篩選結果",
+          hidden: true,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(screen.getByText(/目前顯示的是本頁分流結果/)).toBeTruthy();
+    fireEvent.click(screen.getByText("選取已載入紀錄"));
+    expect(screen.getByText("已選取1筆")).toBeTruthy();
+
+    view.rerender(renderToolbar("overdue"));
+    expect(screen.getByText("已選取0筆")).toBeTruthy();
+    expect(api.snapshot).not.toHaveBeenCalled();
+  });
   it("shows calculating and empty snapshot states without inventing a total", async () => {
     let resolve!: (value: unknown) => void;
     api.snapshot.mockReturnValue(

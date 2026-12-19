@@ -147,13 +147,29 @@ describe("local demo workspace", () => {
       caseId: "cc-aurora-share",
       caseType: "corporate_change_request",
       workType: "corporate_change_request",
+      companyName: "Aurora Trading Limited",
       ownerName: "Mandy Lee",
+      ownerTeamName: "示範團隊 B",
     });
+    expect(items.find((item) => item.id === "wq-aurora-share")?.filingDueDate).not.toBe("");
+    expect(items.find((item) => item.id === "wq-crestview-receipt")?.businessContext).toMatchObject(
+      {
+        blockers: [],
+        receiptExceptions: { unreconciled: 1, rejected: 0, unknown: 0 },
+      },
+    );
   });
 
   it("filters the demo work queue by view, owner, SLA, search, priority and sort order", () => {
     const team = demoWorkQueuePage({ view: "team" });
     expect(team.items.length).toBe(demoWorkQueueItems().length);
+    expect(team.owners).toHaveLength(4);
+    expect(team.owners).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "Amy Chan", teamName: "示範團隊 A" }),
+        expect.objectContaining({ name: "Iris Wong", teamName: "示範團隊 B" }),
+      ]),
+    );
     expect(demoWorkQueuePage({ view: "mine" }).items.map((item) => item.ownerName)).toEqual([
       "Amy Chan",
     ]);
@@ -163,6 +179,13 @@ describe("local demo workspace", () => {
     expect(
       demoWorkQueuePage({ view: "team", owner: "unassigned" }).items.map((item) => item.id),
     ).toEqual(["wq-aurora-unassigned"]);
+    const calvinId = team.items.find((item) => item.id === "wq-crestview-missing")?.ownerId;
+    expect(calvinId).toBeTruthy();
+    expect(
+      demoWorkQueuePage({ view: "team", owner: calvinId! }).items.every(
+        (item) => item.ownerId === calvinId,
+      ),
+    ).toBe(true);
     expect(
       demoWorkQueuePage({ view: "team", q: "Delta" }).items.map((item) => item.companyName),
     ).toEqual(["Delta Bloom Ventures Limited"]);

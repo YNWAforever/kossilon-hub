@@ -203,9 +203,11 @@ test("Phase J2 keeps guided case workspaces read-only with accessible focused ta
   await expect(page.getByRole("heading", { level: 1, name: "公司變更申請" })).toBeVisible();
   const changeNext = page.getByRole("region", { name: "下一步", exact: true });
   await expect(changeNext).toContainText("核對所需文件");
-  await expect(
-    page.getByRole("main").getByRole("link", { name: "返回", exact: true }),
-  ).toHaveAttribute("href", "/work-queue");
+  const changeBack = page.getByRole("main").getByRole("link", { name: "返回", exact: true });
+  const changeBackUrl = new URL((await changeBack.getAttribute("href"))!, ORIGIN);
+  expect(changeBackUrl.pathname).toBe("/work-queue");
+  expect(changeBackUrl.searchParams.get("view")).toBe("team");
+  expect(changeBackUrl.searchParams.get("group")).toBe("all");
   const changeWorkTab = page.getByRole("tab", { name: "現在要做", exact: true });
   await changeWorkTab.focus();
   await page.keyboard.press("ArrowRight");
@@ -397,6 +399,95 @@ test("Phase J3 provides unified quick search with keyboard access, context resum
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
 });
 
+test("Phase J4 guides work queue triage, filters, workload and case return context on desktop and mobile", async ({
+  page,
+}) => {
+  const tracker: NetworkTracker = { external: [], serverCalls: [], pageErrors: [] };
+  await installNetworkGuard(page, tracker);
+  await openDemoAsAdmin(page);
+  await navigateTo(page, "工作", /\/work-queue(?:\?|$)/);
+
+  await expect(page.getByRole("heading", { name: "工作隊列", exact: true })).toBeVisible();
+  const triage = page.getByRole("region", { name: "團隊分流", exact: true });
+  await expect(triage).toBeVisible();
+  await expect(triage.getByRole("button", { name: /未分配/ })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+
+  await page.getByRole("button", { name: "團隊隊列", exact: true }).click();
+  await expect(page).toHaveURL(/view=team/);
+  for (const label of ["收據或回件異常", "已逾時", "未分配", "等客戶回覆", "公司內部跟進"])
+    await expect(page.getByRole("heading", { level: 2, name: label, exact: true })).toBeVisible();
+  await expect(page.getByText(/此示範頁共 7 項 · 未分配 1 項/)).toBeVisible();
+
+  await triage.getByRole("button", { name: /等客戶回覆/ }).click();
+  await expect(page).toHaveURL(/group=client_waiting/);
+  await expect(
+    page.getByRole("link", { name: "追收更新重要控制人登記冊", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Crestview Logistics Limited")).toHaveCount(0);
+  await expect(page.getByText("分流：等客戶回覆", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "目前分流工作量摘要", exact: true })).toBeVisible();
+
+  const advanced = page.locator("details").filter({ hasText: "進階篩選" });
+  await expect(advanced).toHaveCount(1);
+  expect(await advanced.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(false);
+  await advanced.locator("summary").click();
+  expect(await advanced.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(true);
+  await page.getByLabel("按優先次序篩選").selectOption("high");
+  await expect(page.getByText("優先次序：高", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "重設篩選", exact: true }).click();
+  await expect(page.getByText("優先次序：高", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("分流：等客戶回覆", { exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(/view=team/);
+
+  await triage.getByRole("button", { name: /等客戶回覆/ }).click();
+  if (!(await advanced.evaluate((element) => (element as HTMLDetailsElement).open)))
+    await advanced.locator("summary").click();
+  await page.getByLabel("按工作類型篩選").selectOption("annual_return_case");
+  await page.getByLabel("按 SLA 狀態篩選").selectOption("warning");
+  await page.getByLabel("按優先次序篩選").selectOption("high");
+  await page.getByLabel("按狀態篩選").selectOption("open");
+  await page.getByPlaceholder("搜尋案件或工作類型").fill("Delta");
+  await expect(page.getByText("搜尋：Delta", { exact: true })).toBeVisible();
+
+  await page.getByRole("link", { name: "追收更新重要控制人登記冊", exact: true }).click();
+  await expect(page).toHaveURL(/\/annual-returns\/ar-delta\?returnTo=/);
+  const back = page.getByRole("main").getByRole("link", { name: "返回", exact: true });
+  const backHref = await back.getAttribute("href");
+  expect(backHref).toBeTruthy();
+  const returnUrl = new URL(backHref!, ORIGIN);
+  expect(returnUrl.pathname).toBe("/work-queue");
+  expect(returnUrl.searchParams.get("view")).toBe("team");
+  expect(returnUrl.searchParams.get("group")).toBe("client_waiting");
+  expect(returnUrl.searchParams.get("workType")).toBe("annual_return_case");
+  expect(returnUrl.searchParams.get("sla")).toBe("warning");
+  expect(returnUrl.searchParams.get("priority")).toBe("high");
+  expect(returnUrl.searchParams.get("status")).toBe("open");
+  expect(returnUrl.searchParams.get("q")).toBe("Delta");
+
+  await back.click();
+  await expect(page).toHaveURL(/group=client_waiting/);
+  await expect(page.getByPlaceholder("搜尋案件或工作類型")).toHaveValue("Delta");
+  await expect(page.getByText("分流：等客戶回覆", { exact: true })).toBeVisible();
+  await expect(triage.getByRole("button", { name: /等客戶回覆/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(
+    page.getByRole("link", { name: "追收更新重要控制人登記冊", exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+
+  expect(tracker.external).toEqual([]);
+  expect(tracker.serverCalls).toEqual([]);
+  expect(tracker.pageErrors).toEqual([]);
+  await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+});
+
 test("Admin reviews the local demo filters and cross-module links without production calls", async ({
   page,
 }) => {
@@ -427,11 +518,12 @@ test("Admin reviews the local demo filters and cross-module links without produc
 
   await navigateTo(page, "工作", /\/work-queue(?:\?|$)/);
   await page.getByRole("button", { name: "團隊隊列", exact: true }).click();
-  await expect(page.getByText("Aurora Trading Limited")).toBeVisible();
+  await expect(page.getByText("Aurora Trading Limited").first()).toBeVisible();
   await page.getByPlaceholder("搜尋案件或工作類型").fill("Delta");
   await expect(page.getByText("Delta Bloom Ventures Limited")).toBeVisible();
   await expect(page.getByText("Aurora Trading Limited")).toHaveCount(0);
   await page.getByPlaceholder("搜尋案件或工作類型").fill("");
+  await page.locator("details").filter({ hasText: "進階篩選" }).locator("summary").click();
   await page.getByLabel("按 SLA 狀態篩選").selectOption("breach");
   await expect(page.getByText("Crestview Logistics Limited")).toBeVisible();
   await expect(page.getByText("Delta Bloom Ventures Limited")).toHaveCount(0);
