@@ -72,7 +72,7 @@ describe("single scheduler owner HTTP boundary", () => {
     expect(vi.mocked(run).mock.calls[0][0].allowedJobs).toEqual([...SAFE_SCHEDULED_JOBS]);
   });
 
-  it("uses a five-minute slot and server correlation id, never caller timestamps", async () => {
+  it("uses an hourly slot and server correlation id, never caller timestamps", async () => {
     const run = vi.fn(async (_input: MaintenanceTickInput) => ({
       outcome: "succeeded",
       runId: "server-generated",
@@ -80,7 +80,7 @@ describe("single scheduler owner HTTP boundary", () => {
     const handler = createMaintenanceHttpHandler({
       env: { MAINTENANCE_SCHEDULER_OWNER: "vercel", CRON_SECRET: secret },
       run,
-      clock: () => new Date("2026-10-01T05:02:00Z"),
+      clock: () => new Date("2026-10-01T05:32:00Z"),
     });
     const response = await handler(
       new Request("https://local.test/api/cron/maintenance?trigger=manual&scheduledAt=2099-01-01", {

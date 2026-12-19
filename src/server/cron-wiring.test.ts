@@ -9,7 +9,7 @@ const wranglerTemplate = parse(
 
 /**
  * `runScheduledMaintenance` was pure, tested, and completely unreachable: the
- * template declared a 5-minute cron while the Worker exported only `fetch`, so
+ * template declared a cron while the Worker exported only `fetch`, so
  * nothing ever invoked it. Testing the pure function proved nothing about
  * whether it runs. These tests check the wiring instead.
  */

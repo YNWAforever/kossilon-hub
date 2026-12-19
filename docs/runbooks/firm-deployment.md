@@ -38,7 +38,7 @@ Use the Worker build and validator in CI to exercise the scheduled entry point. 
 ## Runtime health
 
 After the deploy, open `/operations`. Until it shows a run with trigger 排程, the
-five-minute schedule has never been observed to fire on this runtime, and every
+background maintenance schedule has never been observed to fire on this runtime, and every
 reminder, escalation and scan it owns should be assumed not to have run —
 `BLOCKED_INTEGRATION: deployment-runtime`. Reading that screen day to day is
 covered in [the pilot operations runbook](pilot-operations.md), which also holds

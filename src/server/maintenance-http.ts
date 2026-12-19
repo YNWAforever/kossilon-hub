@@ -1,5 +1,8 @@
 import { SAFE_SCHEDULED_JOBS } from "./maintenance-trigger-runtime";
-import { SCHEDULED_MAINTENANCE_CRON } from "@/features/operations/health";
+import {
+  SCHEDULED_MAINTENANCE_CRON,
+  scheduledMaintenanceIntervalSeconds,
+} from "@/features/operations/health";
 
 import { authorizeMaintenanceRequest, type MaintenanceTickInput } from "./maintenance-trigger";
 export type SchedulerOwner = "vercel" | "cloudflare" | "paused";
@@ -8,7 +11,8 @@ export function schedulerOwner(env: Record<string, unknown>): SchedulerOwner {
   return value === "vercel" || value === "cloudflare" ? value : "paused";
 }
 export function scheduledSlot(now: Date): string {
-  return new Date(Math.floor(now.getTime() / 300_000) * 300_000).toISOString();
+  const intervalMs = scheduledMaintenanceIntervalSeconds() * 1000;
+  return new Date(Math.floor(now.getTime() / intervalMs) * intervalMs).toISOString();
 }
 
 /**

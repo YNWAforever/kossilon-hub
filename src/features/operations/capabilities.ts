@@ -147,7 +147,7 @@ export const BLOCKED_INTEGRATIONS: readonly BlockedIntegration[] = [
   },
   {
     id: "deployment-runtime",
-    capability: "五分鐘排程確實在部署環境執行",
+    capability: "背景維護排程確實在部署環境執行",
     effect:
       "歷史排程記錄、目前 freshness 及執行範圍另列。僅有 adapter 或一次人手執行不能證明真正排程持續運行。",
     pilotFallback:
@@ -332,7 +332,7 @@ export function capabilityStatuses(input: {
     },
     {
       id: "deployment-runtime",
-      capability: "五分鐘排程",
+      capability: "背景維護排程",
       implemented: true,
       owner: "系統運作／發佈負責人",
       nextAction: "核對單一負責人及執行範圍；以平台日誌及資料庫關聯編號驗證 3 次真正排程。",

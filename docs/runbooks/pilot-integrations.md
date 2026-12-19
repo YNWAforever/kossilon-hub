@@ -63,7 +63,7 @@ Migration 0083 backs the public form and review queue. Migration 0084 adds compl
 
 - Vercel Cron sends `Authorization: Bearer $CRON_SECRET` plus `x-vercel-cron-schedule` (docs: Managing Cron Jobs).
   The maintenance endpoint already verifies the secret with a constant-time comparison; it now also matches the
-  schedule header against the expression this deployment declares (`*/5 * * * *`).
+  schedule header against the expression this deployment declares.
 - Such a run is recorded as `triggerEvidence: "platform-header"` and `platformTriggerVerified: true`, so the strict
   `/operations` maintenance view counts it. Missing header, mismatched expression or a hand invocation remain
   `http-candidate` / `manual` and are **not** counted as verified.

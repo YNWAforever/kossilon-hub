@@ -3,15 +3,16 @@ name: Post-deploy smoke
 # Two triggers:
 #  - workflow_run pays attention to completed CI runs on main and waits for the
 #    matching commit to be live before checking.
-#  - schedule is the 24h monitor: it catches a deployment that later breaks, a
-#    dead cron (/api/health returns 503) and host/CDN problems.
+#  - schedule is the two-hour monitor while the pilot is paused: it catches a
+#    deployment that later breaks, a dead hourly cron (/api/health returns 503)
+#    and host/CDN problems without keeping the Neon compute awake continuously.
 on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
     branches: [main]
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "30 */2 * * *"
   workflow_dispatch:
     inputs:
       include_health:
@@ -93,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           title="Post-deploy smoke is failing"
-          body="Post-deploy smoke failed on ${GITHUB_REF_NAME} at ${GITHUB_SHA}."$'\n\n'"Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"$'\n\n'"This issue is the default alert channel for the scheduled production/demo smoke and the five-minute maintenance tick. It is updated in place while failures continue; close it once green again."
+          body="Post-deploy smoke failed on ${GITHUB_REF_NAME} at ${GITHUB_SHA}."$'\n\n'"Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"$'\n\n'"This issue is the default alert channel for the scheduled production/demo smoke and the background maintenance tick. It is updated in place while failures continue; close it once green again."
           gh label create ops-alert --color B60205 --description "Automated operations alert" >/dev/null 2>&1 || true
           existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --label ops-alert --state open --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then

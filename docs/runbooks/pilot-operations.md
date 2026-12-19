@@ -64,7 +64,7 @@ The historical migration procedure and the local paired-restore receipt cover th
 | State     | Meaning                                               | Action                                                                                                |
 | --------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | never run | No scheduled run has **ever** been recorded           | Cron not registered or wrong deployment. Do not trust reminder/chase lists.                           |
-| stale     | Two consecutive ticks missed (default tolerance 600s) | Nothing has been re-evaluated since the last run. Treat every chase list and deadline as unrefreshed. |
+| stale     | Two consecutive ticks missed (tolerance follows the declared schedule; currently 2 hours for hourly maintenance) | Nothing has been re-evaluated since the last run. Treat every chase list and deadline as unrefreshed. |
 | failing   | The tick did not complete                             | Read the structured runtime logs; `/api/health` returns 503.                                          |
 | partial   | Some passes threw; the rest ran                       | The named pass did nothing this tick.                                                                 |
 | healthy   | Clean run inside tolerance                            | Nothing.                                                                                              |
@@ -87,24 +87,24 @@ This is a billing-period exhaustion, not a fault. It took production down until 
 Before that, check the provider directly: Neon returns **HTTP 402** with `code: "GENERIC_QUOTA_EXCEEDED"`, and the auth
 proxy passes both through, so the browser console shows 402 while users see a sign-in failure.
 
-**Why it happens here.** Neon's free-plan allowances are **per organisation, shared by every project in it** — and this
-organisation holds ten projects, the free cap. Measured on 28 November, the production project itself had used about 110
-compute-hours and 417 active hours over its lifetime, which is below a free allowance on its own. So the budget is being
-consumed collectively, and a busy side project removes production's compute just as effectively as our own.
+**Why it happens here.** Neon's Free allowance is per project. On 19 December 2026 production had used `396,204`
+compute seconds against the `396,000` allowance, so the project was archived until its 1 January reset. The project now
+runs on the Launch plan at a fixed `0.25 CU`, the minimum Neon allows.
 
-The production endpoint's `suspend_timeout_seconds: 0` makes this worse rather than causing it: an endpoint that never
-suspends is the most expensive way to run a five-minute maintenance tick, and it competes with every other project for
-the same allowance.
+Neon's Launch plan keeps compute active for five minutes after the last query before suspending. A five-minute
+maintenance cron plus a fifteen-minute health monitor therefore prevents scale-to-zero. While reminders remain paused,
+maintenance runs hourly (`0 * * * *`) and the scheduled smoke checks every two hours (`30 */2 * * *`). Before resuming
+automated reminders or SLA dispatch, restore the five-minute cadence and confirm the revised compute budget first.
 
 **Actions, fastest first.**
 
-1. Upgrade the organisation out of the free tier, or remove the projects that are drawing on the shared allowance.
-   Service resumes without a deploy once the allowance exists.
+1. Move the project to a Launch organisation or upgrade its organisation out of the free tier. Service resumes without
+   a deploy once the allowance exists.
 2. Or wait for `quota_reset_at`, which Neon reports per project.
-3. After recovery, set `suspend_timeout_seconds` to a few minutes on the production endpoint. The resume cost is a
-   fraction of a second; the saving is nearly the whole month's idle burn. This is a Neon console or API change.
-4. If the tick cadence is ever revisited, remember the health check treats a gap over 600 seconds as `stale`. A longer
-   schedule without raising that tolerance would make a healthy deployment look dead.
+3. Keep compute fixed at `0.25 CU` and reduce background wake cadence while automatic work is paused. The schedule and
+   health tolerance must change together so a healthy slow schedule is not reported as stale.
+4. If the tick cadence is changed, update `SCHEDULED_MAINTENANCE_CRON`, `vercel.json`, `wrangler.template.jsonc`, the
+   maintenance slot and the scheduled smoke workflow together.
 
 **Monitoring gap to know about.** A 503 is what opens the `ops-alert` issue, and that alert runs in GitHub Actions. If
 Actions is refusing to start jobs for billing reasons, no alert fires for a database outage. Check `/api/health` by hand

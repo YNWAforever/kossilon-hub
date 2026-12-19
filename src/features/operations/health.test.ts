@@ -37,6 +37,11 @@ describe("cronIntervalSeconds", () => {
     expect(cronIntervalSeconds("* * * * *")).toBe(60);
   });
 
+  it("reads an hourly fixed-minute schedule", () => {
+    expect(cronIntervalSeconds("0 * * * *")).toBe(60 * 60);
+    expect(cronIntervalSeconds("17 * * * *")).toBe(60 * 60);
+  });
+
   /**
    * Null rather than a guess. A staleness threshold invented from a schedule
    * this cannot read would be wrong in exactly the situation it exists to
@@ -85,7 +90,16 @@ describe("cronIntervalSeconds", () => {
     ) as { triggers?: { crons?: string[] } };
 
     expect(template.triggers?.crons).toContain(SCHEDULED_MAINTENANCE_CRON);
-    expect(defaultToleranceSeconds()).toBe(600);
+    expect(defaultToleranceSeconds()).toBe(7200);
+  });
+
+  it("keeps the scheduled production smoke slow enough for compute to suspend", () => {
+    const workflow = readFileSync(
+      new URL("../../../.github/workflows/post-deploy-smoke.yml", import.meta.url),
+      "utf8",
+    );
+
+    expect(workflow).toContain('cron: "30 */2 * * *"');
   });
 });
 

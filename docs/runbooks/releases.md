@@ -12,7 +12,7 @@ Canonical environment map: [`environments.md`](environments.md).
    `GET /api/version` for up to ten minutes until the live SHA equals the merge commit, then runs
    the production and demo checks. Deploy-triggered runs skip the scheduler health check: a
    pre-existing dead cron must not make every deploy look broken.
-4. The same smoke job runs on a 15-minute schedule to monitor the live surface **and** the
+4. The same smoke job runs on a two-hour schedule to monitor the live surface **and** the
    maintenance tick (`/api/health`; a manual dispatch can opt in with `include_health`). A failure
    fails the workflow and opens or updates an `ops-alert` GitHub issue, which triggers GitHub's
    normal notifications/email for watchers. If the optional `SMOKE_ALERT_WEBHOOK` repository secret
@@ -47,7 +47,8 @@ notes. Set the note (receipt, smoke run, rollback drill) for the new deployment 
 
 ## Health and alerting
 
-- `GET /api/health` returns `200` while the five-minute schedule is alive: `scheduler.running`
+- `GET /api/health` returns `200` while the declared maintenance schedule is alive (hourly while the pilot is paused):
+  `scheduler.running`
   is derived from the newest scheduled run (regardless of platform verification), and a failed
   newest run turns it `503`. The body also carries `scheduler.evidence`
   (`http-candidate` vs `platform-verified`), the strict `maintenance` view used by `/operations`,

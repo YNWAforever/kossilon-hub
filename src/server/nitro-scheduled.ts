@@ -3,7 +3,7 @@ import { definePlugin } from "nitro";
 import { runScheduledMaintenanceForWorker } from "../server";
 
 /**
- * The actual bridge between the five-minute cron and runFirmMaintenance.
+ * The actual bridge between the declared cron and runFirmMaintenance.
  *
  * `src/server.ts` is the TanStack Start server entry, not the Worker entry. Nitro
  * wraps it: the generated `.output/server/index.mjs` exports its own `scheduled`,
