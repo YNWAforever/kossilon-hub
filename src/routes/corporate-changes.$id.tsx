@@ -1,6 +1,6 @@
 import { pageTitle } from "@/lib/page-title";
 import { createFileRoute } from "@tanstack/react-router";
-import { DemoCorporateChangeNotice } from "@/features/corporate-changes/components/demo-corporate-change-notice";
+import { DemoCorporateChangeDetailScreen } from "@/features/demo/demo-screens";
 import { ProductionCorporateChangeDetail } from "@/features/corporate-changes/components/production-corporate-change-detail";
 import { caseReturnPath } from "@/features/annual-return/daily-view-state";
 
@@ -17,7 +17,7 @@ function CorporateChangeDetailRoute() {
   const { dataMode } = Route.useRouteContext();
   const { returnTo } = Route.useSearch();
   return dataMode === "demo" ? (
-    <DemoCorporateChangeNotice variant="detail" />
+    <DemoCorporateChangeDetailScreen requestId={id} />
   ) : (
     <ProductionCorporateChangeDetail requestId={id} returnTo={returnTo} />
   );

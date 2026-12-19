@@ -1,6 +1,6 @@
 import { pageTitle } from "@/lib/page-title";
 import { createFileRoute } from "@tanstack/react-router";
-import { DemoIncorporationNotice } from "@/features/incorporation/components/demo-incorporation-notice";
+import { DemoIncorporationDetailScreen } from "@/features/demo/demo-screens";
 import { ProductionIncorporationDetail } from "@/features/incorporation/components/production-incorporation-detail";
 
 export const Route = createFileRoute("/incorporation/$id")({
@@ -16,7 +16,7 @@ function IncorporationDetailRoute() {
   const { returnTo } = Route.useSearch();
   const { dataMode } = Route.useRouteContext();
   return dataMode === "demo" ? (
-    <DemoIncorporationNotice variant="detail" />
+    <DemoIncorporationDetailScreen caseId={id} />
   ) : (
     <ProductionIncorporationDetail caseId={id} returnTo={returnTo} />
   );

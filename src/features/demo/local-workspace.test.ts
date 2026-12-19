@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   demoClient,
   demoClients,
+  demoCorporateChange,
+  demoCorporateChanges,
   demoImportsSnapshot,
+  demoIncorporationCase,
+  demoIncorporationCases,
   demoOperationsSnapshot,
   demoPilotSnapshot,
   demoTodayPage,
@@ -70,7 +74,17 @@ describe("local demo workspace", () => {
       ]),
     );
     expect(items.find((item) => item.id === "wq-crestview-missing")?.caseId).toBe("ar-crestview");
-    expect(items.every((item) => item.caseId.startsWith("ar-"))).toBe(true);
+    expect(
+      items
+        .filter((item) => item.caseType === "annual_return")
+        .every((item) => item.caseId.startsWith("ar-")),
+    ).toBe(true);
+    expect(items.find((item) => item.id === "wq-aurora-share")).toMatchObject({
+      caseId: "cc-aurora-share",
+      caseType: "corporate_change_request",
+      workType: "corporate_change_request",
+      ownerName: "Mandy Lee",
+    });
   });
 
   it("filters the demo work queue by view, owner, SLA, search, priority and sort order", () => {
@@ -126,5 +140,50 @@ describe("local demo workspace", () => {
       snapshot.rows.find((row) => row.disposition === "needsCompanyMapping")?.clientId,
     ).toBeNull();
     expect(snapshot.note).toMatch(/示範/);
+  });
+
+  it("provides sample incorporation cases and lookups for list and detail screens", () => {
+    const cases = demoIncorporationCases();
+    expect(cases.map((caseItem) => caseItem.proposedCompanyNameEn)).toEqual([
+      "Violet Harbour Technology Limited",
+      "Amber Field Studio Limited",
+      "Summit Bamboo Holdings Limited",
+    ]);
+    expect(cases.map((caseItem) => caseItem.status)).toEqual([
+      "Documents pending",
+      "Ready to file",
+      "Completed",
+    ]);
+    expect(cases[0].checklist).toHaveLength(4);
+    expect(cases[0].checklist[0]).toMatchObject({
+      itemLabel: "nnc1 incorporation form",
+      status: "Received",
+    });
+    expect(demoIncorporationCase("inc-violet-harbour")?.ownerName).toBe("Mandy Lee");
+    expect(demoIncorporationCase("missing")).toBeUndefined();
+  });
+
+  it("provides sample corporate changes for all four change types and detail lookups", () => {
+    const requests = demoCorporateChanges();
+    expect(requests).toHaveLength(4);
+    expect(requests.map((request) => request.changeType).sort()).toEqual([
+      "address_change",
+      "name_change",
+      "officer_change",
+      "share_transfer",
+    ]);
+    expect(new Set(requests.map((request) => request.companyName)).size).toBe(4);
+    expect(demoCorporateChange("cc-aurora-share")).toMatchObject({
+      companyName: "Aurora Trading Limited",
+      changeType: "share_transfer",
+      status: "Ready to file",
+      ownerName: "Amy Chan",
+      quotedFee: 4500,
+      sharesTransferred: 1000,
+    });
+    expect(
+      demoCorporateChange("cc-aurora-share")?.checklistItems.map((item) => item.itemLabel),
+    ).toEqual(expect.arrayContaining(["instrument of transfer", "stamp duty payment receipt"]));
+    expect(demoCorporateChange("missing")).toBeUndefined();
   });
 });

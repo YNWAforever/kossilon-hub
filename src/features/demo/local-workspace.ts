@@ -7,6 +7,8 @@ import {
 import type { WorkViewKey, WorkViewRow } from "@/features/annual-return/work-views";
 import { WORK_VIEWS } from "@/features/annual-return/work-views";
 import type { ClientPaymentStatus } from "@/features/clients/types";
+import type { CorporateChangeRequestDetail } from "@/features/corporate-changes/types";
+import type { IncorporationCase } from "@/features/incorporation/types";
 import type { NarRowDisposition } from "@/features/nar-import/mapping";
 import { demoDate } from "@/lib/demo-calendar";
 
@@ -166,6 +168,7 @@ export type DemoWorkQueueFilters = {
 export type DemoWorkQueueItem = {
   id: string;
   caseId: string;
+  caseType: "annual_return" | "corporate_change_request";
   companyName: string;
   title: string;
   workType: string;
@@ -184,6 +187,7 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
   {
     id: "wq-crestview-missing",
     caseId: "ar-crestview",
+    caseType: "annual_return",
     title: "追收 Signed NAR1",
     workType: "annual_return_case",
     ownerName: "Calvin Ho",
@@ -196,6 +200,7 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
   {
     id: "wq-crestview-review",
     caseId: "ar-crestview",
+    caseType: "annual_return",
     title: "內部覆核周年申報",
     workType: "annual_return_case",
     ownerName: "Amy Chan",
@@ -208,6 +213,7 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
   {
     id: "wq-delta-missing",
     caseId: "ar-delta",
+    caseType: "annual_return",
     title: "追收更新重要控制人登記冊",
     workType: "annual_return_case",
     ownerName: "Iris Wong",
@@ -220,6 +226,7 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
   {
     id: "wq-aurora-unassigned",
     caseId: "ar-aurora",
+    caseType: "annual_return",
     title: "跟進周年申報文件",
     workType: "annual_return_case",
     ownerName: null,
@@ -232,6 +239,7 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
   {
     id: "wq-harbour-ready",
     caseId: "ar-harbour",
+    caseType: "annual_return",
     title: "準備周年申報交件套件",
     workType: "annual_return_case",
     ownerName: "Iris Wong",
@@ -240,6 +248,19 @@ const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
     priority: 40,
     slaDueAt: `${demoDate(4)}T01:30:00.000Z`,
     blocker: "文件及付款證據齊備，等待人手交件",
+  },
+  {
+    id: "wq-aurora-share",
+    caseId: "cc-aurora-share",
+    caseType: "corporate_change_request",
+    title: "準備股份轉讓文件",
+    workType: "corporate_change_request",
+    ownerName: "Mandy Lee",
+    status: "in_progress",
+    escalationState: "warning",
+    priority: 85,
+    slaDueAt: `${demoDate(2)}T01:30:00.000Z`,
+    blocker: "印花稅繳付收據待核對",
   },
 ];
 
@@ -430,6 +451,445 @@ export function demoImportsSnapshot() {
       },
     ],
   };
+}
+
+function cloneIncorporationCase(caseItem: IncorporationCase): IncorporationCase {
+  return { ...caseItem, checklist: caseItem.checklist.map((item) => ({ ...item })) };
+}
+
+export function demoIncorporationCases(): IncorporationCase[] {
+  const cases: IncorporationCase[] = [
+    {
+      id: "inc-violet-harbour",
+      proposedCompanyNameEn: "Violet Harbour Technology Limited",
+      proposedCompanyNameZh: "紫港科技有限公司",
+      proposedRegisteredOffice: "Unit 1203, 12/F, Sample Tower, 88 Demo Street, Central, Hong Kong",
+      proposedCompanySecretary: "Kossilon Secretaries Limited (Demo)",
+      registeredCapital: 10000,
+      businessNature: "Software development and consulting",
+      status: "Documents pending",
+      ownerId: "demo-user-mandy",
+      ownerName: "Mandy Lee",
+      teamId: "demo-team-a",
+      teamName: "示範團隊 A",
+      targetCompletionDate: demoDate(12),
+      companyId: null,
+      completedAt: null,
+      createdAt: `${demoDate(-5)}T02:00:00.000Z`,
+      checklist: [
+        {
+          id: "inc-violet-nnc1",
+          caseId: "inc-violet-harbour",
+          itemLabel: "nnc1 incorporation form",
+          required: true,
+          status: "Received",
+          note: null,
+          receivedAt: `${demoDate(-2)}T02:00:00.000Z`,
+          verifiedAt: null,
+        },
+        {
+          id: "inc-violet-articles",
+          caseId: "inc-violet-harbour",
+          itemLabel: "articles of association",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-3)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-2)}T06:00:00.000Z`,
+        },
+        {
+          id: "inc-violet-office",
+          caseId: "inc-violet-harbour",
+          itemLabel: "proof of registered office address",
+          required: true,
+          status: "Missing",
+          note: null,
+          receivedAt: null,
+          verifiedAt: null,
+        },
+        {
+          id: "inc-violet-identity",
+          caseId: "inc-violet-harbour",
+          itemLabel: "id / passport of each director & shareholder",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-4)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-3)}T02:00:00.000Z`,
+        },
+      ],
+    },
+    {
+      id: "inc-amber-field",
+      proposedCompanyNameEn: "Amber Field Studio Limited",
+      proposedCompanyNameZh: "琥珀田設計有限公司",
+      proposedRegisteredOffice:
+        "Flat B, 9/F, Demo Arts Centre, 21 Sample Lane, Sham Shui Po, Hong Kong",
+      proposedCompanySecretary: "Kossilon Secretaries Limited (Demo)",
+      registeredCapital: 10000,
+      businessNature: "Design and branding services",
+      status: "Ready to file",
+      ownerId: "demo-user-calvin",
+      ownerName: "Calvin Ho",
+      teamId: "demo-team-b",
+      teamName: "示範團隊 B",
+      targetCompletionDate: demoDate(6),
+      companyId: null,
+      completedAt: null,
+      createdAt: `${demoDate(-12)}T02:00:00.000Z`,
+      checklist: [
+        {
+          id: "inc-amber-nnc1",
+          caseId: "inc-amber-field",
+          itemLabel: "nnc1 incorporation form",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-9)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-8)}T02:00:00.000Z`,
+        },
+        {
+          id: "inc-amber-articles",
+          caseId: "inc-amber-field",
+          itemLabel: "articles of association",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-9)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-8)}T02:00:00.000Z`,
+        },
+        {
+          id: "inc-amber-office",
+          caseId: "inc-amber-field",
+          itemLabel: "proof of registered office address",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-7)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-6)}T02:00:00.000Z`,
+        },
+        {
+          id: "inc-amber-identity",
+          caseId: "inc-amber-field",
+          itemLabel: "id / passport of each director & shareholder",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-8)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-7)}T02:00:00.000Z`,
+        },
+      ],
+    },
+    {
+      id: "inc-summit-bamboo",
+      proposedCompanyNameEn: "Summit Bamboo Holdings Limited",
+      proposedCompanyNameZh: "峰竹控股有限公司",
+      proposedRegisteredOffice:
+        "Room 1501, 15/F, Sample Commercial Centre, 66 Demo Road, Tsim Sha Tsui, Hong Kong",
+      proposedCompanySecretary: "Kossilon Secretaries Limited (Demo)",
+      registeredCapital: 50000,
+      businessNature: "Holding company",
+      status: "Completed",
+      ownerId: "demo-user-calvin",
+      ownerName: "Calvin Ho",
+      teamId: "demo-team-b",
+      teamName: "示範團隊 B",
+      targetCompletionDate: demoDate(-20),
+      companyId: "c-summit",
+      completedAt: `${demoDate(-21)}T04:00:00.000Z`,
+      createdAt: `${demoDate(-60)}T02:00:00.000Z`,
+      checklist: [
+        {
+          id: "inc-summit-nnc1",
+          caseId: "inc-summit-bamboo",
+          itemLabel: "nnc1 incorporation form",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-51)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-50)}T02:00:00.000Z`,
+        },
+        {
+          id: "inc-summit-articles",
+          caseId: "inc-summit-bamboo",
+          itemLabel: "articles of association",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-51)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-50)}T02:00:00.000Z`,
+        },
+        {
+          id: "inc-summit-office",
+          caseId: "inc-summit-bamboo",
+          itemLabel: "proof of registered office address",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-50)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-49)}T02:00:00.000Z`,
+        },
+      ],
+    },
+  ];
+  return cases;
+}
+
+export function demoIncorporationCase(caseId: string): IncorporationCase | undefined {
+  const found = demoIncorporationCases().find((caseItem) => caseItem.id === caseId);
+  return found ? cloneIncorporationCase(found) : undefined;
+}
+
+export type DemoCorporateChange = CorporateChangeRequestDetail & {
+  companyName: string;
+  ownerName: string;
+  dueDate: string;
+};
+
+const DEMO_CORPORATE_CHANGE_NULLS = {
+  currentNameEn: null,
+  currentNameZh: null,
+  newNameEn: null,
+  newNameZh: null,
+  transferorShareholdingId: null,
+  transfereeShareholdingId: null,
+  transfereeNewShareholderName: null,
+  transfereeNewShareholderAddress: null,
+  sharesTransferred: null,
+  consideration: null,
+  stampDutyAmount: null,
+  officerId: null,
+  officerAction: null,
+  newOfficerType: null,
+  newOfficerName: null,
+  newOfficerIdentificationType: null,
+  newOfficerIdentificationNumber: null,
+  newOfficerAddress: null,
+  effectiveDate: null,
+  currentRegisteredOffice: null,
+  newRegisteredOffice: null,
+  completedAt: null,
+} as const;
+
+export function demoCorporateChanges(): DemoCorporateChange[] {
+  const requests: DemoCorporateChange[] = [
+    {
+      ...DEMO_CORPORATE_CHANGE_NULLS,
+      id: "cc-crestview-address",
+      companyId: "c-crestview",
+      companyName: "Crestview Logistics Limited",
+      changeType: "address_change",
+      status: "Documents pending",
+      ownerId: "demo-user-mandy",
+      ownerName: "Mandy Lee",
+      quotedFee: 2800,
+      dueDate: demoDate(9),
+      currentRegisteredOffice:
+        "Unit 501, Sample Harbour Building, 10 Demo Road, Central, Hong Kong",
+      newRegisteredOffice: "Suite 1808, 18/F, Example Tower, 88 Sample Avenue, Wan Chai, Hong Kong",
+      effectiveDate: demoDate(14),
+      createdAt: `${demoDate(-3)}T02:00:00.000Z`,
+      updatedAt: `${demoDate(-1)}T04:00:00.000Z`,
+      checklistItems: [
+        {
+          id: "cc-crestview-address-nr1",
+          requestId: "cc-crestview-address",
+          itemLabel: "nr1 form",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-2)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-1)}T02:00:00.000Z`,
+        },
+        {
+          id: "cc-crestview-address-proof",
+          requestId: "cc-crestview-address",
+          itemLabel: "proof of new address",
+          required: true,
+          status: "Received",
+          note: null,
+          receivedAt: `${demoDate(-1)}T03:00:00.000Z`,
+          verifiedAt: null,
+        },
+        {
+          id: "cc-crestview-address-resolution",
+          requestId: "cc-crestview-address",
+          itemLabel: "board resolution approving address change",
+          required: true,
+          status: "Missing",
+          note: null,
+          receivedAt: null,
+          verifiedAt: null,
+        },
+      ],
+    },
+    {
+      ...DEMO_CORPORATE_CHANGE_NULLS,
+      id: "cc-delta-name",
+      companyId: "c-delta",
+      companyName: "Delta Bloom Ventures Limited",
+      changeType: "name_change",
+      status: "Ready to file",
+      ownerId: "demo-user-iris",
+      ownerName: "Iris Wong",
+      quotedFee: 3200,
+      dueDate: demoDate(4),
+      currentNameEn: "Delta Bloom Ventures Limited",
+      newNameEn: "Delta Bloom Holdings Limited",
+      createdAt: `${demoDate(-9)}T02:00:00.000Z`,
+      updatedAt: `${demoDate(-2)}T04:00:00.000Z`,
+      checklistItems: [
+        {
+          id: "cc-delta-name-nnc2",
+          requestId: "cc-delta-name",
+          itemLabel: "nnc2 form",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-5)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-4)}T02:00:00.000Z`,
+        },
+        {
+          id: "cc-delta-name-resolution",
+          requestId: "cc-delta-name",
+          itemLabel: "special resolution for change of name",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-6)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-5)}T02:00:00.000Z`,
+        },
+        {
+          id: "cc-delta-name-certificate",
+          requestId: "cc-delta-name",
+          itemLabel: "certificate of change of name",
+          required: true,
+          status: "Received",
+          note: null,
+          receivedAt: `${demoDate(-2)}T02:00:00.000Z`,
+          verifiedAt: null,
+        },
+      ],
+    },
+    {
+      ...DEMO_CORPORATE_CHANGE_NULLS,
+      id: "cc-aurora-share",
+      companyId: "c-aurora",
+      companyName: "Aurora Trading Limited",
+      changeType: "share_transfer",
+      status: "Ready to file",
+      ownerId: "demo-user-amy",
+      ownerName: "Amy Chan",
+      quotedFee: 4500,
+      dueDate: demoDate(6),
+      transferorShareholdingId: "demo-shareholding-aurora-1",
+      transfereeNewShareholderName: "Pacific Demo Holdings Limited",
+      transfereeNewShareholderAddress:
+        "Unit 901, Sample Centre, 20 Demo Street, Kowloon, Hong Kong",
+      sharesTransferred: 1000,
+      consideration: 100000,
+      stampDutyAmount: 200,
+      createdAt: `${demoDate(-11)}T02:00:00.000Z`,
+      updatedAt: `${demoDate(-1)}T04:00:00.000Z`,
+      checklistItems: [
+        {
+          id: "cc-aurora-share-instrument",
+          requestId: "cc-aurora-share",
+          itemLabel: "instrument of transfer",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-7)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-6)}T02:00:00.000Z`,
+        },
+        {
+          id: "cc-aurora-share-note",
+          requestId: "cc-aurora-share",
+          itemLabel: "bought & sold note",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-7)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-6)}T02:00:00.000Z`,
+        },
+        {
+          id: "cc-aurora-share-transferee",
+          requestId: "cc-aurora-share",
+          itemLabel: "transferee id/address proof",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-5)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-4)}T02:00:00.000Z`,
+        },
+        {
+          id: "cc-aurora-share-stamp",
+          requestId: "cc-aurora-share",
+          itemLabel: "stamp duty payment receipt",
+          required: true,
+          status: "Received",
+          note: "等待核對印花稅繳付收據",
+          receivedAt: `${demoDate(-1)}T03:00:00.000Z`,
+          verifiedAt: null,
+        },
+      ],
+    },
+    {
+      ...DEMO_CORPORATE_CHANGE_NULLS,
+      id: "cc-harbour-officer",
+      companyId: "c-harbour",
+      companyName: "Harbour Pixel Studio Limited",
+      changeType: "officer_change",
+      status: "Completed",
+      ownerId: "demo-user-iris",
+      ownerName: "Iris Wong",
+      quotedFee: 1800,
+      dueDate: demoDate(-10),
+      officerId: "demo-officer-harbour-1",
+      officerAction: "appoint",
+      newOfficerType: "director",
+      newOfficerName: "Wong Siu Ming (Demo)",
+      newOfficerIdentificationType: "passport",
+      newOfficerAddress: "Flat 2, Sample Heights, 18 Demo Street, Kowloon, Hong Kong",
+      effectiveDate: demoDate(-15),
+      completedAt: `${demoDate(-10)}T04:00:00.000Z`,
+      createdAt: `${demoDate(-20)}T02:00:00.000Z`,
+      updatedAt: `${demoDate(-10)}T04:00:00.000Z`,
+      checklistItems: [
+        {
+          id: "cc-harbour-officer-proof",
+          requestId: "cc-harbour-officer",
+          itemLabel: "new officer's id/address proof",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-17)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-16)}T02:00:00.000Z`,
+        },
+        {
+          id: "cc-harbour-officer-nr1",
+          requestId: "cc-harbour-officer",
+          itemLabel: "nr1 form",
+          required: true,
+          status: "Verified",
+          note: null,
+          receivedAt: `${demoDate(-16)}T02:00:00.000Z`,
+          verifiedAt: `${demoDate(-15)}T02:00:00.000Z`,
+        },
+      ],
+    },
+  ];
+  return requests;
+}
+
+export function demoCorporateChange(requestId: string): DemoCorporateChange | undefined {
+  const found = demoCorporateChanges().find((request) => request.id === requestId);
+  return found
+    ? {
+        ...found,
+        checklistItems: found.checklistItems.map((item) => ({ ...item })),
+      }
+    : undefined;
 }
 
 export function demoOperationsSnapshot() {

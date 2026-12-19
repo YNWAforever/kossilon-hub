@@ -15,7 +15,14 @@ vi.mock("@tanstack/react-router", () => ({
   }) => <a href={to.replace("$id", params?.id ?? "")}>{children}</a>,
 }));
 
-import { DemoImportsScreen, DemoWorkQueueScreen } from "./demo-screens";
+import {
+  DemoCorporateChangeDetailScreen,
+  DemoCorporateChangeListScreen,
+  DemoImportsScreen,
+  DemoIncorporationDetailScreen,
+  DemoIncorporationListScreen,
+  DemoWorkQueueScreen,
+} from "./demo-screens";
 
 afterEach(cleanup);
 
@@ -33,6 +40,9 @@ describe("DemoWorkQueueScreen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "團隊隊列" }));
     expect(screen.getByText("Aurora Trading Limited")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "準備股份轉讓文件" }).getAttribute("href")).toBe(
+      "/corporate-changes/cc-aurora-share",
+    );
 
     fireEvent.change(screen.getByPlaceholderText("搜尋案件或工作類型"), {
       target: { value: "Delta" },
@@ -67,6 +77,91 @@ describe("DemoWorkQueueScreen", () => {
     });
     expect(screen.getByText("Aurora Trading Limited")).toBeTruthy();
     expect(within(screen.getByRole("article")).getByText("未分配")).toBeTruthy();
+  });
+});
+
+describe("DemoIncorporationListScreen and detail", () => {
+  it("filters the case list by search and status and links to a case detail", () => {
+    render(<DemoIncorporationListScreen />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "公司註冊" })).toBeTruthy();
+    expect(screen.getByText(/以下是示範公司註冊案件/)).toBeTruthy();
+    expect(screen.getByText("Violet Harbour Technology Limited")).toBeTruthy();
+    expect(screen.getByText("Amber Field Studio Limited")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /開始公司註冊/ })).toBeNull();
+
+    const search = screen.getByLabelText("搜尋公司註冊案件");
+    fireEvent.change(search, { target: { value: "Violet" } });
+    expect(screen.getByText("Violet Harbour Technology Limited")).toBeTruthy();
+    expect(screen.queryByText("Amber Field Studio Limited")).toBeNull();
+
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("按公司註冊狀態篩選"), {
+      target: { value: "Ready to file" },
+    });
+    expect(screen.getByText("Amber Field Studio Limited")).toBeTruthy();
+    expect(screen.queryByText("Violet Harbour Technology Limited")).toBeNull();
+    expect(screen.getByRole("link", { name: "開啟" }).getAttribute("href")).toBe(
+      "/incorporation/inc-amber-field",
+    );
+  });
+
+  it("shows a read-only incorporation detail with checklist statuses and no advancing controls", () => {
+    render(<DemoIncorporationDetailScreen caseId="inc-violet-harbour" />);
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Violet Harbour Technology Limited" }),
+    ).toBeTruthy();
+    expect(screen.getByText("待收文件")).toBeTruthy();
+    expect(screen.getAllByText(/NNC1/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/示範模式不能推進狀態/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /推進至/ })).toBeNull();
+  });
+});
+
+describe("DemoCorporateChangeListScreen and detail", () => {
+  it("filters corporate changes by type and search and links to a change request", () => {
+    render(<DemoCorporateChangeListScreen />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "公司變更" })).toBeTruthy();
+    expect(screen.getByText(/以下是示範公司變更申請/)).toBeTruthy();
+    expect(screen.getByText("Crestview Logistics Limited")).toBeTruthy();
+    expect(screen.getByText("Delta Bloom Ventures Limited")).toBeTruthy();
+    expect(screen.getByText("Aurora Trading Limited")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /新增申請/ })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("按公司變更類別篩選"), {
+      target: { value: "share_transfer" },
+    });
+    expect(screen.getByText("Aurora Trading Limited")).toBeTruthy();
+    expect(screen.queryByText("Delta Bloom Ventures Limited")).toBeNull();
+    expect(screen.getByRole("link", { name: "Aurora Trading Limited" }).getAttribute("href")).toBe(
+      "/corporate-changes/cc-aurora-share",
+    );
+
+    fireEvent.change(screen.getByLabelText("按公司變更類別篩選"), {
+      target: { value: "all" },
+    });
+    fireEvent.change(screen.getByLabelText("搜尋公司變更申請"), {
+      target: { value: "Harbour" },
+    });
+    expect(screen.getByText("Harbour Pixel Studio Limited")).toBeTruthy();
+    expect(screen.queryByText("Crestview Logistics Limited")).toBeNull();
+  });
+
+  it("shows read-only corporate change detail and checklist without action buttons", () => {
+    render(<DemoCorporateChangeDetailScreen requestId="cc-aurora-share" />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "公司變更申請" })).toBeTruthy();
+    expect(screen.getByText("Aurora Trading Limited")).toBeTruthy();
+    expect(screen.getAllByText("股份轉讓").length).toBeGreaterThan(0);
+    expect(screen.getByText("HKD 4,500")).toBeTruthy();
+    expect(screen.getByText("可遞交")).toBeTruthy();
+    expect(screen.getByText("1,000 股")).toBeTruthy();
+    expect(screen.getByText(/轉讓文書/)).toBeTruthy();
+    expect(screen.getByText(/示範模式不能完成或取消申請/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "完成" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "取消申請" })).toBeNull();
   });
 });
 

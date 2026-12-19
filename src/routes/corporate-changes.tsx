@@ -1,6 +1,6 @@
 import { pageTitle } from "@/lib/page-title";
 import { createFileRoute, Outlet, useRouterState } from "@tanstack/react-router";
-import { DemoCorporateChangeNotice } from "@/features/corporate-changes/components/demo-corporate-change-notice";
+import { DemoCorporateChangeListScreen } from "@/features/demo/demo-screens";
 import { ProductionCorporateChangeList } from "@/features/corporate-changes/components/production-corporate-change-list";
 
 export const Route = createFileRoute("/corporate-changes")({
@@ -19,7 +19,7 @@ function CorporateChangesRoute() {
   }
 
   return dataMode === "demo" ? (
-    <DemoCorporateChangeNotice variant="list" />
+    <DemoCorporateChangeListScreen />
   ) : (
     <ProductionCorporateChangeList />
   );
