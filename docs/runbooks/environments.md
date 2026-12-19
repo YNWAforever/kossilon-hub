@@ -29,7 +29,7 @@ evidence. Do not “fix” these by copying values into docs; they are provider/
 
 **Maintenance verification (2026-11-09, decided):** Vercel Cron sends `Authorization: Bearer $CRON_SECRET` and
 `x-vercel-cron-schedule`; the maintenance endpoint verifies both and records a cron run as
-`platformTriggerVerified: true` when the schedule header matches this deployment's `*/5 * * * *`. `/api/health`
+`platformTriggerVerified: true` when the schedule header matches this deployment's declared expression. `/api/health`
 reports `scheduler.evidence` and stays 503 on a dead/failing cron. Deployment without that header remains
 `http-candidate` and is not counted as verified. See [`pilot-integrations.md`](pilot-integrations.md) §4.
 

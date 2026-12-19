@@ -29,7 +29,7 @@ import {
  * Actor-free assembly of the periodic maintenance passes.
  *
  * `runScheduledMaintenance` in ./cron.ts has always been pure and tested, but
- * nothing ever called it: `wrangler.template.jsonc` declares a 5-minute cron
+ * nothing ever called it: `wrangler.template.jsonc` declares a cron
  * while the Worker exposed only `fetch`, so SLA escalations were never
  * evaluated, the notification outbox was never dispatched, and expired upload
  * intents were never reclaimed.

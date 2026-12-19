@@ -73,9 +73,9 @@ function isH3SwallowedErrorBody(body: string): boolean {
 }
 
 /**
- * The other half of the five-minute cron trigger in `wrangler.template.jsonc`.
+ * The other half of the cron trigger in `wrangler.template.jsonc`.
  *
- * Without this export the Worker only ever answered `fetch`, so the 5-minute
+ * Without this export the Worker only ever answered `fetch`, so the declared
  * trigger had nothing to invoke: SLA escalations were never evaluated, the
  * notification outbox was only dispatched as a side effect of a staff member
  * sending a follow-up, and expired upload intents were never reclaimed.

@@ -83,7 +83,7 @@ describe("/api/health", () => {
   });
 
   it("returns 503 when the newest candidate went stale", async () => {
-    const stale = run({ finishedAt: "2026-11-09T02:40:00.000Z" });
+    const stale = run({ finishedAt: "2026-11-09T00:40:00.000Z" });
     const response = await handler({ runs: [], candidateRuns: [stale] })(
       new Request("https://app.test/api/health"),
     );

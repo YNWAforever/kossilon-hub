@@ -25,7 +25,7 @@ import { formatHongKongTimestamp } from "@/features/whatsapp/conversations";
  * 系統運作 — whether the parts of the product that run without a person are
  * running at all.
  *
- * Every other screen reads tables a human writes to, so a five-minute schedule
+ * Every other screen reads tables a human writes to, so a background schedule
  * that stopped firing leaves all of them looking completely normal. This is the
  * only screen where an absence of data is itself the finding, and it says so in
  * words rather than leaving a blank panel to be read as reassurance.
@@ -322,7 +322,7 @@ function OperationsRoute() {
           {view.maintenance ? (
             <section className="rounded-lg border bg-card p-4">
               <div className="flex flex-wrap items-center gap-3">
-                <h2 className="text-base font-semibold">五分鐘排程</h2>
+                <h2 className="text-base font-semibold">背景維護排程</h2>
                 <span
                   className={`rounded-full px-3 py-1 text-xs font-medium ${STATE_TONE[view.maintenance.state]}`}
                 >

@@ -8,7 +8,7 @@ import type { MaintenanceRunDraft } from "@/features/operations/repository";
 import { EXPECTED_MIGRATIONS } from "@/features/operations/schema-health";
 
 /**
- * Release 3 makes the document queue produce work on the five-minute scheduler.
+ * Release 3 makes the document queue produce work on the scheduled maintenance runner.
  *
  * These are unit tests: the real database is forbidden, and every repository is
  * a fake. What they pin down is the contract the live deployment depends on:

@@ -107,11 +107,17 @@ export function cronIntervalSeconds(expression: string): number | null {
   if (minute === "*") return 60;
 
   const step = /^\*\/(\d{1,2})$/.exec(minute);
-  if (!step) return null;
+  if (step) {
+    const minutes = Number(step[1]);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 59) return null;
+    return minutes * 60;
+  }
 
-  const minutes = Number(step[1]);
-  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 59) return null;
-  return minutes * 60;
+  const fixedMinute = /^\d{1,2}$/.exec(minute);
+  if (!fixedMinute) return null;
+  const minuteNumber = Number(fixedMinute[0]);
+  if (!Number.isInteger(minuteNumber) || minuteNumber < 0 || minuteNumber > 59) return null;
+  return 60 * 60;
 }
 
 /**
@@ -135,7 +141,15 @@ export function staleAfterSeconds(intervalSeconds: number): number {
  * cron without changing this fails the suite rather than silently leaving the
  * staleness rule measuring the old interval.
  */
-export const SCHEDULED_MAINTENANCE_CRON = "*/5 * * * *";
+export const SCHEDULED_MAINTENANCE_CRON = "0 * * * *";
+
+export function scheduledMaintenanceIntervalSeconds(): number {
+  const interval = cronIntervalSeconds(SCHEDULED_MAINTENANCE_CRON);
+  if (interval === null) {
+    throw new Error(`Cannot derive a maintenance interval from "${SCHEDULED_MAINTENANCE_CRON}".`);
+  }
+  return interval;
+}
 
 /**
  * Throws rather than falling back if the declared schedule becomes unreadable.
@@ -144,11 +158,7 @@ export const SCHEDULED_MAINTENANCE_CRON = "*/5 * * * *";
  * would be wrong in exactly the situation this alarm exists for.
  */
 export function defaultToleranceSeconds(): number {
-  const interval = cronIntervalSeconds(SCHEDULED_MAINTENANCE_CRON);
-  if (interval === null) {
-    throw new Error(`Cannot derive a maintenance interval from "${SCHEDULED_MAINTENANCE_CRON}".`);
-  }
-  return staleAfterSeconds(interval);
+  return staleAfterSeconds(scheduledMaintenanceIntervalSeconds());
 }
 
 function secondsBetween(from: string, to: string): number {

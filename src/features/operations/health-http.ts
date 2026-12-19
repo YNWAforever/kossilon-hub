@@ -79,7 +79,7 @@ function json(status: number, body: unknown): Response {
  * staff member reading `/operations`:
  *
  * - is the app up at all (`200` vs `503`), and
- * - is the five-minute maintenance tick still running (`maintenance.state`).
+ * - is the scheduled maintenance tick still running (`maintenance.state`).
  *
  * A scheduler that never ran, went stale or failed returns `503` so a scheduled
  * smoke job alerts instead of the failure being discovered on a monthly screen

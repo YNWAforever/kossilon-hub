@@ -16,7 +16,7 @@ import { currentOperatingProfile } from "@/features/runtime/operating-profile";
 /**
  * One claim per tick, on purpose.
  *
- * The rollout starts scanning slowly: a busy five-minute schedule that claims
+ * The rollout starts scanning slowly: a busy schedule that claims
  * twenty files would spend the whole tick inside one provider call chain and
  * turn a provider outage into a stalled scheduler. One file per tick is 288 a
  * day, which is enough to drain a pilot queue while keeping the blast radius of
