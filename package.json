@@ -14,6 +14,8 @@
     "test:hosted-rehearsal": "tsc --noEmit -p tools/hosted-rehearsal/tsconfig.json && tsc --noEmit -p tools/hosted-rehearsal/e6/tsconfig.json && node --experimental-strip-types --test tools/hosted-rehearsal/hosted-rehearsal.check.ts tools/hosted-rehearsal/providers-cli.check.ts tools/hosted-rehearsal/lease.check.ts tools/hosted-rehearsal/e5f/contracts.check.ts tools/hosted-rehearsal/e6/workflow.check.ts",
     "test:hosted-scanner": "tsc --noEmit -p tools/hosted-scanner/tsconfig.json && node --experimental-strip-types --test tools/hosted-scanner/handler.check.ts",
     "test:recovery-producer": "tsc --noEmit -p tools/recovery-producer/tsconfig.json && node --experimental-strip-types --test tools/recovery-producer/recovery-producer.check.ts",
+    "test:local-workflow": "tsc --noEmit -p tools/local-workflow-validation/tsconfig.json && node --experimental-strip-types --test tools/local-workflow-validation/runner.check.ts",
+    "validate:local-workflow": "node --experimental-strip-types tools/local-workflow-validation/main.ts",
     "build": "vite build",
     "build:demo": "node --experimental-strip-types scripts/verify-demo-build.ts && vite build",
     "build:dev": "vite build --mode development",
