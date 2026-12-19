@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, type SearchSchemaInput } from "@tanstack/react-router";
 import { AlertTriangle, Check, Clock3, Search, UserRoundPlus } from "lucide-react";
-import { DemoUnavailable } from "@/components/demo-unavailable";
+import { DemoWorkQueueScreen } from "@/features/demo/demo-screens";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
@@ -83,6 +83,7 @@ export function WorkQueueRoute() {
         </Button>
       </main>
     );
+  if (dataMode !== "production") return <DemoWorkQueueScreen />;
   return <WorkQueueSession key={JSON.stringify([dataMode, actor])} />;
 }
 
@@ -289,17 +290,6 @@ function WorkQueueSession() {
     breached: items.filter((item) => item.escalationState === "breach").length,
     unassigned: items.filter((item) => !item.ownerId).length,
   };
-
-  if (dataMode !== "production") {
-    // Work items, SLA clocks and assignments exist only in Postgres; demo mode
-    // has no server data to read (docs/adr/0001-demo-mode-is-read-only.md).
-    return (
-      <main className="min-w-0 flex-1 space-y-4 p-4 md:p-6">
-        <PageHeader eyebrow="今日工作" title="工作隊列" subtitle="分配、工作量及 SLA 管控" />
-        <DemoUnavailable message="工作隊列讀取正式分配與 SLA 資料，示範模式沒有可讀取的工作項目。" />
-      </main>
-    );
-  }
 
   return (
     <>

@@ -550,9 +550,7 @@ afterEach(() => {
   mocks.dataMode = "production";
 });
 describe("work queue in demo mode", () => {
-  it("explains the empty queue instead of calling the production server", () => {
-    // Demo mode has no database; the call used to spin on "Loading work
-    // queue..." through three retries and then report a load failure.
+  it("shows read-only demonstration work instead of calling the production server", () => {
     mocks.dataMode = "demo";
     mocks.list.mockClear();
     render(
@@ -563,7 +561,9 @@ describe("work queue in demo mode", () => {
 
     expect(mocks.list).not.toHaveBeenCalled();
     expect(screen.queryByText("工作隊列載入中…")).toBeNull();
-    expect(screen.getByText(/示範模式沒有可讀取的工作項目/)).toBeTruthy();
+    expect(screen.getByText(/以下是示範工作隊列/)).toBeTruthy();
+    expect(screen.getByText("Crestview Logistics Limited")).toBeTruthy();
+    expect(screen.getByText(/提醒保持暫停/)).toBeTruthy();
   });
 });
 describe("work queue assignment and blockers", () => {

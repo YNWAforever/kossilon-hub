@@ -3,13 +3,16 @@ import { describe, expect, it } from "vitest";
 import {
   demoClient,
   demoClients,
+  demoImportsSnapshot,
   demoOperationsSnapshot,
   demoPilotSnapshot,
   demoTodayPage,
+  demoWorkQueueItems,
+  demoWorkQueuePage,
 } from "./local-workspace";
 
 describe("local demo workspace", () => {
-  it("lists the fictional companies already used by the annual-return demo", () => {
+  it("lists the sample companies already used by the annual-return demo", () => {
     const names = demoClients().map((client) => client.companyName);
     expect(names).toEqual(
       expect.arrayContaining([
@@ -54,5 +57,74 @@ describe("local demo workspace", () => {
     expect(snapshot.remindersPaused).toBe(true);
     expect(snapshot.gates.length).toBeGreaterThan(0);
     expect(snapshot.gates.every((gate) => gate.passed === false)).toBe(true);
+  });
+
+  it("builds read-only work-queue items linked to the demo cases", () => {
+    const items = demoWorkQueueItems();
+    expect(items.map((item) => item.companyName)).toEqual(
+      expect.arrayContaining([
+        "Crestview Logistics Limited",
+        "Delta Bloom Ventures Limited",
+        "Aurora Trading Limited",
+        "Harbour Pixel Studio Limited",
+      ]),
+    );
+    expect(items.find((item) => item.id === "wq-crestview-missing")?.caseId).toBe("ar-crestview");
+    expect(items.every((item) => item.caseId.startsWith("ar-"))).toBe(true);
+  });
+
+  it("filters the demo work queue by view, owner, SLA, search, priority and sort order", () => {
+    const team = demoWorkQueuePage({ view: "team" });
+    expect(team.items.length).toBe(demoWorkQueueItems().length);
+    expect(demoWorkQueuePage({ view: "mine" }).items.map((item) => item.ownerName)).toEqual([
+      "Amy Chan",
+    ]);
+    expect(demoWorkQueuePage({ view: "breached" }).items).toMatchObject([
+      { id: "wq-crestview-missing", escalationState: "breach", priority: 95 },
+    ]);
+    expect(
+      demoWorkQueuePage({ view: "team", owner: "unassigned" }).items.map((item) => item.id),
+    ).toEqual(["wq-aurora-unassigned"]);
+    expect(
+      demoWorkQueuePage({ view: "team", q: "Delta" }).items.map((item) => item.companyName),
+    ).toEqual(["Delta Bloom Ventures Limited"]);
+    expect(
+      demoWorkQueuePage({ view: "team", priority: "high" }).items.every(
+        (item) => item.priority >= 70,
+      ),
+    ).toBe(true);
+    const byDeadline = demoWorkQueuePage({ view: "team", sort: "deadline" }).items;
+    expect(byDeadline.map((item) => item.id)).toEqual(
+      [...byDeadline].sort((a, b) => a.slaDueAt.localeCompare(b.slaDueAt)).map((item) => item.id),
+    );
+    const byPriority = demoWorkQueuePage({ view: "team", sort: "priority" }).items;
+    expect(byPriority.map((item) => item.priority)).toEqual(
+      [...byPriority].map((item) => item.priority).sort((a, b) => b - a),
+    );
+    expect(team.metrics.breached).toBe(1);
+  });
+
+  it("provides a sample imports preview with dispositions and counts", () => {
+    const snapshot = demoImportsSnapshot();
+    expect(snapshot.fileName).toBe("DEMO-NAR-Monthly-2026-08.xlsx");
+    expect(snapshot.rows).toHaveLength(6);
+    expect(
+      (Object.values(snapshot.counts) as number[]).reduce((total, count) => total + count, 0),
+    ).toBe(snapshot.rows.length);
+    expect(snapshot.counts.new).toBe(1);
+    expect(snapshot.counts.updated).toBe(1);
+    expect(snapshot.counts.unchanged).toBe(1);
+    expect(snapshot.counts.conflict).toBe(1);
+    expect(snapshot.counts.needsCompanyMapping).toBe(1);
+    expect(snapshot.counts.invalid).toBe(1);
+    expect(snapshot.rows.find((row) => row.disposition === "conflict")).toMatchObject({
+      companyName: "Crestview Logistics Limited",
+      clientId: "c-crestview",
+      caseId: "ar-crestview",
+    });
+    expect(
+      snapshot.rows.find((row) => row.disposition === "needsCompanyMapping")?.clientId,
+    ).toBeNull();
+    expect(snapshot.note).toMatch(/示範/);
   });
 });

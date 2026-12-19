@@ -6,12 +6,25 @@ import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { WORK_VIEWS, type WorkViewKey } from "@/features/annual-return/work-views";
 import { COMPANY_STATUS_LABELS, PAYMENT_STATUS_LABELS } from "@/features/clients/labels";
+import type { NarRowDisposition } from "@/features/nar-import/mapping";
+import {
+  ESCALATION_STATE_LABELS,
+  WORK_ITEM_STATUS_LABELS,
+  workTypeLabel,
+} from "@/features/work-items/labels";
 import {
   demoClient,
   demoClients,
+  demoImportsSnapshot,
   demoOperationsSnapshot,
   demoPilotSnapshot,
   demoTodayPage,
+  demoWorkQueuePage,
+  type DemoWorkQueuePriority,
+  type DemoWorkQueueSla,
+  type DemoWorkQueueSort,
+  type DemoWorkQueueStatus,
+  type DemoWorkQueueView,
 } from "./local-workspace";
 
 function DemoNote({ children }: { children: string }) {
@@ -310,6 +323,365 @@ export function DemoPilotScreen({ allowed }: { allowed: boolean }) {
           </section>
         </>
       )}
+    </main>
+  );
+}
+
+export function DemoWorkQueueScreen({
+  initialView = "mine",
+}: { initialView?: DemoWorkQueueView } = {}) {
+  const [view, setView] = useState<DemoWorkQueueView>(initialView);
+  const [owner, setOwner] = useState("all");
+  const [workType, setWorkType] = useState("all");
+  const [sla, setSla] = useState<DemoWorkQueueSla>("all");
+  const [priority, setPriority] = useState<DemoWorkQueuePriority>("all");
+  const [status, setStatus] = useState<DemoWorkQueueStatus>("all");
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<DemoWorkQueueSort>("deadline");
+  const page = useMemo(
+    () => demoWorkQueuePage({ view, owner, workType, sla, priority, status, q, sort }),
+    [view, owner, workType, sla, priority, status, q, sort],
+  );
+
+  return (
+    <main className="min-w-0 flex-1 space-y-4 p-4 md:p-6">
+      <PageHeader eyebrow="今日工作" title="工作隊列" subtitle="分配、工作量及 SLA 管控" />
+      <DemoNote>
+        以下是示範工作隊列，只供本機檢視。開啟案件不會修改正式資料，所有提醒保持暫停。
+      </DemoNote>
+      <div className="grid grid-cols-2 border-y border-border md:grid-cols-4">
+        {[
+          ["本頁今日到期", page.metrics.dueToday],
+          ["本頁有風險", page.metrics.atRisk],
+          ["本頁已逾時", page.metrics.breached],
+          ["本頁未分配", page.metrics.unassigned],
+        ].map(([label, value]) => (
+          <div key={String(label)} className="px-4 py-3">
+            <p className="text-xs font-medium uppercase text-muted-foreground">{label}</p>
+            <p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
+        <label className="text-sm">
+          排序
+          <Select
+            aria-label="工作排序"
+            value={sort}
+            onChange={(event) =>
+              setSort(event.target.value === "priority" ? "priority" : "deadline")
+            }
+          >
+            <option value="deadline">SLA 到期</option>
+            <option value="priority">優先次序</option>
+          </Select>
+        </label>
+        <nav aria-label="工作隊列檢視" className="flex flex-wrap gap-2">
+          {(
+            [
+              ["mine", "我的工作"],
+              ["team", "團隊隊列"],
+              ["breached", "已逾時"],
+            ] as const
+          ).map(([value, label]) => (
+            <Button
+              key={value}
+              type="button"
+              size="sm"
+              aria-pressed={view === value}
+              variant={view === value ? "primary" : "outline"}
+              onClick={() => setView(value)}
+            >
+              {label}
+            </Button>
+          ))}
+        </nav>
+        <label className="block w-full lg:w-80">
+          <span className="sr-only">搜尋工作隊列</span>
+          <Input
+            value={q}
+            onChange={(event) => setQ(event.target.value)}
+            placeholder="搜尋案件或工作類型"
+            className="w-full"
+          />
+        </label>
+      </div>
+      <div className="grid gap-2 border-b border-border py-3 sm:grid-cols-2 xl:grid-cols-5">
+        <Select
+          aria-label="按負責同事篩選"
+          size="sm"
+          value={owner}
+          onChange={(event) => setOwner(event.target.value)}
+        >
+          <option value="all">全部負責同事</option>
+          <option value="unassigned">未分配</option>
+          {page.owners.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="按工作類型篩選"
+          size="sm"
+          value={workType}
+          onChange={(event) => setWorkType(event.target.value)}
+        >
+          <option value="all">全部工作類型</option>
+          {page.workTypes.map((value) => (
+            <option key={value} value={value}>
+              {workTypeLabel(value)}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="按 SLA 狀態篩選"
+          size="sm"
+          value={view === "breached" ? "breach" : sla}
+          disabled={view === "breached"}
+          onChange={(event) => setSla(event.target.value as DemoWorkQueueSla)}
+        >
+          <option value="all">全部 SLA 狀態</option>
+          <option value="none">{ESCALATION_STATE_LABELS.none}</option>
+          <option value="warning">{ESCALATION_STATE_LABELS.warning}</option>
+          <option value="breach">{ESCALATION_STATE_LABELS.breach}</option>
+          <option value="acknowledged">{ESCALATION_STATE_LABELS.acknowledged}</option>
+        </Select>
+        <Select
+          aria-label="按優先次序篩選"
+          size="sm"
+          value={priority}
+          onChange={(event) => setPriority(event.target.value as DemoWorkQueuePriority)}
+        >
+          <option value="all">全部優先次序</option>
+          <option value="high">高（70 或以上）</option>
+          <option value="normal">一般</option>
+        </Select>
+        <Select
+          aria-label="按狀態篩選"
+          size="sm"
+          value={status}
+          onChange={(event) => setStatus(event.target.value as DemoWorkQueueStatus)}
+        >
+          <option value="all">全部狀態</option>
+          <option value="open">{WORK_ITEM_STATUS_LABELS.open}</option>
+          <option value="in_progress">{WORK_ITEM_STATUS_LABELS.in_progress}</option>
+          <option value="blocked">{WORK_ITEM_STATUS_LABELS.blocked}</option>
+        </Select>
+      </div>
+      <section aria-label="工作項目" className="divide-y divide-border">
+        {page.items.length === 0 ? (
+          <p className="px-3 py-10 text-center text-sm text-muted-foreground">
+            此示範檢視沒有符合的工作項目。
+          </p>
+        ) : (
+          page.items.map((item) => (
+            <article
+              key={item.id}
+              className="grid gap-3 px-3 py-4 text-sm md:grid-cols-[1.4fr_1fr_1fr_auto] md:items-center"
+            >
+              <div className="min-w-0">
+                <p className="text-xs text-muted-foreground">{item.companyName}</p>
+                <Link
+                  to="/annual-returns/$id"
+                  params={{ id: item.caseId }}
+                  search={{ returnTo: "/work-queue" }}
+                  className="font-medium hover:underline"
+                >
+                  {item.title}
+                </Link>
+                <p className="text-xs text-muted-foreground">
+                  {workTypeLabel(item.workType)} · 優先次序 {item.priority}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">負責同事</p>
+                <p>{item.ownerName ?? "未分配"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">SLA</p>
+                <p>{ESCALATION_STATE_LABELS[item.escalationState]}</p>
+                <p className="text-xs text-muted-foreground">{item.slaDueAt.slice(0, 10)}</p>
+              </div>
+              <div className="md:text-right">
+                <p>{WORK_ITEM_STATUS_LABELS[item.status]}</p>
+                <p className="text-xs text-muted-foreground">{item.blocker}</p>
+              </div>
+            </article>
+          ))
+        )}
+      </section>
+      <p className="text-sm text-muted-foreground">
+        示範工作項目只用於本機示範。正式環境的分配及知悉按鈕在此不會呼叫。
+      </p>
+    </main>
+  );
+}
+
+const DEMO_DISPOSITION_LABELS: Record<NarRowDisposition, string> = {
+  new: "新增",
+  updated: "有更新",
+  unchanged: "沒有變動",
+  conflict: "衝突（已有同事處理過）",
+  invalid: "無法匯入",
+  needsCompanyMapping: "未對應公司",
+};
+
+const DEMO_DISPOSITION_TONES: Record<NarRowDisposition, string> = {
+  new: "bg-status-green-soft text-status-green-text",
+  updated: "bg-status-yellow-soft text-status-yellow-text",
+  unchanged: "bg-muted text-muted-foreground",
+  conflict: "bg-status-orange-soft text-status-orange-text",
+  invalid: "bg-status-red-soft text-status-red-text",
+  needsCompanyMapping: "bg-status-orange-soft text-status-orange-text",
+};
+
+export function DemoImportsScreen() {
+  const snapshot = useMemo(() => demoImportsSnapshot(), []);
+  const [disposition, setDisposition] = useState<"all" | NarRowDisposition>("all");
+  const [q, setQ] = useState("");
+  const query = q.trim().toLowerCase();
+  const rows = snapshot.rows.filter(
+    (row) =>
+      (disposition === "all" || row.disposition === disposition) &&
+      (!query ||
+        row.companyName.toLowerCase().includes(query) ||
+        row.externalClientId.toLowerCase().includes(query)),
+  );
+  const keys: Array<"all" | NarRowDisposition> = [
+    "all",
+    "new",
+    "updated",
+    "unchanged",
+    "conflict",
+    "needsCompanyMapping",
+    "invalid",
+  ];
+
+  return (
+    <main className="flex-1 space-y-6 p-6">
+      <PageHeader
+        eyebrow="案件與客戶"
+        title="月表匯入"
+        subtitle="示範模式只供覆核預覽。所有提醒保持暫停。"
+      />
+      <DemoNote>{snapshot.note}</DemoNote>
+      <section className="rounded-lg border bg-card p-4 text-sm">
+        <h2 className="text-base font-semibold">示範月表</h2>
+        <p className="mt-1 text-muted-foreground">
+          上載及套用只會在正式環境提供。此示範預覽不會建立公司、案件、付款或提醒。
+        </p>
+      </section>
+      <section className="rounded-lg border bg-card">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b p-4">
+          <div>
+            <h2 className="text-base font-semibold">
+              {`${snapshot.fileName} · ${snapshot.sheetName}`}
+            </h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {`${snapshot.rows.length} 筆候選記錄 · 申報年度 ${snapshot.returnYear} · 解析器 ${snapshot.parserVersion}`}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2" aria-label="示範匯入處置統計">
+            {(Object.keys(DEMO_DISPOSITION_LABELS) as NarRowDisposition[]).map((key) => (
+              <span
+                key={key}
+                className={`rounded-md px-2 py-1 text-xs font-medium ${DEMO_DISPOSITION_TONES[key]}`}
+              >
+                {DEMO_DISPOSITION_LABELS[key]} {snapshot.counts[key]}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="grid gap-3 border-b p-4 md:grid-cols-[minmax(0,1fr)_auto]">
+          <Input
+            aria-label="搜尋示範匯入列"
+            placeholder="搜尋公司名稱或客戶編號"
+            value={q}
+            onChange={(event) => setQ(event.target.value)}
+          />
+          <div className="flex flex-wrap gap-2">
+            {keys.map((key) => (
+              <Button
+                key={key}
+                type="button"
+                size="sm"
+                variant={disposition === key ? "primary" : "outline"}
+                aria-pressed={disposition === key}
+                onClick={() => setDisposition(key)}
+              >
+                {key === "all"
+                  ? `全部 (${snapshot.rows.length})`
+                  : `${DEMO_DISPOSITION_LABELS[key]} (${snapshot.counts[key]})`}
+              </Button>
+            ))}
+          </div>
+        </div>
+        {rows.length === 0 ? (
+          <p className="p-4 text-sm text-muted-foreground">沒有符合的示範匯入列。</p>
+        ) : (
+          <div className="divide-y">
+            {rows.map((row) => (
+              <div key={row.id} className="space-y-2 p-4 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{row.companyName}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {`第 ${row.rowNumber} 行 · 客戶編號 ${row.externalClientId}`}
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-md px-2 py-1 text-xs font-medium ${DEMO_DISPOSITION_TONES[row.disposition]}`}
+                  >
+                    {DEMO_DISPOSITION_LABELS[row.disposition]}
+                  </span>
+                </div>
+                {row.issues.length > 0 ? (
+                  <ul className="list-inside list-disc space-y-1 text-xs text-muted-foreground">
+                    {row.issues.map((issue, index) => (
+                      <li
+                        key={`${row.id}-${index}`}
+                        className={
+                          issue.severity === "blocking"
+                            ? "text-status-red-text"
+                            : "text-status-yellow-text"
+                        }
+                      >
+                        {issue.message}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {row.clientId ? (
+                  <Link
+                    to="/clients/$id"
+                    params={{ id: row.clientId }}
+                    className="inline-flex min-h-11 items-center text-sm font-medium underline-offset-4 hover:underline"
+                  >
+                    查看示範客戶
+                  </Link>
+                ) : (
+                  <p className="text-xs text-muted-foreground">此列未連到示範公司。</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      <section className="rounded-lg border bg-card p-4">
+        <h2 className="text-base font-semibold">之前的匯入</h2>
+        <div className="mt-3 divide-y">
+          {snapshot.previousBatches.map((batch) => (
+            <div
+              key={batch.id}
+              className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+            >
+              <span className="truncate">{`${batch.sourceFileName} · ${batch.sheetName}`}</span>
+              <span className="text-xs text-muted-foreground">{`${batch.rowCount} 筆 · 示範紀錄`}</span>
+            </div>
+          ))}
+        </div>
+      </section>
     </main>
   );
 }

@@ -7,6 +7,8 @@ import {
 import type { WorkViewKey, WorkViewRow } from "@/features/annual-return/work-views";
 import { WORK_VIEWS } from "@/features/annual-return/work-views";
 import type { ClientPaymentStatus } from "@/features/clients/types";
+import type { NarRowDisposition } from "@/features/nar-import/mapping";
+import { demoDate } from "@/lib/demo-calendar";
 
 export type DemoClientRecord = {
   id: string;
@@ -142,6 +144,292 @@ export function demoTodayPage(input: {
         : left.filingDueDate.localeCompare(right.filingDueDate),
     );
   return { rows, counts };
+}
+
+export type DemoWorkQueueView = "mine" | "team" | "breached";
+export type DemoWorkQueueSla = "all" | "none" | "warning" | "breach" | "acknowledged";
+export type DemoWorkQueuePriority = "all" | "high" | "normal";
+export type DemoWorkQueueStatus = "all" | "open" | "in_progress" | "blocked";
+export type DemoWorkQueueSort = "deadline" | "priority";
+
+export type DemoWorkQueueFilters = {
+  view: DemoWorkQueueView;
+  owner: string;
+  workType: string;
+  sla: DemoWorkQueueSla;
+  priority: DemoWorkQueuePriority;
+  status: DemoWorkQueueStatus;
+  q: string;
+  sort: DemoWorkQueueSort;
+};
+
+export type DemoWorkQueueItem = {
+  id: string;
+  caseId: string;
+  companyName: string;
+  title: string;
+  workType: string;
+  ownerName: string | null;
+  status: "open" | "in_progress" | "blocked";
+  escalationState: "none" | "warning" | "breach" | "acknowledged";
+  priority: number;
+  slaDueAt: string;
+  filingDueDate: string;
+  blocker: string;
+};
+
+const DEMO_WORK_QUEUE_SEED: ReadonlyArray<
+  Omit<DemoWorkQueueItem, "companyName" | "filingDueDate">
+> = [
+  {
+    id: "wq-crestview-missing",
+    caseId: "ar-crestview",
+    title: "追收 Signed NAR1",
+    workType: "annual_return_case",
+    ownerName: "Calvin Ho",
+    status: "blocked",
+    escalationState: "breach",
+    priority: 95,
+    slaDueAt: `${demoDate(-1)}T01:30:00.000Z`,
+    blocker: "欠缺 Signed NAR1",
+  },
+  {
+    id: "wq-crestview-review",
+    caseId: "ar-crestview",
+    title: "內部覆核周年申報",
+    workType: "annual_return_case",
+    ownerName: "Amy Chan",
+    status: "in_progress",
+    escalationState: "warning",
+    priority: 80,
+    slaDueAt: `${demoDate(0)}T01:30:00.000Z`,
+    blocker: "等待內部覆核",
+  },
+  {
+    id: "wq-delta-missing",
+    caseId: "ar-delta",
+    title: "追收更新重要控制人登記冊",
+    workType: "annual_return_case",
+    ownerName: "Iris Wong",
+    status: "open",
+    escalationState: "warning",
+    priority: 75,
+    slaDueAt: `${demoDate(1)}T01:30:00.000Z`,
+    blocker: "欠缺 Updated significant controller register",
+  },
+  {
+    id: "wq-aurora-unassigned",
+    caseId: "ar-aurora",
+    title: "跟進周年申報文件",
+    workType: "annual_return_case",
+    ownerName: null,
+    status: "open",
+    escalationState: "none",
+    priority: 60,
+    slaDueAt: `${demoDate(10)}T01:30:00.000Z`,
+    blocker: "欠缺 Signed NAR1",
+  },
+  {
+    id: "wq-harbour-ready",
+    caseId: "ar-harbour",
+    title: "準備周年申報交件套件",
+    workType: "annual_return_case",
+    ownerName: "Iris Wong",
+    status: "open",
+    escalationState: "acknowledged",
+    priority: 40,
+    slaDueAt: `${demoDate(4)}T01:30:00.000Z`,
+    blocker: "文件及付款證據齊備，等待人手交件",
+  },
+];
+
+export function demoWorkQueueItems(): DemoWorkQueueItem[] {
+  const cases = new Map(getAnnualReturnCases().map((caseItem) => [caseItem.id, caseItem]));
+  return DEMO_WORK_QUEUE_SEED.map((seed) => {
+    const caseItem = cases.get(seed.caseId);
+    return {
+      ...seed,
+      companyName: caseItem?.companyName ?? "未知示範公司",
+      filingDueDate: caseItem?.dueDate ?? "",
+    };
+  });
+}
+
+export function demoWorkQueuePage(input: Partial<DemoWorkQueueFilters> = {}): {
+  items: DemoWorkQueueItem[];
+  metrics: { dueToday: number; atRisk: number; breached: number; unassigned: number };
+  owners: string[];
+  workTypes: string[];
+} {
+  const all = demoWorkQueueItems();
+  const filters: DemoWorkQueueFilters = {
+    view: "mine",
+    owner: "all",
+    workType: "all",
+    sla: "all",
+    priority: "all",
+    status: "all",
+    q: "",
+    sort: "deadline",
+    ...input,
+  };
+  const effectiveSla = filters.view === "breached" ? "breach" : filters.sla;
+  const query = filters.q.trim().toLowerCase();
+  const items = all
+    .filter((item) => {
+      if (filters.view === "mine" && item.ownerName !== "Amy Chan") return false;
+      if (filters.view === "breached" && item.escalationState !== "breach") return false;
+      if (filters.owner === "unassigned" && item.ownerName !== null) return false;
+      if (
+        filters.owner !== "all" &&
+        filters.owner !== "unassigned" &&
+        item.ownerName !== filters.owner
+      )
+        return false;
+      if (filters.workType !== "all" && item.workType !== filters.workType) return false;
+      if (effectiveSla !== "all" && item.escalationState !== effectiveSla) return false;
+      if (filters.priority === "high" && item.priority < 70) return false;
+      if (filters.priority === "normal" && item.priority >= 70) return false;
+      if (filters.status !== "all" && item.status !== filters.status) return false;
+      if (
+        query &&
+        !`${item.companyName} ${item.title} ${item.workType} ${item.blocker}`
+          .toLowerCase()
+          .includes(query)
+      )
+        return false;
+      return true;
+    })
+    .sort((left, right) =>
+      filters.sort === "priority"
+        ? right.priority - left.priority || left.slaDueAt.localeCompare(right.slaDueAt)
+        : left.slaDueAt.localeCompare(right.slaDueAt) || right.priority - left.priority,
+    );
+  const today = demoDate(0);
+  return {
+    items,
+    metrics: {
+      dueToday: items.filter((item) => item.slaDueAt.slice(0, 10) === today).length,
+      atRisk: items.filter((item) => item.escalationState === "warning").length,
+      breached: items.filter((item) => item.escalationState === "breach").length,
+      unassigned: items.filter((item) => item.ownerName === null).length,
+    },
+    owners: [...new Set(all.flatMap((item) => (item.ownerName ? [item.ownerName] : [])))].sort(),
+    workTypes: [...new Set(all.map((item) => item.workType))].sort(),
+  };
+}
+
+export type DemoImportRowIssue = { severity: "blocking" | "warning"; message: string };
+export type DemoImportRow = {
+  id: string;
+  rowNumber: number;
+  externalClientId: string;
+  companyName: string;
+  clientId: string | null;
+  caseId: string | null;
+  disposition: NarRowDisposition;
+  issues: DemoImportRowIssue[];
+};
+
+const DEMO_IMPORT_ROWS: ReadonlyArray<DemoImportRow> = [
+  {
+    id: "demo-import-row-1",
+    rowNumber: 2,
+    externalClientId: "DEMO-CL-001",
+    companyName: "Aurora Trading Limited",
+    clientId: "c-aurora",
+    caseId: "ar-aurora",
+    disposition: "new",
+    issues: [],
+  },
+  {
+    id: "demo-import-row-2",
+    rowNumber: 3,
+    externalClientId: "DEMO-CL-002",
+    companyName: "Harbour Pixel Studio Limited",
+    clientId: "c-harbour",
+    caseId: "ar-harbour",
+    disposition: "updated",
+    issues: [{ severity: "warning", message: "年度資料與現有示範記錄不同，套用前需人手覆核。" }],
+  },
+  {
+    id: "demo-import-row-3",
+    rowNumber: 4,
+    externalClientId: "DEMO-CL-003",
+    companyName: "Delta Bloom Ventures Limited",
+    clientId: "c-delta",
+    caseId: "ar-delta",
+    disposition: "unchanged",
+    issues: [],
+  },
+  {
+    id: "demo-import-row-4",
+    rowNumber: 5,
+    externalClientId: "DEMO-CL-004",
+    companyName: "Crestview Logistics Limited",
+    clientId: "c-crestview",
+    caseId: "ar-crestview",
+    disposition: "conflict",
+    issues: [{ severity: "blocking", message: "另一個示範匯入已修改此公司。" }],
+  },
+  {
+    id: "demo-import-row-5",
+    rowNumber: 6,
+    externalClientId: "DEMO-CL-9001",
+    companyName: "未識別公司有限公司",
+    clientId: null,
+    caseId: null,
+    disposition: "needsCompanyMapping",
+    issues: [{ severity: "blocking", message: "找不到對應的示範公司。" }],
+  },
+  {
+    id: "demo-import-row-6",
+    rowNumber: 7,
+    externalClientId: "DEMO-CL-9002",
+    companyName: "（缺少公司名稱）",
+    clientId: null,
+    caseId: null,
+    disposition: "invalid",
+    issues: [{ severity: "blocking", message: "缺少公司名稱。" }],
+  },
+];
+
+const DEMO_DISPOSITION_KEYS: readonly NarRowDisposition[] = [
+  "new",
+  "updated",
+  "unchanged",
+  "conflict",
+  "invalid",
+  "needsCompanyMapping",
+];
+
+export function demoImportsSnapshot() {
+  const counts = Object.fromEntries(DEMO_DISPOSITION_KEYS.map((key) => [key, 0])) as Record<
+    NarRowDisposition,
+    number
+  >;
+  for (const row of DEMO_IMPORT_ROWS) counts[row.disposition] += 1;
+  return {
+    note: "以下是示範月表預覽。示範模式不會上載、套用或發出提醒，所有提醒保持暫停。",
+    fileName: "DEMO-NAR-Monthly-2026-08.xlsx",
+    sheetName: "8.2026",
+    returnYear: 2026,
+    parserVersion: "demo-sample-v1",
+    rows: DEMO_IMPORT_ROWS.map((row) => ({
+      ...row,
+      issues: row.issues.map((issue) => ({ ...issue })),
+    })),
+    counts,
+    previousBatches: [
+      {
+        id: "demo-import-batch-1",
+        sourceFileName: "DEMO-NAR-Monthly-2026-08.xlsx",
+        sheetName: "8.2026",
+        rowCount: DEMO_IMPORT_ROWS.length,
+        createdAt: `${demoDate(-5)}T02:00:00.000Z`,
+      },
+    ],
+  };
 }
 
 export function demoOperationsSnapshot() {

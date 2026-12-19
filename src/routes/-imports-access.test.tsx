@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { Suspense, type ComponentType } from "react";
+import { Suspense, type ComponentType, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AuthenticatedActor } from "@/features/auth/types";
 const mocks = vi.hoisted(() => ({
   role: "Manager",
   active: true,
+  dataMode: "production" as "production" | "demo",
   list: vi.fn(),
   options: vi.fn(),
 }));
@@ -15,7 +16,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
   createFileRoute: () => (options: unknown) => ({
     options,
     useRouteContext: () => ({
-      dataMode: "production",
+      dataMode: mocks.dataMode,
       actor: {
         authUserId: "unit",
         userId: "unit",
@@ -25,6 +26,15 @@ vi.mock("@tanstack/react-router", async (original) => ({
       },
     }),
   }),
+  Link: ({
+    children,
+    to,
+    params,
+  }: {
+    children: ReactNode;
+    to: string;
+    params?: Record<string, string>;
+  }) => <a href={to.replace("$id", params?.id ?? "")}>{children}</a>,
 }));
 vi.mock("@/features/nar-import/server-fns", () => ({
   listNarImportBatches: mocks.list,
@@ -56,6 +66,7 @@ async function mountImport() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.active = true;
+  mocks.dataMode = "production";
   mocks.list.mockResolvedValue([]);
   mocks.options.mockResolvedValue({ companies: [] });
 });
@@ -83,6 +94,15 @@ it("blocks an inactive Admin before import reads", async () => {
   mocks.active = false;
   await mountImport();
   expect(await screen.findByText("只有已核實的在職管理員可以覆核跨公司月表。")).toBeTruthy();
+  expect(mocks.list).not.toHaveBeenCalled();
+  expect(mocks.options).not.toHaveBeenCalled();
+});
+
+it("shows the read-only demonstration preview in demo mode without calling import reads", async () => {
+  mocks.dataMode = "demo";
+  await mountImport();
+  expect(await screen.findByText(/以下是示範月表預覽/)).toBeTruthy();
+  expect(screen.getByText("Crestview Logistics Limited")).toBeTruthy();
   expect(mocks.list).not.toHaveBeenCalled();
   expect(mocks.options).not.toHaveBeenCalled();
 });

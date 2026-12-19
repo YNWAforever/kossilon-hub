@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
-import { DemoUnavailable } from "@/components/demo-unavailable";
+import { DemoImportsScreen } from "@/features/demo/demo-screens";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
@@ -79,6 +79,7 @@ function ImportsRoute() {
     actor?.teamId,
     actor?.active,
   ]);
+  if (dataMode !== "production") return <DemoImportsScreen />;
   return <ImportsWorkspace key={actorKey} dataMode={dataMode} actor={actor} actorKey={actorKey} />;
 }
 function ImportsWorkspace({
@@ -183,15 +184,6 @@ function ImportsWorkspace({
     },
     onError: () => setError("未能確認舊批次年度。請重新載入版本及覆核理由；不會自動重試。"),
   });
-  if (dataMode !== "production") {
-    return (
-      <main className="flex-1 space-y-4 p-6">
-        <PageHeader eyebrow="案件與客戶" title="月表匯入" />
-        <DemoUnavailable message="匯入只在正式環境提供，示範模式沒有可寫入的資料庫。" />
-      </main>
-    );
-  }
-
   if (!allowed)
     return (
       <main className="flex-1 p-6">
