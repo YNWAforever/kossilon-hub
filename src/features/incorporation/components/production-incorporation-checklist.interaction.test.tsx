@@ -271,4 +271,70 @@ describe("UC159 five-item checklist component contract (mocked RPC)", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(api.updateIncorporationChecklistItem).not.toHaveBeenCalled();
   });
+
+  it("keeps an inline checklist as the single control while pending items remain", async () => {
+    mount();
+    await screen.findAllByRole("combobox");
+    expect(screen.getAllByRole("combobox")).toHaveLength(5);
+    fireEvent.click(screen.getByRole("button", { name: "處理下一步" }));
+
+    expect(screen.getByRole("region", { name: "下一步操作" })).toBeTruthy();
+    expect(screen.getAllByRole("combobox")).toHaveLength(5);
+    expect(
+      screen
+        .getAllByRole("combobox")
+        .every((control) => control.getAttribute("aria-label")?.startsWith("下一步：")),
+    ).toBe(true);
+
+    const firstInline = screen.getAllByRole("combobox")[0]!;
+    fireEvent.change(firstInline, { target: { value: "Received" } });
+    await waitFor(() => expect(saved.checklist[0]?.status).toBe("Received"));
+    expect(screen.getByRole("region", { name: "下一步操作" })).toBeTruthy();
+    expect(screen.getAllByRole("combobox")).toHaveLength(5);
+  });
+
+  it("advances a verified incorporation case inline", async () => {
+    saved.status = "Documents pending";
+    for (const item of saved.checklist) item.status = "Verified";
+    api.updateIncorporationCaseStatus.mockResolvedValue(structuredClone(saved));
+    mount();
+    await screen.findByRole("heading", { level: 1, name: "UC159 local component contract" });
+    fireEvent.click(screen.getByRole("button", { name: "處理下一步" }));
+    fireEvent.click(screen.getByRole("button", { name: "推進至「可遞交」" }));
+
+    await waitFor(() =>
+      expect(api.updateIncorporationCaseStatus).toHaveBeenCalledWith({
+        data: { caseId, status: "Ready to file" },
+      }),
+    );
+    expect(screen.queryByRole("region", { name: "下一步操作" })).toBeNull();
+  });
+
+  it("opens the completion form inline only after the filed case is verified", async () => {
+    saved.status = "Filed with Registrar";
+    for (const item of saved.checklist) item.status = "Verified";
+    api.completeIncorporationCase.mockResolvedValue({ companyId: null });
+    mount();
+    await screen.findByRole("heading", { level: 1, name: "UC159 local component contract" });
+    expect(screen.queryByLabelText("CR 號碼")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "處理下一步" }));
+
+    fireEvent.change(screen.getByLabelText("CR 號碼"), { target: { value: "1234567" } });
+    fireEvent.change(screen.getByLabelText("BR 號碼"), { target: { value: "12345678" } });
+    fireEvent.change(screen.getByLabelText("成立日期"), {
+      target: { value: "2026-11-20" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "完成受理" }));
+
+    await waitFor(() =>
+      expect(api.completeIncorporationCase).toHaveBeenCalledWith({
+        data: {
+          caseId,
+          crNumber: "1234567",
+          brNumber: "12345678",
+          incorporationDate: "2026-11-20",
+        },
+      }),
+    );
+  });
 });

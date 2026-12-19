@@ -204,8 +204,8 @@ export async function assertReadonlyDelta(page: Page) {
   await expect(blockers).toContainText("Signed NAR1");
   await expect(blockers).toContainText("Updated significant controller register");
   await expect(blockers.getByRole("button", { name: "標記為已收到", exact: true })).toHaveCount(2);
-  expect(await main.locator("button, select").count()).toBeGreaterThan(10);
-  await expect(main.locator("button:enabled, select:enabled")).toHaveCount(0);
+  expect(await main.locator('button:not([role="tab"]), select').count()).toBeGreaterThan(10);
+  await expect(main.locator('button:not([role="tab"]):enabled, select:enabled')).toHaveCount(0);
   await expect(main.getByRole("button", { name: "遞交交件套件", exact: true })).toBeDisabled();
   await expect(main.getByRole("button", { name: "接納回條", exact: true })).toBeDisabled();
   await expect(main.getByRole("button", { name: "加入備註", exact: true })).toBeDisabled();
@@ -213,7 +213,9 @@ export async function assertReadonlyDelta(page: Page) {
   await expect(note).toHaveAttribute("readonly", "");
   await expect(note).toHaveValue("");
   await expect(main.getByText("暫時沒有備註。", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "客戶及時間線", exact: true }).click();
   await expect(main.getByText("Case seeded", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "現在要做", exact: true }).click();
   await expect(main.getByRole("status")).toContainText("唯讀示範。案件狀態只可在正式環境");
   return main.locator("select, textarea").evaluateAll((elements) =>
     elements.map((element) => {

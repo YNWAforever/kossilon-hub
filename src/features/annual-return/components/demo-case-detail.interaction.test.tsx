@@ -58,7 +58,9 @@ describe("demo annual return case detail", () => {
     const { container } = renderDetail();
 
     const controls = Array.from(
-      container.querySelectorAll<HTMLButtonElement | HTMLSelectElement>("button, select"),
+      container.querySelectorAll<HTMLButtonElement | HTMLSelectElement>(
+        'button:not([role="tab"]), select',
+      ),
     );
 
     expect(controls.length).toBeGreaterThan(10);

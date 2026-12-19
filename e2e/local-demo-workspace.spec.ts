@@ -144,6 +144,131 @@ test("Phase J1 simplifies the action home, company workspace and primary navigat
   expect(tracker.pageErrors).toEqual([]);
 });
 
+test("Phase J2 keeps guided case workspaces read-only with accessible focused tabs on desktop and mobile", async ({
+  page,
+}) => {
+  const tracker: NetworkTracker = { external: [], serverCalls: [], pageErrors: [] };
+  await installNetworkGuard(page, tracker);
+  await openDemoAsAdmin(page);
+
+  // Company workspace -> annual-return case keeps the nested company context.
+  const crestview = page.getByRole("article", { name: /Crestview Logistics Limited/ }).first();
+  await crestview.getByRole("link", { name: "公司檔案", exact: true }).click();
+  await expect(page).toHaveURL(/\/clients\/c-crestview(?:\?|$)/);
+  await page.getByRole("tab", { name: "周年申報", exact: true }).click();
+  await page.getByRole("link", { name: "開啟周年申報案件", exact: true }).click();
+  await expect(page).toHaveURL(/\/annual-returns\/ar-crestview\?returnTo=/);
+  const main = page.getByRole("main");
+  await expect(
+    main.getByRole("heading", { level: 1, name: "Crestview Logistics Limited", exact: true }),
+  ).toBeVisible();
+  const nextStep = main.getByRole("region", { name: "下一步", exact: true });
+  await expect(nextStep).toContainText("收集及核對文件");
+  await expect(nextStep).toContainText("確認付款");
+  await expect(nextStep).toContainText("準備及批准套件");
+  await expect(nextStep).toContainText("接納回條");
+  const annualBack = main.getByRole("link", { name: "返回", exact: true });
+  await expect(annualBack).toHaveAttribute("href", /^\/clients\/c-crestview\?returnTo=/);
+  await expect(annualBack).toHaveAttribute("href", "/clients/c-crestview?returnTo=%2Ftoday");
+
+  const workTab = page.getByRole("tab", { name: "現在要做", exact: true });
+  await workTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "客戶及時間線", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(main.getByText("客戶入口活動", { exact: true })).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(workTab).toHaveAttribute("aria-selected", "true");
+  await expect(main.getByText("阻礙事項", { exact: true })).toBeVisible();
+  expect(await main.locator('button:not([role="tab"]), select').count()).toBeGreaterThan(10);
+  await expect(main.locator('button:not([role="tab"]):enabled, select:enabled')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+
+  await annualBack.click();
+  await expect(page).toHaveURL(/\/clients\/c-crestview(?:\?|$)/);
+  await expect(page.getByRole("link", { name: "返回今日工作", exact: true })).toHaveAttribute(
+    "href",
+    "/today",
+  );
+
+  // Work queue -> corporate-change case keeps the exact return path and inline review details.
+  await navigateTo(page, "工作", /\/work-queue(?:\?|$)/);
+  await page.getByRole("button", { name: "團隊隊列", exact: true }).click();
+  await page.getByRole("link", { name: "準備股份轉讓文件", exact: true }).click();
+  await expect(page).toHaveURL(/\/corporate-changes\/cc-aurora-share\?returnTo=/);
+  await expect(page.getByRole("heading", { level: 1, name: "公司變更申請" })).toBeVisible();
+  const changeNext = page.getByRole("region", { name: "下一步", exact: true });
+  await expect(changeNext).toContainText("核對所需文件");
+  await expect(
+    page.getByRole("main").getByRole("link", { name: "返回", exact: true }),
+  ).toHaveAttribute("href", "/work-queue");
+  const changeWorkTab = page.getByRole("tab", { name: "現在要做", exact: true });
+  await changeWorkTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "申請資料", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByText("Pacific Demo Holdings Limited", { exact: true })).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(changeWorkTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "完成", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "取消申請", exact: true })).toHaveCount(0);
+  expect(
+    await page
+      .getByRole("main")
+      .locator('button:not([role="tab"]):enabled, select:enabled')
+      .count(),
+  ).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+
+  // Corporate registry list -> incorporation case, read-only with focused tabs.
+  await navigateTo(page, "公司註冊", /\/incorporation(?:\?|$)/);
+  await page.getByLabel("搜尋公司註冊案件").fill("Amber");
+  await page.getByRole("link", { name: "開啟", exact: true }).click();
+  await expect(page).toHaveURL(/\/incorporation\/inc-amber-field\?returnTo=/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Amber Field Studio Limited" }),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "下一步", exact: true })).toContainText(
+    "推進至「已遞交公司註冊處」",
+  );
+  await expect(
+    page.getByRole("main").getByRole("link", { name: "返回", exact: true }),
+  ).toHaveAttribute("href", "/incorporation");
+  const incorporationWorkTab = page.getByRole("tab", { name: "現在要做", exact: true });
+  await incorporationWorkTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "案件資料", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByText("HKD 10,000", { exact: true })).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(incorporationWorkTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: /推進至/ })).toHaveCount(0);
+  expect(
+    await page
+      .getByRole("main")
+      .locator('button:not([role="tab"]):enabled, select:enabled')
+      .count(),
+  ).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+
+  expect(tracker.external).toEqual([]);
+  expect(tracker.serverCalls).toEqual([]);
+  expect(tracker.pageErrors).toEqual([]);
+  await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+});
+
 test("Admin reviews the local demo filters and cross-module links without production calls", async ({
   page,
 }) => {

@@ -162,8 +162,11 @@ describe("annual return workflow route regressions", () => {
   it("renders the annual-return detail route instead of swallowing it in the parent list route", async () => {
     const html = await renderRoute("/annual-returns/ar-delta");
 
-    expect(html).toContain("客戶入口活動");
+    expect(html).toContain("阻礙事項");
+    expect(html).toContain("現在要做");
+    expect(html).toContain("客戶及時間線");
     expect(html).toContain("Delta Bloom Ventures Limited");
+    expect(html).not.toContain("客戶入口活動");
     expect(html).not.toContain("搜尋公司或聯絡人");
   });
 

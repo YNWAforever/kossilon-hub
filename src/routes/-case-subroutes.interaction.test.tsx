@@ -34,6 +34,7 @@ vi.mock("@/features/corporate-changes/server-fns", () => ({
   getCorporateChangeRequest: rpc.changeGet,
   completeCorporateChangeRequest: vi.fn(),
   cancelCorporateChangeRequest: vi.fn(),
+  transitionCorporateChangeRequestStatus: vi.fn(),
   updateCorporateChangeChecklistItemStatus: vi.fn(),
 }));
 vi.mock("@/features/clients/server-fns", () => ({

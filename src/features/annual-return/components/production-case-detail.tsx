@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
+import { StatusPill } from "@/components/status-pill";
 import {
   CheckSquare,
   FileCheck2,
@@ -35,10 +36,17 @@ import {
   listAnnualReturnReminderEvidence,
 } from "../server-fns";
 import { describeCaseHistoryEntry } from "../case-history";
+import { buildAnnualCaseGuidance } from "../case-guidance";
 import {
   ReminderDeliveryEvidenceList,
   summariseReminderDeliveryEvidence,
 } from "./reminder-delivery-evidence";
+import {
+  CaseInlineActionPanel,
+  CaseMetaItem,
+  CaseNextActionToggle,
+  CaseWorkspaceShell,
+} from "@/features/workspace/case-workspace";
 import {
   annualReturnStatusLabel,
   checklistStatusLabel,
@@ -217,6 +225,8 @@ function CaseDetail({
   });
   const [filingReference, setFilingReference] = useState("");
   const [confirmationDocumentId, setConfirmationDocumentId] = useState("");
+  const [activeSection, setActiveSection] = useState("work");
+  const [nextActionOpen, setNextActionOpen] = useState(false);
 
   const updateCaseCache = (caseItem: AnnualReturnCase) => {
     if (!caseAlive.current) return;
@@ -252,7 +262,10 @@ function CaseDetail({
     onSettled: () => {
       statusSubmitting.current = false;
     },
-    onSuccess: updateCaseCacheAndConfirm("已更新案件狀態。"),
+    onSuccess: (updated) => {
+      updateCaseCacheAndConfirm("已更新案件狀態。")(updated);
+      setNextActionOpen(false);
+    },
   });
   const checklistMutation = useMutation({
     mutationKey: checklistMutationKey,
@@ -446,132 +459,129 @@ function CaseDetail({
     caseItem.lockedAt || caseItem.completedAt || caseItem.currentStatus === "Completed",
   );
 
-  return (
-    <main className="flex-1 space-y-4 p-4 md:p-6">
-      <div className="border-b pb-4">
-        <PageHeader
-          eyebrow="案件與客戶"
-          title={caseItem.companyName}
-          subtitle={`申報年度 ${caseItem.returnYear} · 到期日 ${formatDate(caseItem.filingDueDate)}`}
-          actions={
-            <div className="flex flex-wrap items-center gap-3">
-              <Button asChild className="min-h-11">
-                <a href={caseReturnPath(returnTo)}>返回工作列表</a>
-              </Button>
+  const guidance = buildAnnualCaseGuidance(caseItem);
 
-              {/* The demo case detail has always had this. Without it in
-                  production there was no link anywhere carrying a caseId, so
-                  /portal was unreachable except by hand-editing the URL. */}
-              <Button asChild>
-                <Link to="/portal" search={{ caseId: caseItem.id }}>
-                  開啟客戶入口
-                </Link>
-              </Button>
-              <div className="text-right text-sm">
-                <p className="font-medium">{annualReturnStatusLabel(caseItem.currentStatus)}</p>
-                <p className="text-muted-foreground">風險：{riskLevelLabel(caseItem.riskLevel)}</p>
-              </div>
-            </div>
+  function nextChecklistStatus(item: AnnualReturnCase["checklist"][number]): ChecklistStatus {
+    return item.status === "Missing"
+      ? "Received"
+      : item.status === "Received" && item.documentId
+        ? "Verified"
+        : "Missing";
+  }
+
+  function checklistActionLabel(status: ChecklistStatus): string {
+    return status === "Verified"
+      ? "核對證明"
+      : status === "Missing"
+        ? "標記為缺少"
+        : "標記為已收到";
+  }
+
+  function submitChecklistItem(item: AnnualReturnCase["checklist"][number], closePanel: boolean) {
+    if (uncertainCase.current || checklistSubmitting.current.has(item.id)) return;
+    checklistSubmitting.current.add(item.id);
+    const nextStatus = nextChecklistStatus(item);
+    checklistMutation.mutate(
+      {
+        itemId: item.id,
+        status: nextStatus,
+        documentId: nextStatus === "Missing" ? null : item.documentId,
+      },
+      closePanel
+        ? {
+            onSuccess: (updated) => {
+              const stillPending = Array.isArray(updated?.checklist)
+                ? updated.checklist.filter(
+                    (candidate) => candidate.required && candidate.status !== "Verified",
+                  ).length
+                : 0;
+              if (stillPending === 0) setNextActionOpen(false);
+            },
           }
-        />
-      </div>
+        : undefined,
+    );
+  }
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className="space-y-4">
-          <section className="border-b pb-4">
-            <h2 className="text-base font-semibold">案件操作</h2>
-            <div className="mt-3 grid gap-3 md:grid-cols-2">
-              <div>
-                <StaffPicker
-                  actorScope={actorScope}
-                  id="owner-id"
-                  label="負責同事"
-                  value={ownerId}
-                  onChange={setOwnerId}
-                  disabled={locked || ownerMutation.isPending}
-                />
-                <Button
-                  className="mt-2"
-                  disabled={locked || ownerMutation.isPending || !isUuid(ownerId)}
-                  onClick={() => {
-                    if (
-                      locked ||
-                      uncertainCase.current ||
-                      ownerSubmitting.current ||
-                      !isUuid(ownerId)
-                    )
-                      return;
-                    ownerSubmitting.current = true;
-                    ownerMutation.mutate(ownerId);
-                  }}
-                  type="button"
-                >
-                  <PendingIcon pending={ownerMutation.isPending} />
-                  <UserRoundCheck aria-hidden className="h-4 w-4" />
-                  分配
-                </Button>
-                <MutationMessage error={ownerMutation.error} />
-              </div>
+  function savePayment(closePanel: boolean) {
+    if (
+      locked ||
+      paymentMutation.isPending ||
+      (paymentStatus === "Payment received" && !isUuid(paymentProofDocumentId))
+    )
+      return;
+    paymentMutation.mutate(
+      {
+        status: paymentStatus,
+        paymentProofDocumentId:
+          paymentStatus === "Payment received" ? paymentProofDocumentId : null,
+      },
+      closePanel ? { onSuccess: () => setNextActionOpen(false) } : undefined,
+    );
+  }
 
-              <div>
-                <label className="text-sm font-medium" htmlFor="case-status">
-                  案件狀態
-                </label>
-                <div className="mt-1 flex gap-2">
-                  <Select
-                    id="case-status"
-                    className="min-w-0 flex-1"
-                    value={nextStatus}
-                    onChange={(event) => setNextStatus(event.target.value as AnnualReturnStatus)}
-                  >
-                    {ANNUAL_RETURN_STATUSES.map((status) => (
-                      <option key={status} value={status}>
-                        {annualReturnStatusLabel(status)}
-                      </option>
-                    ))}
-                  </Select>
-                  <Button
-                    disabled={
-                      locked ||
-                      statusMutation.isPending ||
-                      packetMutation.isPending ||
-                      nextStatus === caseItem.currentStatus
-                    }
-                    onClick={() => {
-                      if (uncertainCase.current || statusSubmitting.current) return;
-                      statusSubmitting.current = true;
-                      statusMutation.mutate(nextStatus);
-                    }}
-                    type="button"
-                  >
-                    <PendingIcon pending={statusMutation.isPending} />
-                    更新
-                  </Button>
-                </div>
-                <MutationMessage error={statusMutation.error} />
-              </div>
-            </div>
-          </section>
+  function preparePacket(closePanel: boolean) {
+    if (
+      locked ||
+      packetMutation.isPending ||
+      statusMutation.isPending ||
+      !packetReady ||
+      uncertainCase.current ||
+      statusSubmitting.current
+    )
+      return;
+    statusSubmitting.current = true;
+    packetMutation.mutate(
+      undefined,
+      closePanel ? { onSuccess: () => setNextActionOpen(false) } : undefined,
+    );
+  }
 
-          <section className="border-b pb-4">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-semibold">必要清單</h2>
-              <span className="text-sm text-muted-foreground">
-                已核對 {caseItem.checklist.filter((item) => item.status === "Verified").length}/
-                {caseItem.checklist.length}
-              </span>
-            </div>
-            <div className="mt-3 divide-y border-y">
-              {caseItem.checklist.map((item) => {
-                const nextChecklistStatus: ChecklistStatus =
-                  item.status === "Missing"
-                    ? "Received"
-                    : item.status === "Received" && item.documentId
-                      ? "Verified"
-                      : "Missing";
+  function saveReceipt(closePanel: boolean) {
+    if (
+      locked ||
+      receiptRecorded ||
+      uncertainCase.current ||
+      receiptSubmitting.current ||
+      !filingReference.trim() ||
+      !isUuid(confirmationDocumentId)
+    )
+      return;
+    receiptSubmitting.current = true;
+    setReceiptChecked(false);
+    receiptMutation.mutate(
+      {
+        filingReference: filingReference.trim(),
+        confirmationDocumentId,
+      },
+      closePanel ? { onSuccess: () => setNextActionOpen(false) } : undefined,
+    );
+  }
+
+  const nextActionActionable = guidance.kind !== "none" && guidance.kind !== "status";
+  const nextActionVisible = nextActionOpen && nextActionActionable;
+  const inlineDocumentsActive = nextActionVisible && guidance.kind === "documents";
+  const inlinePaymentActive = nextActionVisible && guidance.kind === "payment";
+  const inlinePacketActive = nextActionVisible && guidance.kind === "packet";
+  const inlineReceiptActive = nextActionVisible && guidance.kind === "receipt";
+
+  const nextActionPanel = nextActionVisible ? (
+    <CaseInlineActionPanel
+      title={guidance.title}
+      description={guidance.description}
+      onClose={() => setNextActionOpen(false)}
+    >
+      {guidance.kind === "documents" ? (
+        <div className="space-y-3">
+          {guidance.pendingRequired.length > 0 ? (
+            <div className="divide-y rounded-lg border">
+              {guidance.pendingRequired.map((item) => {
+                const nextStatus = nextChecklistStatus(item);
                 return (
-                  <div key={item.id} className="flex items-center justify-between gap-3 py-3">
-                    <div>
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 p-3"
+                  >
+                    <div className="min-w-0">
                       <p className="text-sm font-medium">
                         <ChecklistItemLabel label={item.itemLabel} />
                       </p>
@@ -580,44 +590,54 @@ function CaseDetail({
                       </p>
                     </div>
                     <Button
-                      disabled={locked || pendingChecklistItemIds.includes(item.id)}
-                      onClick={() => {
-                        if (uncertainCase.current || checklistSubmitting.current.has(item.id))
-                          return;
-                        checklistSubmitting.current.add(item.id);
-                        checklistMutation.mutate({
-                          itemId: item.id,
-                          status: nextChecklistStatus,
-                          documentId: nextChecklistStatus === "Missing" ? null : item.documentId,
-                        });
-                      }}
                       type="button"
+                      disabled={locked || pendingChecklistItemIds.includes(item.id)}
+                      onClick={() => submitChecklistItem(item, true)}
                     >
                       <CheckSquare aria-hidden className="h-4 w-4" />
-                      {nextChecklistStatus === "Verified"
-                        ? "核對證明"
-                        : nextChecklistStatus === "Missing"
-                          ? "標記為缺少"
-                          : "標記為已收到"}
+                      {checklistActionLabel(nextStatus)}（下一步）
                     </Button>
                   </div>
                 );
               })}
             </div>
-            <MutationMessage error={checklistMutation.error} />
-          </section>
-
-          <CaseParties caseId={caseId} locked={locked} />
-
-          <CaseFindings caseId={caseId} locked={locked} />
-
-          <CaseHandoff caseId={caseId} locked={locked} actorScope={actorScope} />
-
-          <section className="border-b pb-4">
-            <h2 className="text-base font-semibold">付款</h2>
-            <div className="mt-3 grid gap-3 md:grid-cols-[12rem_minmax(0,1fr)_auto]">
+          ) : null}
+          {guidance.docBlockers.length > 0 ? (
+            <ul className="space-y-2 text-sm">
+              {guidance.docBlockers.map((blocker, index) => (
+                <li key={`${blocker.code}:${index}`}>
+                  <span className="text-muted-foreground">
+                    {blocker.stage === "prepare" ? "準備" : "批准"}：
+                  </span>
+                  {blocker.message}
+                  {blocker.action !== `/annual-returns/${caseItem.id}` ? (
+                    <Button asChild variant="link" className="ml-2 underline">
+                      <a href={blocker.action}>開啟文件</a>
+                    </Button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            onClick={() => {
+              setNextActionOpen(false);
+              setActiveSection("documents");
+            }}
+          >
+            查看文件與核對
+          </Button>
+        </div>
+      ) : guidance.kind === "payment" ? (
+        <div className="space-y-3">
+          <div className="grid gap-3 md:grid-cols-[12rem_minmax(0,1fr)_auto] md:items-end">
+            <label className="grid gap-1 text-sm font-medium">
+              下一步付款狀態
               <Select
-                aria-label="付款狀態"
+                aria-label="下一步付款狀態"
                 className="w-full"
                 value={paymentStatus}
                 onChange={(event) => setPaymentStatus(event.target.value as PaymentStatus)}
@@ -628,45 +648,98 @@ function CaseDetail({
                   </option>
                 ))}
               </Select>
-              <DocumentPicker
-                actorScope={actorScope}
-                id="payment-proof-document"
-                label="付款證明文件"
-                caseId={caseItem.id}
-                categories={["payment", "receipt", "other"]}
-                value={paymentProofDocumentId}
-                onChange={setPaymentProofDocumentId}
-                disabled={locked || paymentMutation.isPending}
+            </label>
+            <DocumentPicker
+              actorScope={actorScope}
+              id="next-payment-proof-document"
+              label="下一步付款證明文件"
+              caseId={caseItem.id}
+              categories={["payment", "receipt", "other"]}
+              value={paymentProofDocumentId}
+              onChange={setPaymentProofDocumentId}
+              disabled={locked || paymentMutation.isPending}
+            />
+            <Button
+              disabled={
+                locked ||
+                paymentMutation.isPending ||
+                (paymentStatus === "Payment received" && !isUuid(paymentProofDocumentId))
+              }
+              onClick={() => savePayment(true)}
+              type="button"
+            >
+              <PendingIcon pending={paymentMutation.isPending} />
+              確認付款更新
+            </Button>
+          </div>
+          <MutationMessage error={paymentMutation.error} />
+        </div>
+      ) : guidance.kind === "packet" ? (
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            核對後系統會更新案件準備狀態，不會向公司註冊處提交。
+          </p>
+          <Button
+            variant="primary"
+            disabled={
+              locked || packetMutation.isPending || statusMutation.isPending || !packetReady
+            }
+            onClick={() => preparePacket(true)}
+            type="button"
+          >
+            <PendingIcon pending={packetMutation.isPending} />
+            <FileCheck2 aria-hidden className="h-4 w-4" />
+            立即準備套件
+          </Button>
+          <MutationMessage error={packetMutation.error} />
+        </div>
+      ) : guidance.kind === "receipt" ? (
+        <div className="space-y-3">
+          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
+            <label className="grid gap-1 text-sm font-medium">
+              下一步遞交編號
+              <Input
+                aria-label="下一步遞交編號"
+                disabled={locked || receiptRecorded || receiptMutation.isPending}
+                className="w-full min-w-0"
+                placeholder="遞交編號"
+                value={filingReference}
+                onChange={(event) => setFilingReference(event.target.value)}
               />
-              <Button
-                disabled={
-                  locked ||
-                  paymentMutation.isPending ||
-                  (paymentStatus === "Payment received" && !isUuid(paymentProofDocumentId))
-                }
-                onClick={() =>
-                  paymentMutation.mutate({
-                    status: paymentStatus,
-                    paymentProofDocumentId:
-                      paymentStatus === "Payment received" ? paymentProofDocumentId : null,
-                  })
-                }
-                type="button"
-              >
-                <PendingIcon pending={paymentMutation.isPending} />
-                更新付款
-              </Button>
-            </div>
-            <MutationMessage error={paymentMutation.error} />
-          </section>
-
-          <section className="border-b pb-4">
-            <h2 className="text-base font-semibold">交件套件</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              先核對當前文件版本及付款證據，再準備套件；準備或下載不等於外部提交。
-            </p>
-            <ul id="case-blockers" className="mt-2 space-y-1 text-sm" aria-label="交件阻礙事項">
-              {readiness.blockers.map((blocker, index) => (
+            </label>
+            <DocumentPicker
+              actorScope={actorScope}
+              id="next-confirmation-document"
+              label="下一步已核對回條文件"
+              caseId={caseItem.id}
+              categories={["receipt", "submission", "registry"]}
+              value={confirmationDocumentId}
+              onChange={setConfirmationDocumentId}
+              disabled={locked || receiptRecorded || receiptMutation.isPending}
+            />
+            <Button
+              disabled={
+                locked ||
+                receiptRecorded ||
+                receiptMutation.isPending ||
+                !filingReference.trim() ||
+                !isUuid(confirmationDocumentId)
+              }
+              onClick={() => saveReceipt(true)}
+              type="button"
+            >
+              <PendingIcon pending={receiptMutation.isPending} />
+              <ReceiptText aria-hidden className="h-4 w-4" />
+              接納回條（下一步）
+            </Button>
+          </div>
+          <MutationMessage error={receiptMutation.error} />
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {guidance.blockers.length > 0 ? (
+            <ul className="space-y-2 text-sm">
+              {guidance.blockers.map((blocker, index) => (
                 <li key={`${blocker.code}:${index}`}>
                   <span className="text-muted-foreground">
                     {blocker.stage === "prepare"
@@ -677,8 +750,6 @@ function CaseDetail({
                     ：
                   </span>
                   {blocker.message}
-                  {/* A blocker with nowhere better to go points back at this
-                      page; a link that reloads the page you are on is noise. */}
                   {blocker.action !== `/annual-returns/${caseItem.id}` ? (
                     <Button asChild variant="link" className="ml-2 underline">
                       <a href={blocker.action}>處理</a>
@@ -687,314 +758,577 @@ function CaseDetail({
                 </li>
               ))}
             </ul>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                disabled={
-                  locked || packetMutation.isPending || statusMutation.isPending || !packetReady
-                }
-                onClick={() => {
-                  if (uncertainCase.current || statusSubmitting.current) return;
-                  statusSubmitting.current = true;
-                  packetMutation.mutate();
-                }}
-                type="button"
-              >
-                <PendingIcon pending={packetMutation.isPending} />
-                <FileCheck2 aria-hidden className="h-4 w-4" />
-                準備交件套件
-              </Button>
-            </div>
-            <MutationMessage error={packetMutation.error} />
-          </section>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            disabled={caseQuery.isFetching}
+            onClick={() => void caseQuery.refetch({ cancelRefetch: false })}
+          >
+            重新核對案件資料
+          </Button>
+        </div>
+      )}
+    </CaseInlineActionPanel>
+  ) : undefined;
 
-          <section className="pb-2">
-            <h2 className="text-base font-semibold">接納遞交回條</h2>
-            <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-              <Input
-                aria-label="遞交編號"
-                disabled={locked || receiptRecorded || receiptMutation.isPending}
-                className="w-full min-w-0"
-                placeholder="遞交編號"
-                value={filingReference}
-                onChange={(event) => setFilingReference(event.target.value)}
-              />
-              <DocumentPicker
-                actorScope={actorScope}
-                id="confirmation-document"
-                label="已核對回條文件"
-                caseId={caseItem.id}
-                categories={["receipt", "submission", "registry"]}
-                value={confirmationDocumentId}
-                onChange={setConfirmationDocumentId}
-                disabled={locked || receiptRecorded || receiptMutation.isPending}
-              />
-              <Button
-                disabled={
-                  locked ||
-                  receiptRecorded ||
-                  receiptMutation.isPending ||
-                  !filingReference.trim() ||
-                  !isUuid(confirmationDocumentId)
-                }
-                onClick={() => {
-                  if (
-                    locked ||
-                    receiptRecorded ||
-                    uncertainCase.current ||
-                    receiptSubmitting.current ||
-                    !filingReference.trim() ||
-                    !isUuid(confirmationDocumentId)
-                  )
-                    return;
-                  receiptSubmitting.current = true;
-                  setReceiptChecked(false);
-                  receiptMutation.mutate({
-                    filingReference: filingReference.trim(),
-                    confirmationDocumentId,
-                  });
-                }}
-                type="button"
-              >
-                <PendingIcon pending={receiptMutation.isPending} />
-                <ReceiptText aria-hidden className="h-4 w-4" />
-                接納回條
-              </Button>
-            </div>
-            {receiptChecked ? (
-              <p role="status" className="mt-2 text-sm">
-                {receiptRecorded
-                  ? "案件已有回條登記；請核對以上已儲存記錄。"
-                  : "案件目前未有回條登記。草稿已保留；如需提交，請再次明確確認。"}
-              </p>
-            ) : null}
-            <MutationMessage error={receiptMutation.error} />
-          </section>
+  const caseOperations = (
+    <section className="border-b pb-4">
+      <h2 className="text-base font-semibold">案件操作</h2>
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div>
+          <StaffPicker
+            actorScope={actorScope}
+            id="owner-id"
+            label="負責同事"
+            value={ownerId}
+            onChange={setOwnerId}
+            disabled={locked || ownerMutation.isPending}
+          />
+          <Button
+            className="mt-2"
+            disabled={locked || ownerMutation.isPending || !isUuid(ownerId)}
+            onClick={() => {
+              if (locked || uncertainCase.current || ownerSubmitting.current || !isUuid(ownerId))
+                return;
+              ownerSubmitting.current = true;
+              ownerMutation.mutate(ownerId);
+            }}
+            type="button"
+          >
+            <PendingIcon pending={ownerMutation.isPending} />
+            <UserRoundCheck aria-hidden className="h-4 w-4" />
+            分配
+          </Button>
+          <MutationMessage error={ownerMutation.error} />
         </div>
 
-        <aside className="space-y-4 border-t pt-4 xl:border-l xl:border-t-0 xl:pl-4 xl:pt-0">
-          <section className="border-b pb-4">
-            <h2 className="text-base font-semibold">備註</h2>
-            <Textarea
-              aria-label="案件備註"
-              className="mt-3 min-h-24 w-full resize-y"
-              value={note}
-              onChange={(event) => {
-                setNote(event.target.value);
-                if (noteRecovery === "checked") setNoteRecovery("none");
-              }}
-            />
+        <div>
+          <label className="text-sm font-medium" htmlFor="case-status">
+            案件狀態
+          </label>
+          <div className="mt-1 flex gap-2">
+            <Select
+              id="case-status"
+              className="min-w-0 flex-1"
+              value={nextStatus}
+              onChange={(event) => setNextStatus(event.target.value as AnnualReturnStatus)}
+            >
+              {ANNUAL_RETURN_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {annualReturnStatusLabel(status)}
+                </option>
+              ))}
+            </Select>
             <Button
-              className="mt-2"
-              disabled={locked || noteBlocked || noteMutation.isPending || !note.trim()}
+              disabled={
+                locked ||
+                statusMutation.isPending ||
+                packetMutation.isPending ||
+                nextStatus === caseItem.currentStatus
+              }
               onClick={() => {
-                // Capture the raw draft and block same-turn duplicate writes.
-                if (locked || noteBlocked || noteSubmission.current !== null || !note.trim())
-                  return;
-                noteSubmission.current = note;
-                setNoteRecovery("none");
-                noteMutation.mutate(note.trim());
+                if (uncertainCase.current || statusSubmitting.current) return;
+                statusSubmitting.current = true;
+                statusMutation.mutate(nextStatus);
               }}
               type="button"
             >
-              <PendingIcon pending={noteMutation.isPending} />
-              <MessageSquarePlus aria-hidden className="h-4 w-4" />
-              加入備註
+              <PendingIcon pending={statusMutation.isPending} />
+              更新
             </Button>
-            {noteBlocked ? (
-              <div role="alert" className="mt-2 space-y-2 text-sm text-destructive">
-                <p>{noteMutation.error?.message}</p>
-                <p>備註儲存結果未能核實。草稿已保留，請先核對已儲存備註；沒有自動重試寫入。</p>
-                <Button
-                  type="button"
-                  className="min-h-11"
-                  disabled={noteRecovery === "reading"}
-                  onClick={async () => {
-                    if (noteRecovering.current) return;
-                    noteRecovering.current = true;
-                    setNoteRecovery("reading");
-                    const queryKey = annualReturnQueryKeys.notes(caseId);
-                    try {
-                      // Refetch cancellation may return reverted cached data.
-                      // Independently read and publish the actual response.
-                      await queryClient.cancelQueries({ queryKey, exact: true });
-                      const notes = await listAnnualReturnCaseNotes({ data: { caseId } });
-                      if (!Array.isArray(notes)) throw new Error("Notes unavailable");
-                      await queryClient.cancelQueries({ queryKey, exact: true });
-                      queryClient.setQueryData(queryKey, notes);
-                      await queryClient.invalidateQueries({
-                        queryKey: annualReturnQueryKeys.history(caseId),
-                      });
-                      noteMutation.reset();
-                      noteSubmission.current = null;
-                      setNoteRecovery("checked");
-                    } catch {
-                      setNoteRecovery("required");
-                    } finally {
-                      noteRecovering.current = false;
-                    }
-                  }}
-                >
-                  重新核對備註結果
-                </Button>
-              </div>
-            ) : null}
-            {noteRecovery === "checked" && notesQuery.isSuccess && !notesQuery.isFetching ? (
-              <p role="status" className="mt-2 text-sm">
-                已重新載入備註。草稿仍保留，請先核對清單，避免重複新增。
+          </div>
+          <MutationMessage error={statusMutation.error} />
+        </div>
+      </div>
+    </section>
+  );
+
+  const checklistSection = (
+    <section className="border-b pb-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold">必要清單</h2>
+        <span className="text-sm text-muted-foreground">
+          已核對 {caseItem.checklist.filter((item) => item.status === "Verified").length}/
+          {caseItem.checklist.length}
+        </span>
+      </div>
+      <div className="mt-3 divide-y border-y">
+        {caseItem.checklist.map((item) => (
+          <div key={item.id} className="flex items-center justify-between gap-3 py-3">
+            <div>
+              <p className="text-sm font-medium">
+                <ChecklistItemLabel label={item.itemLabel} />
               </p>
+              <p className="text-xs text-muted-foreground">{checklistStatusLabel(item.status)}</p>
+            </div>
+            {inlineDocumentsActive ? null : (
+              <Button
+                disabled={locked || pendingChecklistItemIds.includes(item.id)}
+                onClick={() => submitChecklistItem(item, false)}
+                type="button"
+              >
+                <CheckSquare aria-hidden className="h-4 w-4" />
+                {checklistActionLabel(nextChecklistStatus(item))}
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+      <MutationMessage error={checklistMutation.error} />
+    </section>
+  );
+
+  const paymentSection = (
+    <section className="border-b pb-4">
+      <h2 className="text-base font-semibold">付款</h2>
+      {inlinePaymentActive ? (
+        <p className="mt-3 text-sm text-muted-foreground">
+          請使用上方「下一步」確認付款資料，避免重複更新。
+        </p>
+      ) : (
+        <>
+          <div className="mt-3 grid gap-3 md:grid-cols-[12rem_minmax(0,1fr)_auto]">
+            <Select
+              aria-label="付款狀態"
+              className="w-full"
+              value={paymentStatus}
+              onChange={(event) => setPaymentStatus(event.target.value as PaymentStatus)}
+            >
+              {paymentStatuses.map((status) => (
+                <option key={status} value={status}>
+                  {paymentStatusLabel(status)}
+                </option>
+              ))}
+            </Select>
+            <DocumentPicker
+              actorScope={actorScope}
+              id="payment-proof-document"
+              label="付款證明文件"
+              caseId={caseItem.id}
+              categories={["payment", "receipt", "other"]}
+              value={paymentProofDocumentId}
+              onChange={setPaymentProofDocumentId}
+              disabled={locked || paymentMutation.isPending}
+            />
+            <Button
+              disabled={
+                locked ||
+                paymentMutation.isPending ||
+                (paymentStatus === "Payment received" && !isUuid(paymentProofDocumentId))
+              }
+              onClick={() => savePayment(false)}
+              type="button"
+            >
+              <PendingIcon pending={paymentMutation.isPending} />
+              更新付款
+            </Button>
+          </div>
+          <MutationMessage error={paymentMutation.error} />
+        </>
+      )}
+    </section>
+  );
+
+  const packetSection = (
+    <section className="border-b pb-4">
+      <h2 className="text-base font-semibold">交件套件</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        先核對當前文件版本及付款證據，再準備套件；準備或下載不等於外部提交。
+      </p>
+      <ul id="case-blockers" className="mt-2 space-y-1 text-sm" aria-label="交件阻礙事項">
+        {readiness.blockers.map((blocker, index) => (
+          <li key={`${blocker.code}:${index}`}>
+            <span className="text-muted-foreground">
+              {blocker.stage === "prepare"
+                ? "準備"
+                : blocker.stage === "approval"
+                  ? "批准"
+                  : "送出"}
+              ：
+            </span>
+            {blocker.message}
+            {blocker.action !== `/annual-returns/${caseItem.id}` ? (
+              <Button asChild variant="link" className="ml-2 underline">
+                <a href={blocker.action}>處理</a>
+              </Button>
             ) : null}
-            <div className="mt-4 space-y-3">
-              {noteBlocked ? null : notesQuery.isPending ? (
-                <LoadingRows label="正在載入備註…" rows={2} className="p-0" />
-              ) : notesQuery.isError ? (
-                <div role="alert" className="space-y-2 text-sm text-destructive">
-                  <p>{notesQuery.error.message}</p>
-                  <Button
-                    type="button"
-                    className="min-h-11"
-                    disabled={notesQuery.isFetching}
-                    onClick={() => void notesQuery.refetch({ cancelRefetch: false })}
-                  >
-                    重新載入備註
-                  </Button>
-                </div>
-              ) : notesQuery.data.length === 0 ? (
-                <p className="text-sm text-muted-foreground">暫時沒有備註。</p>
-              ) : (
-                notesQuery.data.map((entry) => (
-                  <div key={entry.id} className="border-l-2 pl-3">
-                    <p className="text-sm">{entry.body}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">
+          </li>
+        ))}
+      </ul>
+      {inlinePacketActive ? (
+        <p className="mt-3 text-sm text-muted-foreground">
+          請使用上方「下一步」準備套件，避免重複更新案件狀態。
+        </p>
+      ) : (
+        <>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              disabled={
+                locked || packetMutation.isPending || statusMutation.isPending || !packetReady
+              }
+              onClick={() => preparePacket(false)}
+              type="button"
+            >
+              <PendingIcon pending={packetMutation.isPending} />
+              <FileCheck2 aria-hidden className="h-4 w-4" />
+              準備交件套件
+            </Button>
+          </div>
+          <MutationMessage error={packetMutation.error} />
+        </>
+      )}
+    </section>
+  );
+
+  const receiptSection = inlineReceiptActive ? null : (
+    <section className="pb-2">
+      <h2 className="text-base font-semibold">接納遞交回條</h2>
+      <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+        <Input
+          aria-label="遞交編號"
+          disabled={locked || receiptRecorded || receiptMutation.isPending}
+          className="w-full min-w-0"
+          placeholder="遞交編號"
+          value={filingReference}
+          onChange={(event) => setFilingReference(event.target.value)}
+        />
+        <DocumentPicker
+          actorScope={actorScope}
+          id="confirmation-document"
+          label="已核對回條文件"
+          caseId={caseItem.id}
+          categories={["receipt", "submission", "registry"]}
+          value={confirmationDocumentId}
+          onChange={setConfirmationDocumentId}
+          disabled={locked || receiptRecorded || receiptMutation.isPending}
+        />
+        <Button
+          disabled={
+            locked ||
+            receiptRecorded ||
+            receiptMutation.isPending ||
+            !filingReference.trim() ||
+            !isUuid(confirmationDocumentId)
+          }
+          onClick={() => saveReceipt(false)}
+          type="button"
+        >
+          <PendingIcon pending={receiptMutation.isPending} />
+          <ReceiptText aria-hidden className="h-4 w-4" />
+          接納回條
+        </Button>
+      </div>
+      {receiptChecked ? (
+        <p role="status" className="mt-2 text-sm">
+          {receiptRecorded
+            ? "案件已有回條登記；請核對以上已儲存記錄。"
+            : "案件目前未有回條登記。草稿已保留；如需提交，請再次明確確認。"}
+        </p>
+      ) : null}
+      <MutationMessage error={receiptMutation.error} />
+    </section>
+  );
+
+  const notesSection = (
+    <section className="border-b pb-4">
+      <h2 className="text-base font-semibold">備註</h2>
+      <Textarea
+        aria-label="案件備註"
+        className="mt-3 min-h-24 w-full resize-y"
+        value={note}
+        onChange={(event) => {
+          setNote(event.target.value);
+          if (noteRecovery === "checked") setNoteRecovery("none");
+        }}
+      />
+      <Button
+        className="mt-2"
+        disabled={locked || noteBlocked || noteMutation.isPending || !note.trim()}
+        onClick={() => {
+          if (locked || noteBlocked || noteSubmission.current !== null || !note.trim()) return;
+          noteSubmission.current = note;
+          setNoteRecovery("none");
+          noteMutation.mutate(note.trim());
+        }}
+        type="button"
+      >
+        <PendingIcon pending={noteMutation.isPending} />
+        <MessageSquarePlus aria-hidden className="h-4 w-4" />
+        加入備註
+      </Button>
+      {noteBlocked ? (
+        <div role="alert" className="mt-2 space-y-2 text-sm text-destructive">
+          <p>{noteMutation.error?.message}</p>
+          <p>備註儲存結果未能核實。草稿已保留，請先核對已儲存備註；沒有自動重試寫入。</p>
+          <Button
+            type="button"
+            className="min-h-11"
+            disabled={noteRecovery === "reading"}
+            onClick={async () => {
+              if (noteRecovering.current) return;
+              noteRecovering.current = true;
+              setNoteRecovery("reading");
+              const queryKey = annualReturnQueryKeys.notes(caseId);
+              try {
+                await queryClient.cancelQueries({ queryKey, exact: true });
+                const notes = await listAnnualReturnCaseNotes({ data: { caseId } });
+                if (!Array.isArray(notes)) throw new Error("Notes unavailable");
+                await queryClient.cancelQueries({ queryKey, exact: true });
+                queryClient.setQueryData(queryKey, notes);
+                await queryClient.invalidateQueries({
+                  queryKey: annualReturnQueryKeys.history(caseId),
+                });
+                noteMutation.reset();
+                noteSubmission.current = null;
+                setNoteRecovery("checked");
+              } catch {
+                setNoteRecovery("required");
+              } finally {
+                noteRecovering.current = false;
+              }
+            }}
+          >
+            重新核對備註結果
+          </Button>
+        </div>
+      ) : null}
+      {noteRecovery === "checked" && notesQuery.isSuccess && !notesQuery.isFetching ? (
+        <p role="status" className="mt-2 text-sm">
+          已重新載入備註。草稿仍保留，請先核對清單，避免重複新增。
+        </p>
+      ) : null}
+      <div className="mt-4 space-y-3">
+        {noteBlocked ? null : notesQuery.isPending ? (
+          <LoadingRows label="正在載入備註…" rows={2} className="p-0" />
+        ) : notesQuery.isError ? (
+          <div role="alert" className="space-y-2 text-sm text-destructive">
+            <p>{notesQuery.error.message}</p>
+            <Button
+              type="button"
+              className="min-h-11"
+              disabled={notesQuery.isFetching}
+              onClick={() => void notesQuery.refetch({ cancelRefetch: false })}
+            >
+              重新載入備註
+            </Button>
+          </div>
+        ) : notesQuery.data.length === 0 ? (
+          <p className="text-sm text-muted-foreground">暫時沒有備註。</p>
+        ) : (
+          notesQuery.data.map((entry) => (
+            <div key={entry.id} className="border-l-2 pl-3">
+              <p className="text-sm">{entry.body}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {formatDateTime(entry.createdAt)}
+              </p>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+
+  const historySection = (
+    <section className="border-b pb-4">
+      <h2 className="text-base font-semibold">審計記錄</h2>
+      {historyQuery.isPending ? (
+        <LoadingRows label="正在載入記錄…" rows={3} className="mt-3 p-0" />
+      ) : historyQuery.isError ? (
+        <div role="alert" className="mt-3 space-y-2 text-sm text-destructive">
+          <p>{historyQuery.error.message}</p>
+          <Button
+            type="button"
+            className="min-h-11"
+            disabled={historyQuery.isFetching}
+            onClick={() => void historyQuery.refetch({ cancelRefetch: false })}
+          >
+            重新載入審計記錄
+          </Button>
+        </div>
+      ) : historyQuery.data.length === 0 ? (
+        <p className="mt-3 text-sm text-muted-foreground">暫時沒有記錄。</p>
+      ) : (
+        <ul className="mt-3 space-y-3">
+          {[...historyQuery.data]
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .map((entry) => {
+              const { label, description } = describeCaseHistoryEntry(entry);
+              const actorName =
+                entry.kind === "audit" ? (entry.actorName ?? "系統") : entry.assignedByName;
+              return (
+                <li key={entry.id} className="border-l-2 pl-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-sm font-medium">{label}</p>
+                    <p className="text-xs text-muted-foreground">
                       {formatDateTime(entry.createdAt)}
                     </p>
                   </div>
-                ))
-              )}
+                  <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">操作人：{actorName}</p>
+                </li>
+              );
+            })}
+        </ul>
+      )}
+    </section>
+  );
+
+  const evidenceSection = (
+    <section className="border-b pb-4">
+      <h2 className="text-base font-semibold">提醒送達證據</h2>
+      {reminderEvidenceQuery.isPending ? (
+        <p className="mt-2 text-sm text-muted-foreground">正在載入送達證據…</p>
+      ) : reminderEvidenceQuery.isError ? (
+        <p role="alert" className="mt-2 text-sm text-destructive">
+          {reminderEvidenceQuery.error.message}
+        </p>
+      ) : (
+        <div className="mt-2">
+          <ReminderDeliveryEvidenceList
+            evidence={summariseReminderDeliveryEvidence(
+              reminderEvidenceQuery.data?.events ?? [],
+              reminderEvidenceQuery.data?.remindersSent ?? 0,
+            )}
+          />
+        </div>
+      )}
+    </section>
+  );
+
+  const reminderSection = (
+    <section>
+      <h2 className="text-base font-semibold">WhatsApp 提醒</h2>
+      {!reminderChannelConfigured ? (
+        <p className="mt-2 text-sm text-muted-foreground">
+          未設定 WhatsApp 頻道，系統唔會發出訊息。請用你哋自己嘅 WhatsApp
+          聯絡客戶，並喺案件備註記錄已提醒。
+        </p>
+      ) : (
+        <div className="mt-3 space-y-2">
+          <Input
+            aria-label="提醒收件人姓名"
+            className="w-full"
+            placeholder="收件人姓名"
+            value={reminder.recipientName}
+            onChange={(event) => reminder.setRecipientName(event.target.value)}
+          />
+          <Input
+            aria-label="提醒電話號碼"
+            className="w-full"
+            placeholder="+852..."
+            value={reminder.recipientPhone}
+            onChange={(event) => reminder.setRecipientPhone(event.target.value)}
+          />
+          <Button disabled={reminder.sendDisabled} onClick={() => reminder.send()} type="button">
+            <PendingIcon pending={reminder.pending} />
+            <Send aria-hidden className="h-4 w-4" />
+            發送提醒
+          </Button>
+          {reminder.showReconcile ? (
+            <Button
+              type="button"
+              disabled={reminder.reconciling}
+              onClick={() => void reminder.reconcile()}
+            >
+              核對提醒結果
+            </Button>
+          ) : null}
+        </div>
+      )}
+      {reminderChannelConfigured && reminder.statusMessage ? (
+        <p role="status" className="mt-2 text-sm text-muted-foreground">
+          {reminder.statusMessage}
+        </p>
+      ) : null}
+      {reminder.showMutationError ? <MutationMessage error={reminder.error} /> : null}
+    </section>
+  );
+
+  return (
+    <CaseWorkspaceShell
+      key={caseId}
+      eyebrow="案件與客戶"
+      title={caseItem.companyName}
+      subtitle={`申報年度 ${caseItem.returnYear}`}
+      backHref={caseReturnPath(returnTo)}
+      headerActions={
+        <Button asChild variant="outline" className="min-h-11">
+          <Link to="/portal" search={{ caseId: caseItem.id }}>
+            開啟客戶入口
+          </Link>
+        </Button>
+      }
+      meta={
+        <>
+          <CaseMetaItem label="狀態">
+            <StatusPill tone={caseItem.riskLevel}>
+              {annualReturnStatusLabel(caseItem.currentStatus)}
+            </StatusPill>
+          </CaseMetaItem>
+          <CaseMetaItem label="風險">{riskLevelLabel(caseItem.riskLevel)}</CaseMetaItem>
+          <CaseMetaItem label="負責同事">{caseItem.ownerName}</CaseMetaItem>
+          {caseItem.reviewerName ? (
+            <CaseMetaItem label="覆核人">{caseItem.reviewerName}</CaseMetaItem>
+          ) : null}
+          <CaseMetaItem label="到期日">{formatDate(caseItem.filingDueDate)}</CaseMetaItem>
+        </>
+      }
+      steps={guidance.steps}
+      nextStep={{
+        title: guidance.title,
+        description: guidance.description,
+        dueLabel: guidance.dueLabel,
+        urgency: guidance.urgency,
+        action: nextActionActionable ? (
+          <CaseNextActionToggle
+            open={nextActionVisible}
+            onToggle={() => setNextActionOpen(nextActionVisible ? false : true)}
+          />
+        ) : undefined,
+        actionPanel: nextActionPanel,
+      }}
+      activeSection={activeSection}
+      onActiveSectionChange={setActiveSection}
+      sections={[
+        {
+          key: "work",
+          label: "現在要做",
+          content: (
+            <div className="space-y-4">
+              {caseOperations}
+              {checklistSection}
+              {packetSection}
+              <CaseHandoff caseId={caseId} locked={locked} actorScope={actorScope} />
+              {receiptSection}
+              {notesSection}
             </div>
-          </section>
-
-          <section className="border-b pb-4">
-            <h2 className="text-base font-semibold">審計記錄</h2>
-            {historyQuery.isPending ? (
-              <LoadingRows label="正在載入記錄…" rows={3} className="mt-3 p-0" />
-            ) : historyQuery.isError ? (
-              <div role="alert" className="mt-3 space-y-2 text-sm text-destructive">
-                <p>{historyQuery.error.message}</p>
-                <Button
-                  type="button"
-                  className="min-h-11"
-                  disabled={historyQuery.isFetching}
-                  onClick={() => void historyQuery.refetch({ cancelRefetch: false })}
-                >
-                  重新載入審計記錄
-                </Button>
-              </div>
-            ) : historyQuery.data.length === 0 ? (
-              <p className="mt-3 text-sm text-muted-foreground">暫時沒有記錄。</p>
-            ) : (
-              <ul className="mt-3 space-y-3">
-                {/* mergeCaseHistory already returns newest-first (with an id tiebreak for
-                    rows written in one transaction), so this is a no-op on real data —
-                    Array#sort is stable, so equal timestamps keep the server's order. It
-                    stays because ordering is compliance-visible and the interaction test
-                    mocks the server fn directly, bypassing that sort. */}
-                {[...historyQuery.data]
-                  .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-                  .map((entry) => {
-                    const { label, description } = describeCaseHistoryEntry(entry);
-                    const actorName =
-                      entry.kind === "audit" ? (entry.actorName ?? "系統") : entry.assignedByName;
-                    return (
-                      <li key={entry.id} className="border-l-2 pl-3">
-                        <div className="flex items-center justify-between gap-3">
-                          <p className="text-sm font-medium">{label}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {formatDateTime(entry.createdAt)}
-                          </p>
-                        </div>
-                        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">操作人：{actorName}</p>
-                      </li>
-                    );
-                  })}
-              </ul>
-            )}
-          </section>
-
-          <section className="border-b pb-4">
-            <h2 className="text-base font-semibold">提醒送達證據</h2>
-            {reminderEvidenceQuery.isPending ? (
-              <p className="mt-2 text-sm text-muted-foreground">正在載入送達證據…</p>
-            ) : reminderEvidenceQuery.isError ? (
-              <p role="alert" className="mt-2 text-sm text-destructive">
-                {reminderEvidenceQuery.error.message}
-              </p>
-            ) : (
-              <div className="mt-2">
-                {/* Outbound evidence only: this ledger never claims the client
-                    read or confirmed anything (see reminder-delivery-evidence). */}
-                <ReminderDeliveryEvidenceList
-                  evidence={summariseReminderDeliveryEvidence(
-                    reminderEvidenceQuery.data?.events ?? [],
-                    reminderEvidenceQuery.data?.remindersSent ?? 0,
-                  )}
-                />
-              </div>
-            )}
-          </section>
-
-          <section>
-            <h2 className="text-base font-semibold">WhatsApp 提醒</h2>
-            {!reminderChannelConfigured ? (
-              <p className="mt-2 text-sm text-muted-foreground">
-                未設定 WhatsApp 頻道，系統唔會發出訊息。請用你哋自己嘅 WhatsApp
-                聯絡客戶，並喺案件備註記錄已提醒。
-              </p>
-            ) : (
-              <div className="mt-3 space-y-2">
-                <Input
-                  aria-label="提醒收件人姓名"
-                  className="w-full"
-                  placeholder="收件人姓名"
-                  value={reminder.recipientName}
-                  onChange={(event) => reminder.setRecipientName(event.target.value)}
-                />
-                <Input
-                  aria-label="提醒電話號碼"
-                  className="w-full"
-                  placeholder="+852..."
-                  value={reminder.recipientPhone}
-                  onChange={(event) => reminder.setRecipientPhone(event.target.value)}
-                />
-                <Button
-                  disabled={reminder.sendDisabled}
-                  onClick={() => reminder.send()}
-                  type="button"
-                >
-                  <PendingIcon pending={reminder.pending} />
-                  <Send aria-hidden className="h-4 w-4" />
-                  發送提醒
-                </Button>
-                {reminder.showReconcile ? (
-                  <Button
-                    type="button"
-                    disabled={reminder.reconciling}
-                    onClick={() => void reminder.reconcile()}
-                  >
-                    核對提醒結果
-                  </Button>
-                ) : null}
-              </div>
-            )}
-            {reminderChannelConfigured && reminder.statusMessage ? (
-              <p role="status" className="mt-2 text-sm text-muted-foreground">
-                {reminder.statusMessage}
-              </p>
-            ) : null}
-            {reminder.showMutationError ? <MutationMessage error={reminder.error} /> : null}
-          </section>
-        </aside>
-      </div>
-    </main>
+          ),
+        },
+        { key: "payment", label: "付款", content: paymentSection },
+        {
+          key: "documents",
+          label: "文件與核對",
+          content: (
+            <div className="space-y-4">
+              <CaseParties caseId={caseId} locked={locked} />
+              <CaseFindings caseId={caseId} locked={locked} />
+            </div>
+          ),
+        },
+        {
+          key: "records",
+          label: "提醒與記錄",
+          content: (
+            <div className="space-y-4">
+              {historySection}
+              {evidenceSection}
+              {reminderSection}
+            </div>
+          ),
+        },
+      ]}
+    />
   );
 }

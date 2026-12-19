@@ -7,7 +7,7 @@ import { Input, Select } from "@/components/ui/field";
 import { checklistItemText } from "@/lib/checklist-item-label";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 import { COMPANY_STATUS_LABELS, PAYMENT_STATUS_LABELS } from "@/features/clients/labels";
-import { clientDetailSearch } from "@/features/clients/register-view-state";
+import { demoCaseReturnPath, demoClientCaseReturnPath } from "./demo-return-path";
 import {
   CORPORATE_CHANGE_STATUS_LABELS,
   CORPORATE_CHANGE_TYPE_LABELS,
@@ -22,6 +22,7 @@ import {
   INCORPORATION_STATUS_LABELS,
 } from "@/features/incorporation/labels";
 import type { IncorporationStatus } from "@/features/incorporation/types";
+import { buildIncorporationGuidance } from "@/features/incorporation/presentation";
 import type { NarRowDisposition } from "@/features/nar-import/mapping";
 import {
   ESCALATION_STATE_LABELS,
@@ -30,6 +31,12 @@ import {
 } from "@/features/work-items/labels";
 import { ActionHome } from "@/features/workspace/action-home";
 import type { ActionGroupKey, ActionUrgency } from "@/features/workspace/action-model";
+import { CaseMetaItem, CaseWorkspaceShell } from "@/features/workspace/case-workspace";
+import {
+  buildCorporateChangeGuidance,
+  corporateChangeSpecificDetails,
+  primaryCorporateChangeValue,
+} from "@/features/corporate-changes/presentation";
 import {
   CompanyWorkspaceShell,
   type CompanyNextStep,
@@ -49,7 +56,6 @@ import {
   demoPilotSnapshot,
   demoWorkQueuePage,
   type DemoAnnualReturnCaseView,
-  type DemoCorporateChange,
   type DemoWorkQueuePriority,
   type DemoWorkQueueSla,
   type DemoWorkQueueSort,
@@ -174,12 +180,13 @@ export function DemoClientDetail({ clientId, returnTo }: { clientId: string; ret
     );
   }
 
-  const safeReturnTo = clientDetailSearch({ returnTo }).returnTo;
+  const safeReturnTo = demoCaseReturnPath(returnTo, "/clients");
   const returnTarget =
     safeReturnTo.startsWith("/today") || safeReturnTo.startsWith("/clients")
       ? safeReturnTo
       : "/clients";
   const returnLabel = safeReturnTo.startsWith("/today") ? "返回今日工作" : "返回客戶";
+  const companyCaseReturnTo = demoClientCaseReturnPath(client.id, safeReturnTo);
   const caseItem = demoAnnualReturnCaseView(client.caseId);
   const changes = demoCorporateChanges().filter((change) => change.companyId === client.id);
   const incorporations = demoIncorporationCases().filter(
@@ -298,7 +305,11 @@ export function DemoClientDetail({ clientId, returnTo }: { clientId: string; ret
                   </p>
                 </div>
                 <Button asChild variant="outline" className="min-h-11">
-                  <Link to="/annual-returns/$id" params={{ id: caseItem.id }}>
+                  <Link
+                    to="/annual-returns/$id"
+                    params={{ id: caseItem.id }}
+                    search={{ returnTo: companyCaseReturnTo }}
+                  >
                     開啟周年申報案件
                   </Link>
                 </Button>
@@ -408,7 +419,11 @@ export function DemoClientDetail({ clientId, returnTo }: { clientId: string; ret
                     </p>
                   </div>
                   <Button asChild variant="outline" className="min-h-11">
-                    <Link to="/corporate-changes/$id" params={{ id: change.id }}>
+                    <Link
+                      to="/corporate-changes/$id"
+                      params={{ id: change.id }}
+                      search={{ returnTo: companyCaseReturnTo }}
+                    >
                       開啟公司變更
                     </Link>
                   </Button>
@@ -426,7 +441,11 @@ export function DemoClientDetail({ clientId, returnTo }: { clientId: string; ret
                     </p>
                   </div>
                   <Button asChild variant="outline" className="min-h-11">
-                    <Link to="/incorporation/$id" params={{ id: incorporation.id }}>
+                    <Link
+                      to="/incorporation/$id"
+                      params={{ id: incorporation.id }}
+                      search={{ returnTo: companyCaseReturnTo }}
+                    >
                       開啟公司註冊
                     </Link>
                   </Button>
@@ -1085,7 +1104,13 @@ export function DemoIncorporationListScreen() {
   );
 }
 
-export function DemoIncorporationDetailScreen({ caseId }: { caseId: string }) {
+export function DemoIncorporationDetailScreen({
+  caseId,
+  returnTo,
+}: {
+  caseId: string;
+  returnTo?: string;
+}) {
   const caseItem = demoIncorporationCase(caseId);
   if (!caseItem) {
     return (
@@ -1099,78 +1124,110 @@ export function DemoIncorporationDetailScreen({ caseId }: { caseId: string }) {
     );
   }
 
+  const guidance = buildIncorporationGuidance(caseItem);
+  const requiredItems = caseItem.checklist.filter((item) => item.required);
+  const verifiedRequired = requiredItems.filter((item) => item.status === "Verified").length;
+  const statusClass =
+    caseItem.status === "Completed"
+      ? "bg-status-green-soft text-status-green-text"
+      : caseItem.status === "Ready to file" || caseItem.status === "Filed with Registrar"
+        ? "bg-status-blue-soft text-status-blue-text"
+        : "bg-status-yellow-soft text-status-yellow-text";
+
   return (
-    <main className="flex-1 space-y-6 p-4 md:p-6">
-      <PageHeader
-        eyebrow="案件與客戶"
-        title={caseItem.proposedCompanyNameEn}
-        subtitle={`目標完成日期 ${caseItem.targetCompletionDate}`}
-      />
-      <DemoNote>
-        這是虛構公司註冊案件，只供本機檢視。示範模式不能推進狀態或完成受理，也不會建立公司紀錄。
-      </DemoNote>
-      <section className="grid gap-4 rounded-lg border bg-card p-4 text-sm md:grid-cols-3">
-        <div>
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            狀態
-          </h2>
-          <p className="mt-1 font-medium">{INCORPORATION_STATUS_LABELS[caseItem.status]}</p>
-        </div>
-        <div>
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            負責同事／團隊
-          </h2>
-          <p className="mt-1">
+    <CaseWorkspaceShell
+      key={caseId}
+      eyebrow="案件與客戶"
+      title={caseItem.proposedCompanyNameEn}
+      subtitle={caseItem.proposedCompanyNameZh ?? undefined}
+      backHref={demoCaseReturnPath(returnTo ?? "/incorporation", "/incorporation")}
+      backLabel="返回"
+      notice={
+        <p className="rounded-md bg-status-yellow-soft px-3 py-2 text-sm text-status-yellow-text">
+          這是虛構公司註冊案件，只供本機檢視。示範模式不能推進狀態或完成受理，也不會建立公司紀錄。
+        </p>
+      }
+      meta={
+        <>
+          <CaseMetaItem label="狀態">
+            <span
+              className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusClass}`}
+            >
+              {INCORPORATION_STATUS_LABELS[caseItem.status]}
+            </span>
+          </CaseMetaItem>
+          <CaseMetaItem label="負責同事">
             {caseItem.ownerName} · {caseItem.teamName}
-          </p>
-        </div>
-        <div>
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            註冊辦事處
-          </h2>
-          <p className="mt-1">{caseItem.proposedRegisteredOffice}</p>
-        </div>
-        <div>
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            公司秘書
-          </h2>
-          <p className="mt-1">{caseItem.proposedCompanySecretary}</p>
-        </div>
-        <div>
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            註冊資本
-          </h2>
-          <p className="mt-1">{`HKD ${caseItem.registeredCapital.toLocaleString("en-US")}`}</p>
-        </div>
-        <div>
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            業務性質
-          </h2>
-          <p className="mt-1">{caseItem.businessNature}</p>
-        </div>
-      </section>
-      <section className="rounded-lg border bg-card p-4">
-        <h2 className="mb-3 text-sm font-semibold">清單</h2>
-        <div className="divide-y">
-          {caseItem.checklist.map((item) => (
-            <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-              <span className="min-w-0 text-sm">{checklistItemText(item.itemLabel)}</span>
-              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
-                {INCORPORATION_CHECKLIST_LABELS[item.status]}
-              </span>
-            </div>
-          ))}
-        </div>
-      </section>
-      <div>
-        <Button asChild variant="outline">
-          <Link to="/incorporation">返回公司註冊</Link>
-        </Button>
-      </div>
-    </main>
+          </CaseMetaItem>
+          <CaseMetaItem label="目標完成日">
+            {formatDate(caseItem.targetCompletionDate)}
+          </CaseMetaItem>
+        </>
+      }
+      steps={guidance.steps}
+      nextStep={{
+        title: guidance.title,
+        description: `${guidance.description} 示範模式只供檢視。`,
+      }}
+      sections={[
+        {
+          key: "work",
+          label: "現在要做",
+          content: (
+            <section className="rounded-xl border bg-card p-4 md:p-5" aria-label="公司註冊文件">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-semibold">所需文件</h2>
+                <span className="text-sm text-muted-foreground">
+                  已核對 {verifiedRequired}/{requiredItems.length}
+                </span>
+              </div>
+              <div className="divide-y">
+                {caseItem.checklist.length === 0 ? (
+                  <p className="py-3 text-sm text-muted-foreground">此案件暫未有清單項目。</p>
+                ) : (
+                  caseItem.checklist.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3"
+                    >
+                      <span className="min-w-0 text-sm">{checklistItemText(item.itemLabel)}</span>
+                      <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
+                        {INCORPORATION_CHECKLIST_LABELS[item.status]}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          ),
+        },
+        {
+          key: "details",
+          label: "案件資料",
+          content: (
+            <section className="rounded-xl border bg-card p-4 md:p-5" aria-label="公司註冊資料">
+              <h2 className="font-display text-lg font-semibold">公司註冊資料</h2>
+              <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+                {[
+                  ["註冊辦事處", caseItem.proposedRegisteredOffice],
+                  ["公司秘書", caseItem.proposedCompanySecretary],
+                  ["註冊資本", `HKD ${caseItem.registeredCapital.toLocaleString("en-US")}`],
+                  ["業務性質", caseItem.businessNature],
+                  ["開立日期", formatDate(caseItem.createdAt)],
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-lg bg-muted/35 px-3 py-2.5">
+                    <dt className="text-xs text-muted-foreground">{label}</dt>
+                    <dd className="mt-1 break-words font-medium text-foreground">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ),
+        },
+      ]}
+    />
   );
 }
-
 export function DemoCorporateChangeListScreen() {
   const requests = useMemo(() => demoCorporateChanges(), []);
   const [q, setQ] = useState("");
@@ -1281,56 +1338,13 @@ export function DemoCorporateChangeListScreen() {
   );
 }
 
-function corporateChangeSpecificDetails(request: DemoCorporateChange): Array<{
-  label: string;
-  value: string;
-}> {
-  const details: Array<{ label: string; value: string }> = [];
-  const add = (label: string, value: string | null | undefined) => {
-    if (value) details.push({ label, value });
-  };
-  if (request.changeType === "name_change") {
-    add("現有名稱", request.currentNameEn ?? request.currentNameZh);
-    add("新名稱", request.newNameEn ?? request.newNameZh);
-  }
-  if (request.changeType === "share_transfer") {
-    if (request.sharesTransferred !== null) {
-      add("轉讓股份", `${request.sharesTransferred.toLocaleString("en-US")} 股`);
-    }
-    if (request.consideration !== null) {
-      add("代價", `HKD ${request.consideration.toLocaleString("en-US")}`);
-    }
-    if (request.stampDutyAmount !== null) {
-      add("印花稅", `HKD ${request.stampDutyAmount.toLocaleString("en-US")}`);
-    }
-    add("承讓人", request.transfereeNewShareholderName ?? request.transfereeShareholdingId);
-  }
-  if (request.changeType === "officer_change") {
-    const actionLabels = {
-      appoint: "委任",
-      resign: "辭任",
-      detail_change: "資料變更",
-    } as const;
-    add("人員行動", request.officerAction ? actionLabels[request.officerAction] : null);
-    add(
-      "新任高級人員類別",
-      request.newOfficerType === "director"
-        ? "董事"
-        : request.newOfficerType === "secretary"
-          ? "公司秘書"
-          : null,
-    );
-    add("新任高級人員姓名", request.newOfficerName);
-    add("生效日期", request.effectiveDate);
-  }
-  if (request.changeType === "address_change") {
-    add("現有註冊辦事處", request.currentRegisteredOffice);
-    add("新註冊辦事處", request.newRegisteredOffice);
-  }
-  return details;
-}
-
-export function DemoCorporateChangeDetailScreen({ requestId }: { requestId: string }) {
+export function DemoCorporateChangeDetailScreen({
+  requestId,
+  returnTo,
+}: {
+  requestId: string;
+  returnTo?: string;
+}) {
   const request = demoCorporateChange(requestId);
   if (!request) {
     return (
@@ -1343,87 +1357,118 @@ export function DemoCorporateChangeDetailScreen({ requestId }: { requestId: stri
       </main>
     );
   }
-  const extraDetails = corporateChangeSpecificDetails(request);
+
+  const guidance = buildCorporateChangeGuidance(request);
+  const requiredItems = request.checklistItems.filter((item) => item.required);
+  const verifiedRequired = requiredItems.filter((item) => item.status === "Verified").length;
+  const primaryValue = primaryCorporateChangeValue(request);
+  const details = corporateChangeSpecificDetails(request).filter(
+    (detail) => detail.value !== primaryValue,
+  );
+  const statusClass =
+    request.status === "Completed"
+      ? "bg-status-green-soft text-status-green-text"
+      : request.status === "Cancelled" || request.status === "Requested"
+        ? "bg-muted text-muted-foreground"
+        : request.status === "Filed with Registrar"
+          ? "bg-status-blue-soft text-status-blue-text"
+          : "bg-status-yellow-soft text-status-yellow-text";
 
   return (
-    <main className="flex-1 space-y-6 p-4 md:p-6">
-      <PageHeader
-        eyebrow="案件與客戶"
-        title="公司變更申請"
-        subtitle={`${request.companyName} · ${CORPORATE_CHANGE_TYPE_LABELS[request.changeType]}`}
-      />
-      <DemoNote>
-        這是虛構公司變更申請，只供本機檢視。示範模式不能完成或取消申請，也不會改動公司紀錄。
-      </DemoNote>
-      <section className="rounded-lg border bg-card p-4">
-        <dl className="grid gap-4 text-sm md:grid-cols-3">
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              公司
-            </dt>
-            <dd className="mt-1">{request.companyName}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              變更類別
-            </dt>
-            <dd className="mt-1">{CORPORATE_CHANGE_TYPE_LABELS[request.changeType]}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              狀態
-            </dt>
-            <dd className="mt-1">{CORPORATE_CHANGE_STATUS_LABELS[request.status]}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              報價
-            </dt>
-            <dd className="mt-1">{`HKD ${request.quotedFee.toLocaleString("en-US")}`}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              負責同事
-            </dt>
-            <dd className="mt-1">{request.ownerName}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              期限
-            </dt>
-            <dd className="mt-1">{request.dueDate}</dd>
-          </div>
-          {extraDetails.map((detail) => (
-            <div key={detail.label}>
-              <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                {detail.label}
-              </dt>
-              <dd className="mt-1">{detail.value}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-      <section className="rounded-lg border bg-card p-4">
-        <h2 className="mb-3 text-sm font-semibold">清單</h2>
-        <div className="divide-y">
-          {request.checklistItems.map((item) => (
-            <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-              <span className="min-w-0 text-sm">
-                {checklistItemText(item.itemLabel)}
-                {item.required ? "" : "（選填）"}
-              </span>
-              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
-                {CORPORATE_CHECKLIST_LABELS[item.status]}
-              </span>
-            </div>
-          ))}
-        </div>
-      </section>
-      <div>
-        <Button asChild variant="outline">
-          <Link to="/corporate-changes">返回公司變更</Link>
-        </Button>
-      </div>
-    </main>
+    <CaseWorkspaceShell
+      key={requestId}
+      eyebrow="案件與客戶"
+      title="公司變更申請"
+      subtitle={CORPORATE_CHANGE_TYPE_LABELS[request.changeType]}
+      backHref={demoCaseReturnPath(returnTo ?? "/corporate-changes", "/corporate-changes")}
+      backLabel="返回"
+      notice={
+        <p className="rounded-md bg-status-yellow-soft px-3 py-2 text-sm text-status-yellow-text">
+          這是虛構公司變更申請，只供本機檢視。示範模式不能完成或取消申請，也不會改動公司紀錄。
+        </p>
+      }
+      meta={
+        <>
+          <CaseMetaItem label="公司">{request.companyName}</CaseMetaItem>
+          <CaseMetaItem label="狀態">
+            <span
+              className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusClass}`}
+            >
+              {CORPORATE_CHANGE_STATUS_LABELS[request.status]}
+            </span>
+          </CaseMetaItem>
+          <CaseMetaItem label="報價">{`HKD ${request.quotedFee.toLocaleString("en-US")}`}</CaseMetaItem>
+          <CaseMetaItem label="負責同事">{request.ownerName}</CaseMetaItem>
+          <CaseMetaItem label="期限">{formatDate(request.dueDate)}</CaseMetaItem>
+          {primaryValue ? <CaseMetaItem label="變更內容">{primaryValue}</CaseMetaItem> : null}
+        </>
+      }
+      steps={guidance.steps}
+      nextStep={{
+        title: guidance.title,
+        description: `${guidance.description} 示範模式只供檢視。`,
+      }}
+      sections={[
+        {
+          key: "work",
+          label: "現在要做",
+          content: (
+            <section className="rounded-xl border bg-card p-4 md:p-5" aria-label="公司變更文件">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-semibold">所需文件</h2>
+                <span className="text-sm text-muted-foreground">
+                  已核對 {verifiedRequired}/{requiredItems.length}
+                </span>
+              </div>
+              <div className="divide-y">
+                {request.checklistItems.length === 0 ? (
+                  <p className="py-3 text-sm text-muted-foreground">此申請暫未有清單項目。</p>
+                ) : (
+                  request.checklistItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3"
+                    >
+                      <span className="min-w-0 text-sm">
+                        {checklistItemText(item.itemLabel)}
+                        {item.required ? "" : "（選填）"}
+                      </span>
+                      <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
+                        {CORPORATE_CHECKLIST_LABELS[item.status]}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          ),
+        },
+        {
+          key: "details",
+          label: "申請資料",
+          content: (
+            <section className="rounded-xl border bg-card p-4 md:p-5" aria-label="公司變更資料">
+              <h2 className="font-display text-lg font-semibold">申請資料</h2>
+              {details.length > 0 ? (
+                <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+                  {details.map((detail) => (
+                    <div key={`${detail.label}:${detail.value}`}>
+                      <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                        {detail.label}
+                      </dt>
+                      <dd className="mt-1 break-words">{detail.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <p className="mt-4 text-sm text-muted-foreground">
+                  未有其他申請詳情；變更內容已顯示於案件摘要。
+                </p>
+              )}
+            </section>
+          ),
+        },
+      ]}
+    />
   );
 }

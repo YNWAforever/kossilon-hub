@@ -208,7 +208,7 @@ describe("DemoCorporateChangeListScreen and detail", () => {
   });
 
   it("shows read-only corporate change detail and checklist without action buttons", () => {
-    render(<DemoCorporateChangeDetailScreen requestId="cc-aurora-share" />);
+    render(<DemoCorporateChangeDetailScreen requestId="cc-aurora-share" returnTo="/work-queue" />);
 
     expect(screen.getByRole("heading", { level: 1, name: "公司變更申請" })).toBeTruthy();
     expect(screen.getByText("Aurora Trading Limited")).toBeTruthy();
@@ -220,6 +220,13 @@ describe("DemoCorporateChangeListScreen and detail", () => {
     expect(screen.getByText(/示範模式不能完成或取消申請/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "完成" })).toBeNull();
     expect(screen.queryByRole("button", { name: "取消申請" })).toBeNull();
+    expect(screen.getByRole("link", { name: "返回" }).getAttribute("href")).toBe("/work-queue");
+    expect(screen.getByRole("region", { name: "下一步" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "申請資料" }));
+    expect(screen.getByText("Pacific Demo Holdings Limited")).toBeTruthy();
+    expect(screen.getByText("HKD 100,000")).toBeTruthy();
+    expect(screen.getByText("印花稅")).toBeTruthy();
   });
 });
 
