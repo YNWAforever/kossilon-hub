@@ -44,9 +44,9 @@ type InboxConnection = "checking" | "unknown" | "blocked" | "simulated" | "live"
  *
  * Narrower than the demo screen by necessity rather than by omission:
  *
- * - No reply composer. `queueWhatsAppTemplateMessage` needs a template name, a
- *   category and a case id, so free text has nowhere to go. Template sends live on
- *   /whatsapp/automation, which is already wired to production.
+ * - No reply composer. Outbound messages are only sent through governed flows
+ *   (the annual-return reminder and the approved follow-up draft on
+ *   /whatsapp/automation), so free text has nowhere to go.
  * - No AI assistant panel. `AiAssistantPanel` reads the demo annual-return and
  *   client-portal stores, so it cannot appear on a production screen at all.
  * - No intent or conversation status chips. Neither has a column behind it;

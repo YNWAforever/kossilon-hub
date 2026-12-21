@@ -3,10 +3,6 @@ import { z } from "zod";
 import { assertStaffAccess } from "@/features/auth/authorization";
 import { documentScopeForStaffActor } from "@/features/documents/authorization";
 import type { AuthenticatedActor } from "@/features/auth/types";
-import {
-  assertAnnualReturnActionAllowed,
-  type AnnualReturnActorRole,
-} from "@/features/annual-return/permissions";
 import type { ProviderMode } from "@/server/provider-mode";
 import { missingWhatsAppEnvVars, WHATSAPP_LIVE_PROVIDER_ENV_KEYS } from "./config";
 import {
@@ -21,7 +17,6 @@ import {
 import type {
   InboundWhatsAppMessageRecord,
   WhatsAppRepository,
-  WhatsAppTemplateCategory,
   WhatsAppWebhookEventRecord,
   WhatsAppWebhookProcessingStatus,
 } from "./repository";
@@ -33,17 +28,6 @@ export type ProcessWhatsAppInboundWebhookRepository = Pick<
   WhatsAppRepository,
   "recordInboundMessage" | "recordWebhookEvent"
 >;
-type QueueWhatsAppTemplateMessageInput = z.infer<typeof queueWhatsAppTemplateMessageInputSchema> & {
-  actorId: string;
-};
-
-const templateCategories = [
-  "annual_return",
-  "payment",
-  "document",
-  "signature",
-  "general",
-] as const satisfies readonly WhatsAppTemplateCategory[];
 
 const jsonObjectSchema = z
   .record(z.string(), z.unknown())
@@ -87,18 +71,6 @@ export const listWhatsAppConversationMessagesInputSchema = z.object({
   contactId: z.string().guid(),
   limit: z.number().int().min(1).max(500).optional(),
   cursor: historyCursorSchema.optional(),
-});
-
-// No `actorId`: identity is derived from the request, never accepted from it.
-export const queueWhatsAppTemplateMessageInputSchema = z.object({
-  caseId: z.string().guid(),
-  toPhone: z.string().min(3),
-  toWhatsAppId: z.string().min(1).nullable().optional(),
-  contactName: z.string().min(1).nullable().optional(),
-  templateName: z.string().min(1),
-  languageCode: z.string().min(2).default("en"),
-  category: z.enum(templateCategories),
-  body: z.string().min(1),
 });
 
 export type WhatsAppDeliveryMode = "live" | "simulated" | "blocked";
@@ -256,55 +228,6 @@ export async function processWhatsAppInboundWebhookWithRepository(
 
     return buildFailedWhatsAppInboundWebhookResponse(event);
   }
-}
-
-export type QueueWhatsAppTemplateMessageDependencies = {
-  repository: Pick<
-    WhatsAppRepository,
-    "getCaseAuthorizationContext" | "queueOutboundTemplateMessage"
-  >;
-};
-
-/**
- * Messaging a client about a case is an action on that case, so it is scoped with
- * the same predicate as every other case action. The actor id is taken from the
- * resolved actor and never from the input — the previous version accepted an
- * `actorId` in the request body and had no authentication at all, so anyone could
- * send a WhatsApp message from the firm's number attributed to any staff member.
- */
-export async function queueWhatsAppTemplateMessageForActor(
-  actor: AuthenticatedActor,
-  input: Omit<QueueWhatsAppTemplateMessageInput, "actorId">,
-  dependencies: QueueWhatsAppTemplateMessageDependencies,
-) {
-  const staff = assertStaffAccess(actor);
-
-  if (!staff.userId) {
-    throw new Error("Forbidden: a staff database identity is required.");
-  }
-
-  const case_ = await dependencies.repository.getCaseAuthorizationContext(input.caseId);
-
-  if (!case_) {
-    throw new Error("Annual return case not found for WhatsApp template message.");
-  }
-
-  assertAnnualReturnActionAllowed(
-    {
-      id: staff.userId,
-      role: staff.role as AnnualReturnActorRole,
-      teamId: staff.teamId,
-      active: staff.active,
-    },
-    case_,
-    "record_reminder",
-  );
-
-  return dependencies.repository.queueOutboundTemplateMessage({
-    ...input,
-    actorId: staff.userId,
-    actorAuthUserId: staff.authUserId,
-  });
 }
 
 export type WhatsAppInboxDependencies = {
@@ -485,20 +408,3 @@ export const getWhatsAppIntegrationStatus = createServerFn({ method: "GET" })
 // the `/api/webhooks/whatsapp` branch in src/server.ts. The previous server fn
 // took `signatureValid` as a boolean from the caller and had no actor check at
 // all, so anyone could post a forged inbound message.
-
-export const queueWhatsAppTemplateMessage = createServerFn({ method: "POST" })
-  .validator(queueWhatsAppTemplateMessageInputSchema)
-  .handler(async ({ data }) =>
-    withWhatsAppInboxRepository(async (repository, actor) => {
-      const message = await queueWhatsAppTemplateMessageForActor(actor, data, { repository });
-
-      return {
-        messageId: message.id,
-        provider: message.provider,
-        direction: message.direction,
-        status: message.status,
-        companyId: message.companyId,
-        caseId: message.caseId,
-      };
-    }),
-  );
