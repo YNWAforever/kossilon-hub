@@ -166,7 +166,7 @@ function OperationsRoute() {
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="管理"
+        eyebrow="工作"
         title="系統運作"
         subtitle="所有時間均為香港時間（UTC+8）；此頁開啟時每分鐘更新。"
         actions={

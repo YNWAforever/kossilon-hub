@@ -7,7 +7,19 @@ import { DOCUMENT_CATEGORIES } from "@/features/documents/types";
 import { annualReturnQueryKeys } from "../query-keys";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
+import { formatDateTime } from "@/lib/format-date";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { InternalLink } from "@/components/internal-link";
 const categories = DOCUMENT_CATEGORIES;
+/** A staff member's name for display; the user id is never shown. */
+const staffName = (name: string | null | undefined) => name?.trim() || "未知同事";
+const when = (instant: string | null | undefined) => (instant ? formatDateTime(instant) : "未記錄");
+const RETURN_OUTCOME_LABELS: Record<string, string> = {
+  rejected: "要求補件／拒收",
+  partial: "部分回件",
+  accepted: "對方聲稱接收（待核對）",
+  unmatched: "未能匹配",
+};
 export function CaseHandoff({
   caseId,
   locked,
@@ -69,8 +81,8 @@ export function CaseHandoff({
       if (!response.ok)
         throw new Error(
           response.status === 409
-            ? "套件版本已變，請重新覆核"
-            : "套件匯出失敗，請核對權限、文件及儲存狀態",
+            ? "套件版本已變，請重新覆核。"
+            : "套件匯出失敗，請核對權限、文件及儲存狀態。",
         );
       return { body: await response.blob(), fileName: `approved-package-${h!.id}.zip` };
     },
@@ -100,7 +112,7 @@ export function CaseHandoff({
       {workflow.isPending ? (
         <p>載入交件紀錄…</p>
       ) : workflow.error ? (
-        <p role="alert">無法載入交件紀錄：{workflow.error.message}</p>
+        <p role="alert">無法載入交件紀錄：{userErrorMessage(workflow.error, "請稍後再試。")}</p>
       ) : (
         <>
           {data?.handoffs.length === 0 && data.returns.length === 0 ? (
@@ -108,7 +120,7 @@ export function CaseHandoff({
           ) : null}
           <div className="space-y-2 rounded-md border p-3">
             <p className="break-all text-xs">
-              當前 manifest SHA256：{p?.manifestSha256 ?? "未有可批准套件"}
+              當前清單 SHA256：{p?.manifestSha256 ?? "未有可批准套件"}
             </p>
             {/* The packet section lists every blocker with a link to fix it;
                 repeating the list here doubled the page. */}
@@ -127,7 +139,7 @@ export function CaseHandoff({
                 onChange={(e) => setConfirmed(e.target.checked)}
                 disabled={disabled || !p?.readyForApproval}
               />
-              已核對當前文件、付款及 manifest，批准此版本
+              已核對當前文件、付款及清單，批准此版本
             </label>
             <Button
               type="button"
@@ -160,19 +172,20 @@ export function CaseHandoff({
                 >
                   {data.handoffs.map((row) => (
                     <option key={row.id} value={row.id}>
-                      {handoffFactLabel(row.deliveryFact)} · {row.createdAt}
+                      {handoffFactLabel(row.deliveryFact)} · {when(row.createdAt)}
                     </option>
                   ))}
                 </Select>
               </label>
               <p className="text-sm">{handoffFactLabel(h?.deliveryFact ?? null)}</p>
               <p className="break-all text-xs">
-                批准 manifest：{h?.manifestSha256} · 批准人：{h?.approvedBy}
+                核准清單：{h?.manifestSha256} · 批准人：{staffName(h?.approvedByName)}
               </p>
               {h?.manualRecordedAt ? (
                 <p className="text-sm">
-                  人工操作員：{h.manualRecordedBy} · 操作時間：{h.manualOccurredAt} · 記錄時間：
-                  {h.manualRecordedAt} · 參考：{h.manualReference} · {h.manualNote}
+                  人工操作員：{staffName(h.manualRecordedByName)} · 操作時間：
+                  {when(h.manualOccurredAt)} · 記錄時間：{when(h.manualRecordedAt)} · 參考：
+                  {h.manualReference} · {h.manualNote}
                 </p>
               ) : null}
               <Button
@@ -327,10 +340,12 @@ export function CaseHandoff({
                     先在文件頁上載回件；附件會留在掃描隔離流程。核對不會自動記付款、已交件或結案。
                   </p>
                   <Button asChild variant="link" className="underline">
-                    <a href={`/documents?caseId=${caseId}`}>上載及覆核回件附件</a>
+                    <InternalLink href={`/documents?caseId=${caseId}`}>
+                      上載及覆核回件附件
+                    </InternalLink>
                   </Button>
                   <label className="block text-sm">
-                    回件指向的 manifest SHA256
+                    回件指向的清單 SHA256
                     <Input
                       required
                       pattern="[a-f0-9]{64}"
@@ -406,17 +421,18 @@ export function CaseHandoff({
                 {r.source === "manual"
                   ? "人工登記"
                   : r.source === "provider"
-                    ? "provider 紀錄"
+                    ? "交件服務商紀錄"
                     : "歷史來源未確認"}{" "}
-                · {r.outcome} · {r.reference} · {r.detail}
+                · {RETURN_OUTCOME_LABELS[r.outcome] ?? r.outcome} · {r.reference} · {r.detail}
               </p>
               <p className="break-all text-xs">
-                原套件 manifest：{data.handoffs.find((x) => x.id === r.handoffId)?.manifestSha256} ·
-                回件 manifest：{r.returnedManifestSha256 ?? "未確認"}
+                原套件清單：{data.handoffs.find((x) => x.id === r.handoffId)?.manifestSha256} ·
+                回件清單：{r.returnedManifestSha256 ?? "未確認"}
               </p>
               {r.reconciledAt ? (
                 <p className="text-sm">
-                  已人手核對：{r.reconciledAt} · {r.reconciliationNote}；拒收／部分回件仍需處理。
+                  已人手核對：{when(r.reconciledAt)} · {r.reconciliationNote}
+                  ；拒收／部分回件仍需處理。
                 </p>
               ) : (
                 <>
@@ -446,7 +462,7 @@ export function CaseHandoff({
                       })
                     }
                   >
-                    核對原 manifest 及回件證據
+                    核對原清單及回件證據
                   </Button>
                 </>
               )}
@@ -456,7 +472,8 @@ export function CaseHandoff({
       )}
       {command.error || archive.error ? (
         <p role="alert" className="text-sm text-destructive">
-          {command.error?.message ?? archive.error?.message}；請重新載入及核對，不會自動重試。
+          {userErrorMessage(command.error ?? archive.error, "操作未能完成。")}
+          請重新載入及核對，不會自動重試。
         </p>
       ) : null}
     </section>

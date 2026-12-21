@@ -84,7 +84,7 @@ export function CompanyWorkspaceShell({
   return (
     <main className="min-w-0 flex-1 space-y-5 p-4 md:p-6">
       <PageHeader
-        eyebrow="客戶工作台"
+        eyebrow="客戶"
         title={title}
         subtitle={`CR ${crNumber} · BR ${brNumber}`}
         actions={headerActions}

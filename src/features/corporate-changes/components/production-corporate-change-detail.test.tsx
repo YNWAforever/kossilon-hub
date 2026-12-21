@@ -18,6 +18,7 @@ const serverFns = vi.hoisted(() => ({
 
 vi.mock("../server-fns", () => serverFns);
 vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => () => undefined,
   Link: ({ children }: { children: ReactNode }) => <a href="/corporate-changes">{children}</a>,
 }));
 vi.mock("sonner", () => ({
@@ -171,6 +172,7 @@ describe("ProductionCorporateChangeDetail", () => {
     })) as HTMLButtonElement;
 
     fireEvent.click(cancelButton);
+    fireEvent.click(await screen.findByRole("button", { name: "確認取消申請" }));
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("未能取消此申請，請再試一次。");
@@ -232,6 +234,11 @@ describe("ProductionCorporateChangeDetail", () => {
     expect(cancelButton.disabled).toBe(false);
 
     fireEvent.click(cancelButton);
+    // One click only asks; nothing is cancelled until the dialog is confirmed.
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("取消後不能復原");
+    expect(serverFns.cancelCorporateChangeRequest).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "確認取消申請" }));
 
     await waitFor(() => {
       expect(serverFns.cancelCorporateChangeRequest).toHaveBeenCalledWith({ data: { requestId } });
@@ -259,7 +266,7 @@ describe("ProductionCorporateChangeDetail", () => {
 
     expect(screen.getByText("更改註冊辦事處地址")).toBeTruthy();
     expect(screen.getByText("已遞交公司註冊處")).toBeTruthy();
-    expect(screen.getByText("HKD 2,800")).toBeTruthy();
+    expect(screen.getByText("HK$2,800")).toBeTruthy();
     expect(screen.getByText("NR1 form")).toBeTruthy();
 
     const statusSelect = screen.getByLabelText(/nr1 form/i);

@@ -55,7 +55,7 @@ export function ProductionStaffAdmin({ actorScope }: { actorScope: string }) {
   ];
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="管理" title="用戶管理" subtitle="員工與團隊管理" />
+      <PageHeader title="管理" subtitle="用戶管理：員工與團隊" />
       <p>{staffInvitationCapability.message}</p>
       <p>只維護已核實綁定的既有身份。最後登入：沒有可靠紀錄時顯示未知。</p>
       <section aria-label="員工篩選" className="flex flex-wrap gap-3">

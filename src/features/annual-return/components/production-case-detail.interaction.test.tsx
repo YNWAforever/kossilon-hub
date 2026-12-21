@@ -55,6 +55,7 @@ vi.mock("@/features/documents/server-fns", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => () => undefined,
   Link: ({ children }: { children: ReactNode }) => <a href="/annual-returns">{children}</a>,
 }));
 
@@ -493,7 +494,7 @@ describe("ProductionAnnualReturnCaseDetail", () => {
     fireEvent.change(note, { target: { value: "Keep this draft." } });
     fireEvent.click(screen.getByRole("button", { name: "加入備註" }));
 
-    expect((await screen.findByRole("alert")).textContent).toContain("Unable to save note.");
+    expect((await screen.findByRole("alert")).textContent).toContain("未能儲存備註。");
     expect((note as HTMLTextAreaElement).value).toBe("Keep this draft.");
     expect((screen.getByRole("button", { name: "加入備註" }) as HTMLButtonElement).disabled).toBe(
       true,
@@ -572,7 +573,7 @@ it("recovers the exact case/readiness with no command replay and uses the fresh 
   serverFns.getAnnualReturnCase.mockRejectedValueOnce(new Error("Temporary case failure"));
   renderDetail("/today?view=blocked&q=Acme");
   await screen.findByRole("heading", { name: "無法載入周年申報案件" });
-  expect(screen.getByRole("link", { name: "返回工作列表" }).getAttribute("href")).toBe(
+  expect(screen.getByRole("link", { name: "返回主頁" }).getAttribute("href")).toBe(
     "/today?view=blocked&q=Acme",
   );
   const retry = screen.getByRole("button", { name: "重新載入案件資料" });

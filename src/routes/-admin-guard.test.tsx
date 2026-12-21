@@ -81,7 +81,7 @@ describe("/admin production console, gated by role", () => {
 
     const html = await renderAdmin();
 
-    expect(html).toContain("員工與團隊管理");
+    expect(html).toContain("用戶管理：員工與團隊");
     expect(html).toContain("邀請未啟用");
     expect(html).not.toContain("須具備管理員權限");
   });

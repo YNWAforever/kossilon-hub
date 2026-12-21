@@ -13,7 +13,7 @@ import {
 import { formatDate } from "@/lib/format-date";
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
@@ -39,6 +39,9 @@ import type {
 } from "../types";
 import { CHECKLIST_ITEM_STATUS_LABELS, INCORPORATION_STATUS_LABELS } from "../labels";
 import { buildIncorporationGuidance } from "../presentation";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { InternalLink } from "@/components/internal-link";
+import { returnLabel } from "@/features/workspace/return-label";
 
 const statusTone: Record<ChecklistItemStatus, StatusTone> = {
   Missing: "neutral",
@@ -55,11 +58,15 @@ function incorporationStatusTone(status: IncorporationStatus): StatusTone {
   return status === "Ready to file" ? "blue" : "yellow";
 }
 
+function UnavailableBack({ href }: { href: string }) {
+  return <InternalLink href={href}>{returnLabel(href, "返回公司註冊")}</InternalLink>;
+}
+
 function BackLink({ href }: { href: string }) {
   return (
     <div className="px-4 pt-4 md:px-6 md:pt-6">
       <Button asChild variant="outline" className="min-h-11">
-        <a href={href}>返回工作列表</a>
+        <InternalLink href={href}>{returnLabel(href, "返回工作")}</InternalLink>
       </Button>
     </div>
   );
@@ -190,22 +197,14 @@ export function ProductionIncorporationDetail({
 }) {
   const backHref = caseReturnPath(returnTo ?? "/incorporation");
   if (parseEntityId(caseId) === null) {
-    return (
-      <>
-        <BackLink href={backHref} />
-        <IncorporationNotFound />
-      </>
-    );
+    return <IncorporationNotFound backHref={backHref} />;
   }
   return <IncorporationDetail caseId={caseId} backHref={backHref} />;
 }
 
-function IncorporationNotFound() {
+function IncorporationNotFound({ backHref }: { backHref: string }) {
   return (
-    <RecordUnavailable
-      title="找不到公司註冊案件"
-      back={<Link to="/incorporation">返回公司註冊</Link>}
-    />
+    <RecordUnavailable title="找不到公司註冊案件" back={<UnavailableBack href={backHref} />} />
   );
 }
 
@@ -262,7 +261,7 @@ function IncorporationDetail({ caseId, backHref }: { caseId: string; backHref: s
       }
     },
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "未能完成案件。";
+      const message = userErrorMessage(error, "未能完成案件。");
       setCompletionError(message);
       toast.error(message);
     },
@@ -281,27 +280,19 @@ function IncorporationDetail({ caseId, backHref }: { caseId: string; backHref: s
 
   if (caseQuery.isError) {
     return (
-      <>
-        <BackLink href={backHref} />
-        <RecordUnavailable
-          title="案件無法載入"
-          message="案件資料暫時無法載入，請稍後再試。"
-          back={<Link to="/incorporation">返回公司註冊</Link>}
-          onRetry={() => void caseQuery.refetch()}
-        />
-      </>
+      <RecordUnavailable
+        title="案件無法載入"
+        message="案件資料暫時無法載入，請稍後再試。"
+        back={<UnavailableBack href={backHref} />}
+        onRetry={() => void caseQuery.refetch()}
+      />
     );
   }
 
   const incorporationCase = caseQuery.data;
 
   if (!incorporationCase) {
-    return (
-      <>
-        <BackLink href={backHref} />
-        <IncorporationNotFound />
-      </>
-    );
+    return <IncorporationNotFound backHref={backHref} />;
   }
 
   const guidance = buildIncorporationGuidance(incorporationCase);
@@ -551,7 +542,7 @@ function IncorporationDetail({ caseId, backHref }: { caseId: string; backHref: s
   return (
     <CaseWorkspaceShell
       key={caseId}
-      eyebrow="案件與客戶"
+      eyebrow="工作"
       title={incorporationCase.proposedCompanyNameEn}
       subtitle={incorporationCase.proposedCompanyNameZh ?? undefined}
       backHref={backHref}

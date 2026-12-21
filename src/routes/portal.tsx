@@ -39,6 +39,7 @@ import {
   matchesUploadFile,
   type UploadAttempt,
 } from "../features/documents/upload-resume";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 import {
   type AnnualReturnCase,
@@ -1035,7 +1036,7 @@ function ScopedDocumentPanel({
         ...current,
         [key]: {
           state: "failed",
-          message: error instanceof Error ? error.message : "上載失敗。",
+          message: userErrorMessage(error, "上載失敗。"),
         },
       }));
     } finally {
@@ -1073,7 +1074,7 @@ function ScopedDocumentPanel({
       anchor.click();
       URL.revokeObjectURL(href);
     } catch (error) {
-      onWarning(error instanceof Error ? error.message : "未能下載文件。");
+      onWarning(userErrorMessage(error, "未能下載文件。"));
     }
   }
 

@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/admin")({
   head: () => ({
     meta: [
-      { title: pageTitle("用戶管理") },
+      { title: pageTitle("管理") },
       {
         name: "description",
         content: "管理原型用戶、角色及系統設定。",
@@ -90,7 +90,7 @@ function ProductionAdminConsole() {
   if (!isCurrentUserAdmin) {
     return (
       <main className="flex-1 space-y-6 p-6">
-        <PageHeader eyebrow="管理" title="用戶管理" subtitle="限制存取" />
+        <PageHeader title="管理" subtitle="用戶管理 · 限制存取" />
         <section className="rounded-xl border border-border bg-card p-6">
           <div className="flex max-w-2xl items-start gap-4">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-status-yellow-soft">
@@ -149,7 +149,7 @@ function DemoAdminConsole() {
   if (!canAdmin) {
     return (
       <main className="flex-1 space-y-6 p-6">
-        <PageHeader eyebrow="管理" title="用戶管理" subtitle="限制存取" />
+        <PageHeader title="管理" subtitle="用戶管理 · 限制存取" />
         <section className="rounded-xl border border-border bg-card p-6">
           <div className="flex max-w-2xl items-start gap-4">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-status-yellow-soft">
@@ -175,7 +175,7 @@ function DemoAdminConsole() {
 
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="管理" title="用戶管理" subtitle="用戶、角色及系統設定" />
+      <PageHeader title="管理" subtitle="用戶、角色及系統設定" />
       <p className="text-sm text-muted-foreground">
         示範帳戶資料只供查閱，角色及啟用狀態不可修改。
       </p>
@@ -407,8 +407,8 @@ function SystemCard({
 
 function AuditPanel() {
   return (
-    <div className="overflow-hidden rounded-lg border border-border">
-      <table className="w-full text-sm">
+    <div className="overflow-x-auto rounded-lg border border-border">
+      <table className="w-full min-w-[36rem] text-sm">
         <thead className="bg-muted/50 text-left text-xs uppercase tracking-wider text-muted-foreground">
           <tr>
             <th scope="col" className="px-4 py-3 font-medium">

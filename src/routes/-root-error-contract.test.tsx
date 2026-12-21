@@ -26,12 +26,11 @@ it.each([null, "inert string error", new Error("inert Error")])(
     }>;
     render(createElement(ErrorComponent, { error, reset: vi.fn() }));
     expect(screen.getByText("發生錯誤")).toBeTruthy();
-    const message =
-      error instanceof Error
-        ? error.message
-        : typeof error === "string"
-          ? error
-          : "沒有提供錯誤訊息。";
-    expect(screen.getByText(message)).toBeTruthy();
+    // English internals are not shown as the message; they stay in 技術詳情.
+    expect(screen.getByText("頁面發生未預期的錯誤。")).toBeTruthy();
+    if (error) {
+      const raw = error instanceof Error ? error.message : error;
+      expect(document.querySelector("details pre")?.textContent).toContain(raw);
+    }
   },
 );

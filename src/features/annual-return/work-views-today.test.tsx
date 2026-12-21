@@ -169,7 +169,7 @@ describe("Today incorporation and corporate change work", () => {
     expect(screen.getAllByText("追收及核對缺少文件")).toHaveLength(2);
     expect(screen.getAllByText("期限未能判定").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/覆核人未指定/)).toHaveLength(2);
-    expect(screen.getAllByText(/2026\/10\/23.*00:30/)).toHaveLength(2);
+    expect(screen.getAllByText(/2026年10月23日 00:30/)).toHaveLength(2);
   });
   it("keeps read failures separate from zero work and offers retry", async () => {
     state.read.mockRejectedValue(new Error("unavailable"));

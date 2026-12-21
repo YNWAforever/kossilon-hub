@@ -1,4 +1,4 @@
-import type { AnnualReturnCase } from "./types";
+import type { AnnualReturnCase, PaymentStatus } from "./types";
 import { daysBetween, hasRequiredChecklistEvidence } from "./workflow";
 
 /**
@@ -23,6 +23,24 @@ export type AnnualReturnBoardMetrics = {
  */
 function isOpen(case_: AnnualReturnCase): boolean {
   return case_.currentStatus !== "Filed" && case_.currentStatus !== "Completed";
+}
+
+/**
+ * The one definition of 待付款 (payment pending), shared by this board and the
+ * dashboard SQL (case-scope.ts paymentPendingSql). The two used to disagree: the
+ * dashboard counted every case without a received payment, including
+ * "Not invoiced" (未發單) and cases with no payment row, so the same label showed
+ * two numbers. 待付款 is the label of "Payment pending", and an overdue invoice
+ * is still awaiting the client's payment; a case the firm has not billed yet is
+ * billing work, not a payment the client owes.
+ */
+export const PAYMENT_PENDING_STATUSES = [
+  "Payment pending",
+  "Overdue",
+] as const satisfies readonly PaymentStatus[];
+
+export function isPaymentPending(status: PaymentStatus | null | undefined): boolean {
+  return (PAYMENT_PENDING_STATUSES as readonly PaymentStatus[]).includes(status as PaymentStatus);
 }
 
 function isMissingRequiredEvidence(case_: AnnualReturnCase): boolean {
@@ -52,9 +70,7 @@ export function boardMetrics(
     if (daysRemaining >= 0 && daysRemaining <= 30) metrics.dueIn30 += 1;
     if (case_.riskLevel === "red" || case_.riskLevel === "orange") metrics.highRisk += 1;
     if (isMissingRequiredEvidence(case_)) metrics.missingDocuments += 1;
-    if (case_.payment?.status === "Payment pending" || case_.payment?.status === "Overdue") {
-      metrics.paymentPending += 1;
-    }
+    if (isPaymentPending(case_.payment?.status)) metrics.paymentPending += 1;
   }
 
   return metrics;

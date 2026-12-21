@@ -172,7 +172,9 @@ describe("ControllerFormDialog", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "記錄重要控制人" }));
 
-    expect(await screen.findByText("Client not found.")).toBeTruthy();
+    expect(
+      await screen.findByText("找不到相關記錄，可能已被刪除或移動。請重新載入。"),
+    ).toBeTruthy();
   });
 
   it("excludes a control basis that was checked and then unchecked", async () => {

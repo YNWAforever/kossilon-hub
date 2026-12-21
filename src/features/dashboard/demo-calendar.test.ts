@@ -16,6 +16,7 @@ it.each([
   const { getAnnualReturnCases, hongKongDaysUntil } = await import("@/lib/annual-return-store");
   const { getClientPortalSnapshot } = await import("@/lib/client-portal-store");
   const { clients } = await import("@/lib/app-data");
+  const { calculateFilingDueDate } = await import("@/features/annual-return/workflow");
   const cases = getAnnualReturnCases();
   const metrics = await demoDashboardDependencies.getAnnualReturnDashboardMetrics();
   expect(metrics).toMatchObject({
@@ -29,6 +30,9 @@ it.each([
   expect(overdue.map((c) => c.id)).toEqual(["ar-crestview"]);
   for (const item of cases) {
     expect(item.basisDate <= businessDate && item.basisDate < item.dueDate).toBe(true);
+    // A company secretary watching the demo checks this first: the statutory
+    // deadline is 42 days after the return date, not an arbitrary offset.
+    expect(item.dueDate).toBe(calculateFilingDueDate(item.basisDate));
     expect(item.timeline[0].createdAt <= instant).toBe(true);
     if (item.status === "filed") {
       expect(item.receipt!.acceptedAt <= instant).toBe(true);
@@ -36,6 +40,7 @@ it.each([
     }
   }
   for (const client of clients) {
+    expect(client.dueDate).toBe(calculateFilingDueDate(client.basisDate));
     expect(cases.find((c) => c.id === client.annualReturnCaseId)).toMatchObject({
       dueDate: client.dueDate,
       basisDate: client.basisDate,

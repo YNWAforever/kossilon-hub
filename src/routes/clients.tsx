@@ -8,6 +8,7 @@ import {
 import { DemoClientRegister } from "@/features/demo/demo-screens";
 import { ProductionClientRegister } from "@/features/clients/components/production-client-register";
 import { clientRegisterSearch } from "@/features/clients/register-view-state";
+import { InternalLink } from "@/components/internal-link";
 
 export const Route = createFileRoute("/clients")({
   head: () => ({ meta: [{ title: pageTitle("客戶") }] }),
@@ -16,9 +17,9 @@ export const Route = createFileRoute("/clients")({
   errorComponent: () => (
     <main className="space-y-4 p-6">
       <p role="alert">客戶篩選或頁位無效，請重設條件。</p>
-      <a className="underline" href="/clients">
+      <InternalLink className="underline" href="/clients">
         重設客戶篩選
-      </a>
+      </InternalLink>
     </main>
   ),
   component: ClientsRoute,

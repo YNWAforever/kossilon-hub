@@ -6,6 +6,7 @@ import type {
   CorporateChangeRequestDetail,
   CorporateChangeStatus,
 } from "./types";
+import { formatHKD } from "@/lib/format-money";
 
 const OFFICER_ACTION_LABELS = {
   appoint: "委任",
@@ -54,10 +55,10 @@ export function corporateChangeSpecificDetails(
       add("轉讓股份", `${request.sharesTransferred.toLocaleString("en-US")} 股`);
     }
     if (request.consideration !== null) {
-      add("代價", `HKD ${request.consideration.toLocaleString("en-US")}`);
+      add("代價", formatHKD(request.consideration));
     }
     if (request.stampDutyAmount !== null) {
-      add("印花稅", `HKD ${request.stampDutyAmount.toLocaleString("en-US")}`);
+      add("印花稅", formatHKD(request.stampDutyAmount));
     }
     add("承讓人", request.transfereeNewShareholderName ?? request.transfereeShareholdingId);
   }

@@ -1,5 +1,6 @@
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
 import { LoadingRows } from "@/components/ui/skeleton";
+import { userErrorMessage } from "@/lib/user-error-message";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 import { CaseFindings } from "./case-findings";
 import { CaseHandoff } from "./case-handoff";
@@ -60,6 +61,8 @@ import {
   type ChecklistStatus,
   type PaymentStatus,
 } from "../types";
+import { InternalLink } from "@/components/internal-link";
+import { returnLabel } from "@/features/workspace/return-label";
 
 type MutationError = Error | null;
 type ChecklistMutationInput = {
@@ -76,7 +79,7 @@ const paymentStatuses: PaymentStatus[] = [
 ];
 
 function errorMessage(error: MutationError): string | null {
-  return error ? error.message : null;
+  return error ? userErrorMessage(error) : null;
 }
 
 function isUuid(value: string): boolean {
@@ -124,9 +127,11 @@ export function ProductionAnnualReturnCaseDetail(props: CaseDetailProps) {
 function CaseNotFound({ returnTo }: Pick<CaseDetailProps, "returnTo">) {
   return (
     <main className="flex-1 space-y-3 p-6">
-      <PageHeader eyebrow="案件與客戶" title="找不到案件" />
+      <PageHeader eyebrow="工作" title="找不到案件" />
       <Button asChild>
-        <a href={caseReturnPath(returnTo)}>返回工作列表</a>
+        <InternalLink href={caseReturnPath(returnTo)}>
+          {returnLabel(caseReturnPath(returnTo), "返回工作")}
+        </InternalLink>
       </Button>
     </main>
   );
@@ -404,7 +409,7 @@ function CaseDetail({
   if (caseRecovery !== "none")
     return (
       <main className="flex-1 space-y-3 p-6">
-        <PageHeader eyebrow="案件與客戶" title="案件操作結果待核實" />
+        <PageHeader eyebrow="工作" title="案件操作結果待核實" />
         <p role="alert">案件或清單操作結果未確認。請先重新核對案件及就緒資料，避免重複操作。</p>
         {caseRecovery === "failed" ? (
           <p role="status">尚未核實案件結果。請稍後重新核對；沒有重試寫入。</p>
@@ -417,7 +422,9 @@ function CaseDetail({
           重新核對案件結果
         </Button>
         <Button asChild>
-          <a href={caseReturnPath(returnTo)}>返回工作列表</a>
+          <InternalLink href={caseReturnPath(returnTo)}>
+            {returnLabel(caseReturnPath(returnTo), "返回工作")}
+          </InternalLink>
         </Button>
       </main>
     );
@@ -429,9 +436,9 @@ function CaseDetail({
   if (caseQuery.isError) {
     return (
       <main className="flex-1 space-y-3 p-6">
-        <PageHeader eyebrow="案件與客戶" title="無法載入周年申報案件" />
+        <PageHeader eyebrow="工作" title="無法載入周年申報案件" />
         <p role="alert" className="text-sm text-destructive">
-          {caseQuery.error.message}
+          {userErrorMessage(caseQuery.error, "未能載入此案件，請稍後再試。")}
         </p>
         <Button
           type="button"
@@ -442,7 +449,9 @@ function CaseDetail({
           重新載入案件資料
         </Button>
         <Button asChild>
-          <a href={caseReturnPath(returnTo)}>返回工作列表</a>
+          <InternalLink href={caseReturnPath(returnTo)}>
+            {returnLabel(caseReturnPath(returnTo), "返回工作")}
+          </InternalLink>
         </Button>
       </main>
     );
@@ -612,7 +621,7 @@ function CaseDetail({
                   {blocker.message}
                   {blocker.action !== `/annual-returns/${caseItem.id}` ? (
                     <Button asChild variant="link" className="ml-2 underline">
-                      <a href={blocker.action}>開啟文件</a>
+                      <InternalLink href={blocker.action}>開啟文件</InternalLink>
                     </Button>
                   ) : null}
                 </li>
@@ -752,7 +761,7 @@ function CaseDetail({
                   {blocker.message}
                   {blocker.action !== `/annual-returns/${caseItem.id}` ? (
                     <Button asChild variant="link" className="ml-2 underline">
-                      <a href={blocker.action}>處理</a>
+                      <InternalLink href={blocker.action}>處理</InternalLink>
                     </Button>
                   ) : null}
                 </li>
@@ -951,7 +960,7 @@ function CaseDetail({
             {blocker.message}
             {blocker.action !== `/annual-returns/${caseItem.id}` ? (
               <Button asChild variant="link" className="ml-2 underline">
-                <a href={blocker.action}>處理</a>
+                <InternalLink href={blocker.action}>處理</InternalLink>
               </Button>
             ) : null}
           </li>
@@ -1060,7 +1069,7 @@ function CaseDetail({
       </Button>
       {noteBlocked ? (
         <div role="alert" className="mt-2 space-y-2 text-sm text-destructive">
-          <p>{noteMutation.error?.message}</p>
+          <p>{userErrorMessage(noteMutation.error, "未能儲存備註。")}</p>
           <p>備註儲存結果未能核實。草稿已保留，請先核對已儲存備註；沒有自動重試寫入。</p>
           <Button
             type="button"
@@ -1104,7 +1113,7 @@ function CaseDetail({
           <LoadingRows label="正在載入備註…" rows={2} className="p-0" />
         ) : notesQuery.isError ? (
           <div role="alert" className="space-y-2 text-sm text-destructive">
-            <p>{notesQuery.error.message}</p>
+            <p>{userErrorMessage(notesQuery.error, "未能載入備註。")}</p>
             <Button
               type="button"
               className="min-h-11"
@@ -1137,7 +1146,7 @@ function CaseDetail({
         <LoadingRows label="正在載入記錄…" rows={3} className="mt-3 p-0" />
       ) : historyQuery.isError ? (
         <div role="alert" className="mt-3 space-y-2 text-sm text-destructive">
-          <p>{historyQuery.error.message}</p>
+          <p>{userErrorMessage(historyQuery.error, "未能載入記錄。")}</p>
           <Button
             type="button"
             className="min-h-11"
@@ -1182,7 +1191,7 @@ function CaseDetail({
         <p className="mt-2 text-sm text-muted-foreground">正在載入送達證據…</p>
       ) : reminderEvidenceQuery.isError ? (
         <p role="alert" className="mt-2 text-sm text-destructive">
-          {reminderEvidenceQuery.error.message}
+          {userErrorMessage(reminderEvidenceQuery.error, "未能載入送達證據。")}
         </p>
       ) : (
         <div className="mt-2">
@@ -1249,7 +1258,7 @@ function CaseDetail({
   return (
     <CaseWorkspaceShell
       key={caseId}
-      eyebrow="案件與客戶"
+      eyebrow="工作"
       title={caseItem.companyName}
       subtitle={`申報年度 ${caseItem.returnYear}`}
       backHref={caseReturnPath(returnTo)}

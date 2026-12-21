@@ -201,7 +201,7 @@ function ImportsWorkspace({
   if (!allowed)
     return (
       <main className="flex-1 p-6">
-        <PageHeader eyebrow="案件與客戶" title="月表匯入" />
+        <PageHeader eyebrow="工作" title="月表匯入" />
         <p>只有已核實的在職管理員可以覆核跨公司月表。</p>
       </main>
     );
@@ -210,7 +210,7 @@ function ImportsWorkspace({
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="案件與客戶"
+        eyebrow="工作"
         title="月表匯入"
         subtitle="匯入 NAR Monthly Working 月表，逐行覆核後才套用。"
       />

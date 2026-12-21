@@ -1,5 +1,6 @@
 import type postgres from "postgres";
 import type { SqlClient } from "@/server/db/client";
+import { PAYMENT_PENDING_STATUSES } from "./board-metrics";
 import type { CaseFilters } from "./repository";
 
 type Query = SqlClient | postgres.TransactionSql;
@@ -12,7 +13,13 @@ export function activeCaseSql(sql: Query) {
   return sql`arc.current_status not in ('Filed','Completed')`;
 }
 
+/** 待付款, with the same statuses as the board (board-metrics.ts). */
+export function paymentPendingSql(sql: Query) {
+  return sql`exists(select 1 from payments p where p.case_id=arc.id and p.status = any(${[...PAYMENT_PENDING_STATUSES]}::text[]))`;
+}
+
 /** Same inputs and threshold order as workflow.riskForCase; observed, never stored risk. */
+
 export function caseRiskSql(sql: Query, today: string) {
   const missing = sql`exists(select 1 from annual_return_checklist_items i where i.case_id=arc.id and ${outstandingChecklistSql(sql)})`;
   const paymentIncomplete = sql`not exists(select 1 from payments p where p.case_id=arc.id and p.status='Payment received')`;
@@ -95,7 +102,7 @@ export async function countScopedCases(
       count(*) filter(where ${activeCaseSql(sql)} and arc.filing_due_date>=${today}::date and arc.filing_due_date<=${today}::date+7)::int due_in_7,
       count(*) filter(where ${activeCaseSql(sql)} and arc.filing_due_date>=${today}::date and arc.filing_due_date<=${today}::date+30)::int due_in_30,
       count(*) filter(where ${activeCaseSql(sql)} and ${caseRiskSql(sql, today)} in ('red','orange'))::int high_risk,
-      count(*) filter(where ${activeCaseSql(sql)} and not exists(select 1 from payments p where p.case_id=arc.id and p.status='Payment received'))::int payment_pending
+      count(*) filter(where ${activeCaseSql(sql)} and ${paymentPendingSql(sql)})::int payment_pending
     from annual_return_cases arc join companies c on c.id=arc.company_id
     where ${caseScopeSql(sql, filters, today)}`;
   if (!row) throw new Error("Operational metrics unavailable.");

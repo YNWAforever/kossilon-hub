@@ -103,7 +103,7 @@ describe("corporate change guidance", () => {
     expect(corporateChangeSpecificDetails(transfer)).toEqual(
       expect.arrayContaining([
         { label: "轉讓股份", value: "1,000 股" },
-        { label: "代價", value: "HKD 100,000" },
+        { label: "代價", value: "HK$100,000" },
         { label: "承讓人", value: "New Holder Limited" },
       ]),
     );

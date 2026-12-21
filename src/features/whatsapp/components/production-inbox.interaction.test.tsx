@@ -166,7 +166,7 @@ describe("production WhatsApp inbox", () => {
 
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
-      expect.stringContaining("status boom"),
+      expect.stringContaining("無法載入 WhatsApp 收件箱。"),
     );
   });
 

@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { resolveClientInspectionRequest } from "@/features/clients/server-fns";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 type Props = {
   open: boolean;
@@ -52,7 +53,7 @@ export function ResolveInspectionRequestDialog({
       onSaved();
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "未能處理查閱要求。");
+      setError(userErrorMessage(caught, "未能處理查閱要求。"));
     } finally {
       setSaving(false);
     }

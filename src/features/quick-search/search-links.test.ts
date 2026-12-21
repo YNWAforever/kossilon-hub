@@ -49,9 +49,16 @@ describe("quick search links", () => {
         dataMode: "demo",
       }),
     ).toBe("/clients/c-crestview?returnTo=%2Ftoday%3Fview%3DchaseToday");
+    // Search from 文件 keeps 文件 as the Back target (it used to be dropped).
     expect(
       buildQuickSearchHref("company", productionClientId, {
         currentHref: "/documents?q=proof",
+        dataMode: "production",
+      }),
+    ).toBe(`/clients/${productionClientId}?returnTo=%2Fdocuments%3Fq%3Dproof`);
+    expect(
+      buildQuickSearchHref("company", productionClientId, {
+        currentHref: "/settings",
         dataMode: "production",
       }),
     ).toBe(`/clients/${productionClientId}`);

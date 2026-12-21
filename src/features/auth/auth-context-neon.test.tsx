@@ -98,7 +98,8 @@ describe("Neon Auth context magic-link login", () => {
     await waitFor(() => expect(createNeonAuthClient).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Request magic link" }));
 
-    expect(await screen.findByText("Email address is not allowed.")).toBeTruthy();
+    // better-auth's English message is not shown; the screen says what failed.
+    expect(await screen.findByText("未能傳送登入連結。")).toBeTruthy();
     expect(screen.queryByText("Internal response details")).toBeNull();
   });
 });
@@ -173,7 +174,7 @@ describe("Neon Auth context Google login", () => {
     await waitFor(() => expect(createNeonAuthClient).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
 
-    expect(await screen.findByText("Google sign-in is not configured.")).toBeTruthy();
+    expect(await screen.findByText("未能完成 Google 登入。")).toBeTruthy();
   });
 });
 

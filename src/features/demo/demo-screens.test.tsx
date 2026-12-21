@@ -32,7 +32,7 @@ afterEach(cleanup);
 describe("DemoTodayScreen and DemoClientDetail", () => {
   it("shows the simplified four-group action home with paused reminders and workspace links", () => {
     render(<DemoTodayScreen />);
-    expect(screen.getByRole("heading", { level: 1, name: "今日工作" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "主頁" })).toBeTruthy();
     expect(screen.getByText(/所有提醒保持暫停/)).toBeTruthy();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "今天需要你",
@@ -69,7 +69,7 @@ describe("DemoTodayScreen and DemoClientDetail", () => {
       "歷史",
     ]);
     expect(screen.getByText("Samuel Cheng · +852 9555 1122")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "返回今日工作" }).getAttribute("href")).toBe(returnTo);
+    expect(screen.getByRole("link", { name: "返回主頁" }).getAttribute("href")).toBe(returnTo);
 
     fireEvent.click(screen.getByRole("tab", { name: "文件" }));
     expect(screen.getByText("Signed NAR1")).toBeTruthy();
@@ -89,7 +89,7 @@ describe("DemoWorkQueueScreen", () => {
   it("starts on my work, then filters the team queue by search, SLA and priority with case links", () => {
     render(<DemoWorkQueueScreen />);
 
-    expect(screen.getByRole("heading", { level: 1, name: "工作隊列" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "工作" })).toBeTruthy();
     expect(screen.getByText(/以下是示範工作隊列/)).toBeTruthy();
     expect(screen.getByText("Crestview Logistics Limited")).toBeTruthy();
     expect(screen.queryByText("Aurora Trading Limited")).toBeNull();
@@ -248,19 +248,19 @@ describe("DemoCorporateChangeListScreen and detail", () => {
     expect(screen.getByRole("heading", { level: 1, name: "公司變更申請" })).toBeTruthy();
     expect(screen.getByText("Aurora Trading Limited")).toBeTruthy();
     expect(screen.getAllByText("股份轉讓").length).toBeGreaterThan(0);
-    expect(screen.getByText("HKD 4,500")).toBeTruthy();
+    expect(screen.getByText("HK$4,500")).toBeTruthy();
     expect(screen.getByText("可遞交")).toBeTruthy();
     expect(screen.getByText("1,000 股")).toBeTruthy();
     expect(screen.getByText(/轉讓文書/)).toBeTruthy();
     expect(screen.getByText(/示範模式不能完成或取消申請/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "完成" })).toBeNull();
     expect(screen.queryByRole("button", { name: "取消申請" })).toBeNull();
-    expect(screen.getByRole("link", { name: "返回" }).getAttribute("href")).toBe("/work-queue");
+    expect(screen.getByRole("link", { name: "返回工作" }).getAttribute("href")).toBe("/work-queue");
     expect(screen.getByRole("region", { name: "下一步" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "申請資料" }));
     expect(screen.getByText("Pacific Demo Holdings Limited")).toBeTruthy();
-    expect(screen.getByText("HKD 100,000")).toBeTruthy();
+    expect(screen.getByText("HK$100,000")).toBeTruthy();
     expect(screen.getByText("印花稅")).toBeTruthy();
   });
 });

@@ -1,0 +1,118 @@
+// Turns a caught error into text a Hong Kong user can act on.
+//
+// Server functions throw English `Error`s, and several are matched in code
+// (`Forbidden:` / `Unauthorized:` prefixes, the work-queue stale-assignment
+// checks), so the server text stays as it is. Screens used to print
+// `error.message` straight into the page, which put sentences such as
+// "Payment must be marked as received." in front of users who read 繁中.
+// Render sites call this instead: known messages map to 繁中, messages that are
+// already Chinese pass through, and anything else falls back to a generic line
+// rather than leaking internal wording.
+
+const CJK = /[\u3400-\u9fff]/;
+
+/** Whole sentences the server throws that a user can do something about. */
+const KNOWN_SENTENCES: ReadonlyArray<
+  readonly [RegExp, string | ((match: RegExpMatchArray) => string)]
+> = [
+  // Annual-return completion blockers (workflow.ts completionBlockers and the
+  // locked-case re-check in repository.ts).
+  [/^Payment must be marked as received\.?$/, "必須先將付款標記為已收款。"],
+  [/^Verified payment proof document is required\.?$/, "必須先有已核對的付款證明文件。"],
+  [/^Filing reference is required\.?$/, "必須先填寫遞交編號。"],
+  [/^Filing confirmation document is required\.?$/, "必須先上載遞交確認文件。"],
+  [/^Verified filing confirmation document is required\.?$/, "必須先有已核對的遞交確認文件。"],
+  [
+    /^(\d+) required checklist items? (?:is|are) not verified\.?$/,
+    (match) => `尚有 ${match[1]} 項必要清單項目未核對。`,
+  ],
+  [/^Cannot move from .+ to .+\.$/, "案件狀態已改變，未能直接轉到所選狀態。請重新載入後再試。"],
+  // Concurrency and staleness.
+  [/^Work item assignment is stale\.?$/, "工作項目的分配已被更新，請重新載入。"],
+  [/^Selected assignee is no longer eligible\..*$/, "所選同事已不符合資格，請重新整理建議名單。"],
+  [
+    /^Selected assignee is not eligible for this work item\.?$/,
+    "所選同事不符合處理此工作項目的資格。",
+  ],
+  [/^Scorecard changed; reload before saving\.?$/, "資料已被其他人更新，請重新載入後再儲存。"],
+  [/^Recovery source changed; preview again\.?$/, "來源資料已改變，請重新預覽。"],
+  // Outbound channels (notification dispatch).
+  [/^Email channel is not configured\.?$/, "尚未設定電郵發送渠道。"],
+  [/^WhatsApp channel is not configured\.?$/, "尚未設定 WhatsApp 發送渠道。"],
+  // Billing.
+  [/^Invoice is void\.?$/, "此發票已作廢。"],
+  [/^Payment exceeds available invoice balance\.?$/, "付款金額超過發票尚欠餘額。"],
+  // Uploads.
+  [/^Upload intent expired\.?$/, "上載已逾時，請重新選擇檔案。"],
+  [/^Upload is missing chunks; resend the file\.?$/, "上載未完整，請重新上載檔案。"],
+  [/^Uploaded size does not match intent\.?$/, "上載的檔案大小不符，請重新上載。"],
+  [/^Workbook too large\.?$/, "工作簿太大，未能匯入。"],
+  [/^The uploaded workbook is empty\.?$/, "上載的工作簿沒有內容。"],
+  [/^Operating profile does not allow document uploads\.?$/, "目前的營運設定不容許上載文件。"],
+  // Missing records: the record was deleted, moved or never existed.
+  [/^.+ not found\b.*$/i, "找不到相關記錄，可能已被刪除或移動。請重新載入。"],
+];
+
+const NETWORK_FAILURE =
+  /^(Failed to fetch|NetworkError|Load failed|network down|connection (?:reset|lost|terminated)|timeout)/i;
+
+function translateSentence(sentence: string): string | null {
+  for (const [pattern, replacement] of KNOWN_SENTENCES) {
+    const match = sentence.match(pattern);
+    if (match) return typeof replacement === "string" ? replacement : replacement(match);
+  }
+  return null;
+}
+
+function rawMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && "message" in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return "";
+}
+
+function statusOf(error: unknown): number | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const failure = error as { status?: unknown; statusCode?: unknown };
+  const status = failure.status ?? failure.statusCode;
+  return typeof status === "number" ? status : undefined;
+}
+
+export const GENERIC_ERROR_MESSAGE = "操作未能完成，請稍後再試。如問題持續，請聯絡管理員。";
+
+/**
+ * The 繁中 text to show for a caught error.
+ *
+ * `fallback` replaces the generic line when the screen can say what failed
+ * (e.g. 「未能儲存聯絡人。」).
+ */
+export function userErrorMessage(error: unknown, fallback: string = GENERIC_ERROR_MESSAGE): string {
+  const message = rawMessage(error).trim();
+  const status = statusOf(error);
+
+  if (status === 401 || message.startsWith("Unauthorized")) {
+    return "登入狀態已失效，請重新登入。";
+  }
+  if (status === 403 || message.startsWith("Forbidden")) {
+    return "你沒有權限進行此操作。如有需要，請聯絡管理員。";
+  }
+  if (!message) return fallback;
+  if (CJK.test(message)) return message;
+  if (NETWORK_FAILURE.test(message)) return "網絡連線中斷，請檢查連線後再試。";
+
+  // Blocker lists arrive joined into one string ("A. B. C."); translate each
+  // sentence, and only use the translation when every sentence is known.
+  const sentences =
+    message
+      .match(/[^.]+(?:\.|$)/g)
+      ?.map((part) => part.trim())
+      .filter(Boolean) ?? [];
+  const translated = sentences.map(translateSentence);
+  if (translated.length > 0 && translated.every((text): text is string => text !== null)) {
+    return [...new Set(translated)].join("");
+  }
+
+  return fallback;
+}

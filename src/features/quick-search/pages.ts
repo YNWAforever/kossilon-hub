@@ -10,7 +10,7 @@ type PageDetail = {
 
 const PAGE_DETAILS: Record<string, PageDetail> = {
   "/today": {
-    title: "今日工作",
+    title: "主頁",
     description: "先處理今天需要你的事，查看等待客戶及可準備交件的工作。",
     keywords: "主頁 首頁 today home 待辦 工作 今日",
   },
@@ -20,14 +20,14 @@ const PAGE_DETAILS: Record<string, PageDetail> = {
     keywords: "客戶 公司 名冊 clients companies register",
   },
   "/work-queue": {
-    title: "工作隊列",
-    description: "分配及跟進團隊工作、SLA 及升級事項。",
-    keywords: "工作 隊列 分配 SLA work queue",
+    title: "工作",
+    description: "工作隊列：分配及跟進團隊工作、SLA 及升級事項。",
+    keywords: "工作 工作隊列 隊列 分配 SLA work queue",
   },
   "/admin": {
-    title: "用戶管理",
-    description: "管理工作空間用戶、角色及權限。",
-    keywords: "管理 用戶 角色 權限 admin users",
+    title: "管理",
+    description: "用戶管理：管理工作空間用戶、角色及權限。",
+    keywords: "管理 用戶管理 用戶 角色 權限 admin users",
   },
   "/dashboard": {
     title: "總覽",

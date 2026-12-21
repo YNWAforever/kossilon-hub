@@ -13,6 +13,7 @@ import {
   mapWhatsAppMessage,
   intakeWhatsAppMedia,
 } from "../intake-server-fns";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 export function MessageIntake({
   messageId,
@@ -105,7 +106,7 @@ export function MessageIntake({
           </p>
           {error ? (
             <p role="alert" className="text-destructive">
-              {error instanceof Error ? error.message : "未能完成收件，請重新載入並覆核訊息。"}
+              {userErrorMessage(error, "未能完成收件，請重新載入並覆核訊息。")}
             </p>
           ) : null}
           {preview.isPending ? <p>訊息預覽載入中…</p> : null}

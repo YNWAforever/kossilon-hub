@@ -18,11 +18,40 @@ user-facing string now follows the rules below.
 - **Do not translate code contracts**: error prefixes `Forbidden:` / `Unauthorized:`,
   enum values, query keys, URL paths, test ids, log lines, server-function error text
   that is matched in code.
-- **Eyebrows name the sidebar group** the screen belongs to (`PageHeader` documents
-  this): 今日工作 · 案件與客戶 · 文件與付款 · 通訊 · 管理. The client portal uses 客戶入口.
-- **Page titles match the sidebar label** exactly (總覽, 工作隊列, 周年申報, 客戶, 公司註冊,
-  公司變更, 月表匯入, 文件, 付款, 客戶入口, WhatsApp 收件箱, WhatsApp 追件, 用戶管理,
-  系統運作, 設定).
+- Dates use `formatDate` / `formatDateTime` / `formatDueDate` from `src/lib/format-date.ts`;
+  money uses `formatHKD` from `src/lib/format-money.ts` (`HK$1,000`, never `HKD 1,000`).
+- Errors shown to a user go through `userErrorMessage()` (`src/lib/user-error-message.ts`),
+  never `error.message`: server errors are English and some are matched in code.
+- Destructive or hard-to-reverse actions ask first with `ConfirmAction`
+  (`src/components/confirm-action.tsx`), naming the record and saying whether it can be undone.
+
+## Structure (information architecture)
+
+The staff sidebar (`src/components/navigation.ts`) has four primary sections and a
+collapsible tool list:
+
+| Sidebar item | Route         | Page title | Notes                                                |
+| ------------ | ------------- | ---------- | ---------------------------------------------------- |
+| 主頁         | `/today`      | 主頁       | What needs the signed-in user today                  |
+| 客戶         | `/clients`    | 客戶       | Client register and client workspaces                |
+| 工作         | `/work-queue` | 工作       | Team work queue (subtitle names it 工作隊列)         |
+| 管理         | `/admin`      | 管理       | Admin only; Staff and Managers see 文件 here instead |
+
+The second group is headed 管理工具 for Admins and 更多工作 for everyone else. It lists
+總覽, 周年申報, 公司註冊, 公司變更, 月表匯入, 文件, 付款, 客戶入口, WhatsApp 收件箱,
+WhatsApp 追件, 試行控制中心, 系統運作 and 設定, filtered by role. The client portal
+sidebar is 客戶 → 文件 · 客戶入口.
+
+- **Page titles match the sidebar label** exactly, in the browser tab (`pageTitle()`) and
+  the `<h1>`. `src/routes/-page-title.convention.test.ts` checks every sidebar item.
+- **Eyebrows name the primary section** a screen sits under: 客戶 for client records,
+  工作 for cases, documents, payments, WhatsApp and the other work tools, 管理 for
+  admin-only configuration (設定, 試行控制中心). The client portal uses 客戶入口. The
+  section pages themselves (主頁, 客戶, 工作, 管理) have no eyebrow, since it would repeat
+  the title. `src/components/page-header.convention.test.ts` rejects any other eyebrow.
+- **Back links say where they go** (返回主頁, 返回客戶, 返回工作, 返回文件…), derived from
+  the `returnTo` path, not a fixed 「返回工作列表」.
+
 - Dates use `formatDate` / `formatDueDate` from `src/lib/format-date.ts`.
 
 ## Glossary

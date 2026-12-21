@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 import { Button } from "@/components/ui/button";
 import { dispatchDueNotifications } from "@/features/notifications/runtime-dispatch";
@@ -79,7 +80,7 @@ function DispatchPanel() {
 
         {dispatch.isError ? (
           <p role="alert" className="text-status-red-text">
-            派送失敗：{dispatch.error instanceof Error ? dispatch.error.message : "未知錯誤"}
+            派送失敗：{userErrorMessage(dispatch.error, "未知錯誤")}
           </p>
         ) : null}
 

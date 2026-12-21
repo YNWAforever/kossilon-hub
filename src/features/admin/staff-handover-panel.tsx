@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { userErrorMessage } from "@/lib/user-error-message";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
@@ -44,8 +45,7 @@ function Entry({ entry }: { entry: HandoverEntry }) {
     );
   return <span>{label}</span>;
 }
-const failure = (e: unknown, fallback: string) =>
-  e instanceof Error && /^[\u3400-\u9fff]/.test(e.message) ? e.message : fallback;
+const failure = (e: unknown, fallback: string) => userErrorMessage(e, fallback);
 export function StaffHandoverPanel({
   member,
   actorScope,

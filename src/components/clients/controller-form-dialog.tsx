@@ -19,6 +19,8 @@ import type {
   SignificantController,
 } from "@/features/clients/types";
 import { CONTROL_BASIS_LABELS, IDENTIFICATION_TYPE_LABELS } from "@/features/clients/labels";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 
 type Props = {
   open: boolean;
@@ -33,28 +35,8 @@ const DUE_DATE_ERROR = "登記冊更新到期日不可早於登記日期。";
 const CONTROL_BASIS_ERROR = "請選擇最少一項控制條件。";
 const labelClass = "text-[10px] uppercase tracking-wider text-muted-foreground";
 
-const HONG_KONG_TIME_ZONE = "Asia/Hong_Kong";
-
-function datePart(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
-  const part = parts.find((candidate) => candidate.type === type);
-
-  if (!part) {
-    throw new Error(`Unable to derive ${type} from Hong Kong business date.`);
-  }
-
-  return part.value;
-}
-
-function today(): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: HONG_KONG_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-
-  return `${datePart(parts, "year")}-${datePart(parts, "month")}-${datePart(parts, "day")}`;
-}
+/** The Hong Kong business date, as the default for a new record. */
+const today = () => hongKongBusinessDate();
 
 const CONTROL_BASIS_OPTIONS: { value: ControlBasis; label: string }[] = (
   [
@@ -151,7 +133,7 @@ export function ControllerFormDialog({
       onSaved();
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "未能儲存重要控制人。");
+      setError(userErrorMessage(caught, "未能儲存重要控制人。"));
     } finally {
       setSaving(false);
     }

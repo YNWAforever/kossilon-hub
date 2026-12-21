@@ -14,6 +14,7 @@ vi.mock("../handoff-server-fns", () => ({
   runHandoffCommand: mocks.command,
   exportApprovedHandoff: mocks.export,
 }));
+vi.mock("../server-fns", () => ({ listAssignableStaff: vi.fn(async () => []) }));
 vi.mock("@/features/documents/server-fns", () => ({
   listDocumentPage: async (input: unknown) => ({
     documents: await mocks.documents(input),
@@ -152,5 +153,81 @@ describe("approval blockers", () => {
       "#case-blockers",
     );
     expect(screen.queryByText("CDD 尚欠可用文件。")).toBeNull();
+  });
+});
+
+describe("handoff record display", () => {
+  const approver = "33333333-3333-4333-8333-333333333333";
+  const operator = "44444444-4444-4444-8444-444444444444";
+  const renderPanel = () =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CaseHandoff caseId="11111111-1111-4111-8111-111111111111" locked={false} />
+      </QueryClientProvider>,
+    );
+
+  it("shows staff names and Hong Kong times, never user ids or ISO stamps", async () => {
+    mocks.get.mockResolvedValue({
+      preview: {
+        readyForApproval: true,
+        sourceVersion: "v1",
+        manifestSha256: "a".repeat(64),
+        blockers: [],
+      },
+      handoffs: [
+        {
+          id: "22222222-2222-4222-8222-222222222222",
+          manifestSha256: "a".repeat(64),
+          status: "transmitted",
+          deliveryFact: "manual_recorded",
+          approvedBy: approver,
+          approvedByName: "陳大文",
+          createdAt: "2026-10-02T03:45:05.000Z",
+          exportedAt: "2026-10-02T03:45:10.000Z",
+          manualRecordedAt: "2026-10-02T04:00:00.000Z",
+          manualRecordedBy: operator,
+          manualRecordedByName: null,
+          manualOccurredAt: "2026-10-02T03:50:00.000Z",
+          manualReference: "REF-1",
+          manualNote: "已上載",
+        },
+      ],
+      returns: [
+        {
+          id: "55555555-5555-4555-8555-555555555555",
+          handoffId: "22222222-2222-4222-8222-222222222222",
+          outcome: "rejected",
+          source: "manual",
+          returnedManifestSha256: null,
+          reference: "R-1",
+          detail: "補件",
+          reconciledAt: "2026-10-03T01:00:00.000Z",
+          reconciliationNote: "已核對",
+          receivedAt: "2026-10-03T00:00:00.000Z",
+        },
+      ],
+      connectorConfigured: false,
+    });
+    mocks.documents.mockResolvedValue([]);
+    const { container } = renderPanel();
+
+    expect(await screen.findByText(/批准人：陳大文/)).toBeTruthy();
+    expect(screen.getByText(/核准清單：/)).toBeTruthy();
+    expect(screen.getByText(/人工操作員：未知同事/)).toBeTruthy();
+    expect(screen.getByText(/操作時間：2026年10月2日 11:50/)).toBeTruthy();
+    expect(screen.getByText(/已人手核對：2026年10月3日 09:00/)).toBeTruthy();
+    const text = container.textContent ?? "";
+    expect(text).not.toContain(approver);
+    expect(text).not.toContain(operator);
+    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+    expect(text).not.toContain("批准 manifest");
+  });
+
+  it("shows a Chinese message when the record cannot load", async () => {
+    mocks.get.mockRejectedValue(new Error("Annual return case not found."));
+    renderPanel();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("無法載入交件紀錄");
+    expect(alert.textContent).not.toContain("not found");
   });
 });

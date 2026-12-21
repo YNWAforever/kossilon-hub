@@ -28,6 +28,7 @@ import {
 import type { AuthenticatedActor, VerifiedAuthUser } from "./types";
 import type { QueryClient } from "@tanstack/react-query";
 import { ensureActorQueryScope } from "./query-scope";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 type AuthActionResult = { ok: true; message?: string } | { ok: false; error: string };
 type AuthIssue = { kind: "unauthenticated" | "unauthorized" | "service"; message: string };
@@ -371,7 +372,14 @@ function NeonAuthProvider({
       if (version !== sessionVersion.current)
         return { ok: false, error: "登入狀態已更新，請重試。" };
       if (result.error) {
-        return { ok: false, error: result.error.message ?? "登入失敗。" };
+        // better-auth's messages are English ("Invalid email or password").
+        return {
+          ok: false,
+          error:
+            result.error.status === 401
+              ? "電郵或密碼不正確。"
+              : userErrorMessage(result.error, "登入失敗，請稍後再試。"),
+        };
       }
 
       // Only a new, explicit successful sign-in may clear confirmed sign-out.
@@ -392,7 +400,7 @@ function NeonAuthProvider({
       });
 
       if (result.error) {
-        return { ok: false, error: result.error.message ?? "未能傳送登入連結。" };
+        return { ok: false, error: userErrorMessage(result.error, "未能傳送登入連結。") };
       }
 
       return { ok: true, message: "請查看電郵中的登入連結。" };
@@ -410,7 +418,7 @@ function NeonAuthProvider({
       });
 
       if (result.error) {
-        return { ok: false, error: result.error.message ?? "未能完成 Google 登入。" };
+        return { ok: false, error: userErrorMessage(result.error, "未能完成 Google 登入。") };
       }
 
       // better-auth's default redirectPlugin has already started navigating the

@@ -81,7 +81,7 @@ export function ProductionPaymentReview({
   };
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="文件與付款" title="付款" />
+      <PageHeader eyebrow="工作" title="付款" />
       <p>
         先預覽當前憑證，記錄文件所示金額及日期，再批准入賬或退回。批准部分款只更新已核對金額，餘額未清仍待付款。
       </p>

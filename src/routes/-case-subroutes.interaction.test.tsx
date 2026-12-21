@@ -143,9 +143,11 @@ for (const [path, list, get, title, missing, field] of [
 ] as const)
   describe(`UC160 ${path} real router`, () => {
     const url = `${path}?q=QA&sort=company&cursor=QA-page3`;
+    // Back names the list it returns to.
+    const backLabel = path === "/incorporation" ? "返回公司註冊" : "返回公司變更";
     const detailUrl = `${path}/${routeCaseIds[0]}`;
-    const marker = path === "/incorporation" ? "QA Office 1" : "HKD 1,601";
-    const secondMarker = path === "/incorporation" ? "QA Office 2" : "HKD 1,602";
+    const marker = path === "/incorporation" ? "QA Office 1" : "HK$1,601";
+    const secondMarker = path === "/incorporation" ? "QA Office 2" : "HK$1,602";
     async function expectDetail() {
       await screen.findByRole("heading", { name: title });
       await screen.findByText(marker);
@@ -162,7 +164,7 @@ for (const [path, list, get, title, missing, field] of [
       await expectDetail();
       expect(router.state.location.pathname).toBe(detailUrl);
       expect(router.state.location.search.returnTo).toBe(url);
-      expect(screen.getByRole("link", { name: "返回工作列表" }).getAttribute("href")).toBe(url);
+      expect(screen.getByRole("link", { name: backLabel }).getAttribute("href")).toBe(url);
       await act(async () => {
         router.history.back();
       });
@@ -260,13 +262,13 @@ for (const [path, list, get, title, missing, field] of [
         );
       });
       expect(router.state.location.pathname).toBe(path);
-      expect(screen.queryByRole("link", { name: "返回工作列表" })).toBeNull();
+      expect(screen.queryByRole("link", { name: backLabel })).toBeNull();
       expect(screen.getByRole("form", { name: "案件篩選" })).toBeTruthy();
     });
     it("keeps an unsafe returnTo inside the allowed work list", async () => {
       await view(`${detailUrl}?returnTo=${encodeURIComponent("https://external.invalid/private")}`);
       await expectDetail();
-      const href = screen.getByRole("link", { name: "返回工作列表" }).getAttribute("href");
+      const href = screen.getByRole("link", { name: "返回周年申報" }).getAttribute("href");
       expect(href).toBe("/annual-returns");
     });
   });

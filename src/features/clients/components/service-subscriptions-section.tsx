@@ -14,6 +14,8 @@ import {
 import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 import { oneYearLater } from "@/lib/date-math";
 import { DeadlinePill } from "@/components/deadline-pill";
+import { ConfirmAction } from "@/components/confirm-action";
+import { formatDate } from "@/lib/format-date";
 import {
   SERVICE_TYPE_DEFAULT_FEES,
   SERVICE_TYPE_LABELS,
@@ -25,6 +27,8 @@ import {
   listServiceSubscriptions,
   renewServiceSubscription,
 } from "@/features/service-subscriptions/server-fns";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { formatHKD } from "@/lib/format-money";
 
 type Props = { companyId: string };
 
@@ -89,6 +93,12 @@ export function ServiceSubscriptionsSection({ companyId }: Props) {
         </p>
       ) : null}
 
+      {subscriptionsQuery.isPending ? (
+        <p role="status" className="py-3 text-sm text-muted-foreground">
+          正在載入服務訂閱…
+        </p>
+      ) : null}
+
       <div className="divide-y">
         {subscriptions.map((subscription) => (
           <div
@@ -98,7 +108,7 @@ export function ServiceSubscriptionsSection({ companyId }: Props) {
             <span className="min-w-0 truncate font-medium">
               {SERVICE_TYPE_LABELS[subscription.serviceType]}
             </span>
-            <span className="text-muted-foreground">HKD {subscription.fee.toLocaleString()}</span>
+            <span className="text-muted-foreground">{formatHKD(subscription.fee)}</span>
             {subscription.status === "Active" ? (
               <DeadlinePill dueDate={subscription.renewalDate} />
             ) : (
@@ -106,31 +116,47 @@ export function ServiceSubscriptionsSection({ companyId }: Props) {
             )}
             {subscription.status === "Active" ? (
               <div className="flex shrink-0 gap-2">
-                <Button
-                  size="sm"
-                  disabled={
-                    renewMutation.isPending &&
-                    renewMutation.variables?.subscriptionId === subscription.id
-                  }
-                  onClick={() =>
+                <ConfirmAction
+                  title={`將「${SERVICE_TYPE_LABELS[subscription.serviceType]}」標記為已續期？`}
+                  description={`續期日會由 ${formatDate(subscription.renewalDate)} 順延一年至 ${formatDate(oneYearLater(subscription.renewalDate))}。`}
+                  undoNote="此操作不能在系統內復原；如標記錯誤，需要管理員人手更正。"
+                  confirmLabel="確認已續期"
+                  onConfirm={() =>
                     renewMutation.mutate({
                       subscriptionId: subscription.id,
                       expectedRenewalDate: subscription.renewalDate,
                     })
                   }
-                >
-                  標記已續期
-                </Button>
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={
-                    cancelMutation.isPending && cancelMutation.variables === subscription.id
+                  trigger={
+                    <Button
+                      size="sm"
+                      disabled={
+                        renewMutation.isPending &&
+                        renewMutation.variables?.subscriptionId === subscription.id
+                      }
+                    >
+                      標記已續期
+                    </Button>
                   }
-                  onClick={() => cancelMutation.mutate(subscription.id)}
-                >
-                  取消訂閱
-                </Button>
+                />
+                <ConfirmAction
+                  title={`取消「${SERVICE_TYPE_LABELS[subscription.serviceType]}」訂閱？`}
+                  description="訂閱會即時停止，之後不再提示續期。"
+                  undoNote="取消後不能復原；如需再次提供此服務，要重新新增訂閱。"
+                  confirmLabel="確認取消訂閱"
+                  onConfirm={() => cancelMutation.mutate(subscription.id)}
+                  trigger={
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={
+                        cancelMutation.isPending && cancelMutation.variables === subscription.id
+                      }
+                    >
+                      取消訂閱
+                    </Button>
+                  }
+                />
               </div>
             ) : null}
           </div>
@@ -198,7 +224,7 @@ function AddSubscriptionDialog({
       onAdded();
       onOpenChange(false);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "未能新增訂閱。");
+      toast.error(userErrorMessage(error, "未能新增訂閱。"));
     } finally {
       setSaving(false);
     }

@@ -19,7 +19,6 @@ function Workspace() {
       title="Guided Case Limited"
       subtitle="周年申報"
       backHref="/today?view=needs"
-      backLabel="返回今日工作"
       meta={
         <>
           <CaseMetaItem label="狀態">待覆核</CaseMetaItem>
@@ -61,7 +60,7 @@ describe("CaseWorkspaceShell", () => {
     render(<Workspace />);
 
     expect(screen.getByRole("heading", { level: 1, name: "Guided Case Limited" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "返回今日工作" }).getAttribute("href")).toBe(
+    expect(screen.getByRole("link", { name: "返回主頁" }).getAttribute("href")).toBe(
       "/today?view=needs",
     );
     const summary = screen.getByRole("region", { name: "案件摘要" });

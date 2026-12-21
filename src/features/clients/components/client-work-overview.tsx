@@ -11,6 +11,7 @@ import type { DocumentSummary } from "@/features/documents/repository";
 import type { CompanyWorkItem } from "../company-work";
 import { clientCaseReturnPath } from "../client-return-context";
 import type { CompanyWorkQuery } from "./company-work-query";
+import { formatHKD } from "@/lib/format-money";
 
 const businessLabels = {
   annual_return: "周年申報",
@@ -107,7 +108,7 @@ export function ClientWorkOverview({
             .map((item) => (
               <p key={`${item.kind}:${item.id}`} className="text-sm">
                 {businessLabels[item.kind]} {item.title} · {labelValue(item.paymentStatus)}
-                {item.amount !== null ? ` · HKD ${item.amount}` : ""}
+                {item.amount !== null ? ` · ${formatHKD(item.amount)}` : ""}
               </p>
             ))}
         </div>

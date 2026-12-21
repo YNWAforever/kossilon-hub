@@ -137,11 +137,11 @@ export function IntegrationSetupPanel() {
             {security ? (
               <div className="mt-3 space-y-1 text-xs leading-5 text-muted-foreground">
                 <p>
-                  CSP: <strong>{security.cspMode}</strong> (SECURITY_HEADERS)
+                  CSP：<strong>{security.cspMode}</strong>（SECURITY_HEADERS）
                 </p>
                 <p>
-                  登入方式: <strong>{signInMethodLabels(security.authMethods)}</strong>{" "}
-                  (VITE_AUTH_METHODS)
+                  登入方式：<strong>{signInMethodLabels(security.authMethods)}</strong>
+                  （VITE_AUTH_METHODS）
                 </p>
               </div>
             ) : null}

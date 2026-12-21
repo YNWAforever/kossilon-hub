@@ -53,6 +53,10 @@ import {
   OFFICER_TYPE_LABELS,
   PAYMENT_STATUS_LABELS,
 } from "../labels";
+import { formatHKD } from "@/lib/format-money";
+import { InternalLink } from "@/components/internal-link";
+import { returnLabel } from "@/features/workspace/return-label";
+import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 
 const companyStatusTone: Record<CompanyStatus, StatusTone> = {
   active: "green",
@@ -66,28 +70,7 @@ const paymentStatusTone: Record<ClientPaymentStatus, StatusTone> = {
   Overdue: "red",
 };
 
-const HONG_KONG_TIME_ZONE = "Asia/Hong_Kong";
-
-function datePart(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
-  const part = parts.find((candidate) => candidate.type === type);
-
-  if (!part) {
-    throw new Error(`Unable to derive ${type} from Hong Kong business date.`);
-  }
-
-  return part.value;
-}
-
-function today(): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: HONG_KONG_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-
-  return `${datePart(parts, "year")}-${datePart(parts, "month")}-${datePart(parts, "day")}`;
-}
+const today = () => hongKongBusinessDate();
 
 export function ProductionClientDetail({
   clientId,
@@ -106,13 +89,13 @@ export function ProductionClientDetail({
 }
 
 function ClientNotFound({ returnTo }: { returnTo: string }) {
-  return <RecordUnavailable title="找不到客戶" back={<a href={returnTo}>返回客戶</a>} />;
-}
-
-function returnLabel(returnTo: string) {
-  if (returnTo.startsWith("/today")) return "返回今日工作";
-  if (returnTo.startsWith("/operations?")) return "返回客戶組合";
-  return "返回客戶清單";
+  return (
+    <RecordUnavailable
+      eyebrow="客戶"
+      title="找不到客戶"
+      back={<InternalLink href={returnTo}>{returnLabel(returnTo, "返回客戶清單")}</InternalLink>}
+    />
+  );
 }
 
 function businessLabel(kind: CompanyWorkItem["kind"]) {
@@ -266,9 +249,10 @@ function ClientDetail({
   if (clientQuery.isError) {
     return (
       <RecordUnavailable
+        eyebrow="客戶"
         title="客戶資料無法載入"
         message="客戶資料暫時無法載入，請稍後再試。"
-        back={<a href={returnTo}>返回客戶</a>}
+        back={<InternalLink href={returnTo}>{returnLabel(returnTo, "返回客戶清單")}</InternalLink>}
         onRetry={() => void clientQuery.refetch()}
       />
     );
@@ -675,7 +659,7 @@ function ClientDetail({
                       ? (PAYMENT_STATUS_LABELS[item.paymentStatus as ClientPaymentStatus] ??
                         item.paymentStatus)
                       : "付款狀態待核對"}
-                    {item.amount !== null ? ` · HKD ${item.amount.toLocaleString("en-HK")}` : ""}
+                    {item.amount !== null ? ` · ${formatHKD(item.amount)}` : ""}
                   </p>
                 </div>
                 <Button asChild size="sm" variant="outline" className="min-h-11">
@@ -794,7 +778,7 @@ function ClientDetail({
         headerActions={
           <>
             <Button asChild variant="outline" className="min-h-11">
-              <a href={returnTo}>{returnLabel(returnTo)}</a>
+              <InternalLink href={returnTo}>{returnLabel(returnTo, "返回客戶清單")}</InternalLink>
             </Button>
             {optionsQuery.data ? (
               <Button className="min-h-11" onClick={() => setIsEditOpen(true)}>

@@ -31,20 +31,46 @@ export function dailyViewSearch(input: Record<string, unknown>): DailyViewSearch
 export function dailyReturnPath(search: DailyViewSearch) {
   return "/today" + defaultStringifySearch(dailyViewSearch(search));
 }
+/**
+ * Staff list screens a detail page may send its Back link to. Quick search and
+ * row links carry the page they were opened from as `returnTo`; a page missing
+ * here silently sent Back to /annual-returns (search from 文件 or 付款 and Back
+ * left the user somewhere they had never been).
+ */
+const RETURN_LIST_PATHS: readonly string[] = [
+  "/today",
+  "/operations",
+  "/annual-returns",
+  "/work-queue",
+  "/clients",
+  "/incorporation",
+  "/corporate-changes",
+  "/documents",
+  "/payments",
+  "/dashboard",
+  "/imports",
+  "/whatsapp",
+  "/whatsapp/automation",
+];
+
+/** Staff detail screens, identified by a canonical UUID only. */
+const RETURN_DETAIL_PREFIXES: readonly string[] = [
+  "/clients/",
+  "/annual-returns/",
+  "/incorporation/",
+  "/corporate-changes/",
+];
+
+/**
+ * The internal path a staff detail page may return to, or /annual-returns.
+ * Only same-origin paths on the lists above pass (getSafeRedirectPath already
+ * rejects other origins and protocol-relative URLs); anything else falls back.
+ */
 export function caseReturnPath(input: unknown): string {
   if (typeof input !== "string" || getSafeRedirectPath(input) !== input) return "/annual-returns";
-  const pathname = input.split(/[?#]/, 1)[0];
-  const clientId = pathname.startsWith("/clients/") ? pathname.slice("/clients/".length) : null;
-  if (parseEntityId(clientId) !== null) return input;
-  return [
-    "/today",
-    "/operations",
-    "/annual-returns",
-    "/work-queue",
-    "/clients",
-    "/incorporation",
-    "/corporate-changes",
-  ].includes(pathname)
-    ? input
-    : "/annual-returns";
+  const pathname = input.split(/[?#]/, 1)[0]!;
+  if (RETURN_LIST_PATHS.includes(pathname)) return input;
+  const prefix = RETURN_DETAIL_PREFIXES.find((candidate) => pathname.startsWith(candidate));
+  if (prefix && parseEntityId(pathname.slice(prefix.length)) !== null) return input;
+  return "/annual-returns";
 }

@@ -19,10 +19,13 @@ type HandoffRow = {
   status: HandoffStatus;
   delivery_fact: HandoffDeliveryFact | null;
   approved_by: string;
+  /** users.name, joined only by the list read; write paths return raw rows. */
+  approved_by_name?: string | null;
   created_at: string | Date;
   exported_at: string | Date | null;
   manual_recorded_at: string | Date | null;
   manual_recorded_by: string | null;
+  manual_recorded_by_name?: string | null;
   manual_occurred_at: string | Date | null;
   manual_reference: string | null;
   manual_note: string | null;
@@ -88,10 +91,12 @@ function mapHandoff(row: HandoffRow) {
     deliveryFact: row.delivery_fact,
     providerAccepted: row.delivery_fact === "provider_accepted",
     approvedBy: row.approved_by,
+    approvedByName: row.approved_by_name ?? null,
     createdAt: iso(row.created_at),
     exportedAt: optionalIso(row.exported_at),
     manualRecordedAt: optionalIso(row.manual_recorded_at),
     manualRecordedBy: row.manual_recorded_by,
+    manualRecordedByName: row.manual_recorded_by_name ?? null,
     manualOccurredAt: optionalIso(row.manual_occurred_at),
     manualReference: row.manual_reference,
     manualNote: row.manual_note,
@@ -458,7 +463,11 @@ export function createHandoffRepository(options: { sql?: Query } = {}) {
     await caseFor(db, actor, caseId);
     const rows = await db<
       HandoffRow[]
-    >`select * from package_handoffs where case_id=${caseId} order by created_at desc,id limit 100`;
+    >`select h.*, approver.name as approved_by_name, operator.name as manual_recorded_by_name
+      from package_handoffs h
+      left join users approver on approver.id=h.approved_by
+      left join users operator on operator.id=h.manual_recorded_by
+      where h.case_id=${caseId} order by h.created_at desc,h.id limit 100`;
     const returns = await db<
       ReturnRow[]
     >`select r.* from handoff_returns r join package_handoffs h on h.id=r.handoff_id where h.case_id=${caseId} order by r.received_at desc,r.id limit 200`;

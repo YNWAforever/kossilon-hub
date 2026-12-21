@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { boardMetrics } from "./board-metrics";
+import { PAYMENT_PENDING_STATUSES, boardMetrics, isPaymentPending } from "./board-metrics";
 import type { AnnualReturnCase } from "./types";
 
 const TODAY = "2026-07-30";
@@ -134,6 +134,7 @@ describe("boardMetrics", () => {
         makeCase({ payment }),
         makeCase({ payment: { ...payment, status: "Overdue" } }),
         makeCase({ payment: { ...payment, status: "Payment received" } }),
+        makeCase({ payment: { ...payment, status: "Not invoiced" } }),
         makeCase({ payment: null }),
       ],
       TODAY,
@@ -151,5 +152,16 @@ describe("boardMetrics", () => {
       missingDocuments: 0,
       paymentPending: 0,
     });
+  });
+
+  it("shares one 待付款 definition with the dashboard SQL", () => {
+    // 待付款 is the label of "Payment pending"; an overdue invoice is still
+    // awaiting payment. "Not invoiced" (未發單) is the firm's billing work, not a
+    // client payment, so neither the board nor the dashboard counts it.
+    expect(PAYMENT_PENDING_STATUSES).toEqual(["Payment pending", "Overdue"]);
+    expect(isPaymentPending("Not invoiced")).toBe(false);
+    expect(isPaymentPending("Payment received")).toBe(false);
+    expect(isPaymentPending(null)).toBe(false);
+    expect(isPaymentPending("Overdue")).toBe(true);
   });
 });

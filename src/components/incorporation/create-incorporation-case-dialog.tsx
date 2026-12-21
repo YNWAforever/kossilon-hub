@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { createIncorporationCase } from "@/features/incorporation/server-fns";
 import type { ClientAssignmentOptions } from "@/features/clients/types";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 type Props = {
   open: boolean;
@@ -122,7 +123,7 @@ export function CreateIncorporationCaseDialog({
       onCreated(created.id);
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "未能開立案件。");
+      setError(userErrorMessage(caught, "未能開立案件。"));
     } finally {
       setSaving(false);
     }

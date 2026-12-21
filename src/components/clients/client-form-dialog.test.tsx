@@ -399,7 +399,7 @@ describe("ClientFormDialog UC135–137 component RPC boundary", () => {
       if (dismiss === "cancel") fireEvent.click(screen.getByRole("button", { name: "取消" }));
       if (dismiss === "escape")
         fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
-      if (dismiss === "close") fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      if (dismiss === "close") fireEvent.click(screen.getByRole("button", { name: "關閉" }));
       expect(onOpenChange).not.toHaveBeenCalled();
       expect(screen.getByRole("dialog")).toBeTruthy();
       expect(inputValues()).toEqual(before);

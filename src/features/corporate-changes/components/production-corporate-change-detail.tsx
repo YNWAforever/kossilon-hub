@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 
 import { checklistItemText } from "@/lib/checklist-item-label";
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
 import { Button } from "@/components/ui/button";
+import { ConfirmAction } from "@/components/confirm-action";
 import { Select } from "@/components/ui/field";
 import { LoadingRows } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/page-header";
@@ -38,6 +38,9 @@ import {
   corporateChangeSpecificDetails,
   primaryCorporateChangeValue,
 } from "../presentation";
+import { formatHKD } from "@/lib/format-money";
+import { InternalLink } from "@/components/internal-link";
+import { returnLabel } from "@/features/workspace/return-label";
 
 function statusTone(status: CorporateChangeStatus): StatusTone {
   if (status === "Completed") return "green";
@@ -47,11 +50,15 @@ function statusTone(status: CorporateChangeStatus): StatusTone {
   return "yellow";
 }
 
+function UnavailableBack({ href }: { href: string }) {
+  return <InternalLink href={href}>{returnLabel(href, "返回公司變更")}</InternalLink>;
+}
+
 function BackLink({ href }: { href: string }) {
   return (
     <div className="px-4 pt-4 md:px-6 md:pt-6">
       <Button asChild variant="outline" className="min-h-11">
-        <a href={href}>返回工作列表</a>
+        <InternalLink href={href}>{returnLabel(href, "返回工作")}</InternalLink>
       </Button>
     </div>
   );
@@ -66,22 +73,14 @@ export function ProductionCorporateChangeDetail({
 }) {
   const backHref = caseReturnPath(returnTo ?? "/corporate-changes");
   if (parseEntityId(requestId) === null) {
-    return (
-      <>
-        <BackLink href={backHref} />
-        <CorporateChangeNotFound />
-      </>
-    );
+    return <CorporateChangeNotFound backHref={backHref} />;
   }
   return <CorporateChangeDetail requestId={requestId} backHref={backHref} />;
 }
 
-function CorporateChangeNotFound() {
+function CorporateChangeNotFound({ backHref }: { backHref: string }) {
   return (
-    <RecordUnavailable
-      title="找不到公司變更申請"
-      back={<Link to="/corporate-changes">返回公司變更</Link>}
-    />
+    <RecordUnavailable title="找不到公司變更申請" back={<UnavailableBack href={backHref} />} />
   );
 }
 
@@ -145,7 +144,7 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
       <>
         <BackLink href={backHref} />
         <main className="flex-1 space-y-6 p-4 md:p-6">
-          <PageHeader eyebrow="案件與客戶" title="公司變更申請" />
+          <PageHeader eyebrow="工作" title="公司變更申請" />
           <LoadingRows label="正在載入公司變更申請…" rows={6} className="p-6" />
         </main>
       </>
@@ -154,27 +153,19 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
 
   if (requestQuery.isError) {
     return (
-      <>
-        <BackLink href={backHref} />
-        <RecordUnavailable
-          title="公司變更申請無法載入"
-          message="未能載入此申請。請稍後再試。"
-          back={<Link to="/corporate-changes">返回公司變更</Link>}
-          onRetry={() => void requestQuery.refetch()}
-        />
-      </>
+      <RecordUnavailable
+        title="公司變更申請無法載入"
+        message="未能載入此申請。請稍後再試。"
+        back={<UnavailableBack href={backHref} />}
+        onRetry={() => void requestQuery.refetch()}
+      />
     );
   }
 
   const request = requestQuery.data;
 
   if (!request) {
-    return (
-      <>
-        <BackLink href={backHref} />
-        <CorporateChangeNotFound />
-      </>
-    );
+    return <CorporateChangeNotFound backHref={backHref} />;
   }
 
   const guidance = buildCorporateChangeGuidance(request);
@@ -362,20 +353,28 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
   return (
     <CaseWorkspaceShell
       key={requestId}
-      eyebrow="案件與客戶"
+      eyebrow="工作"
       title="公司變更申請"
       subtitle={CORPORATE_CHANGE_TYPE_LABELS[request.changeType] ?? request.changeType}
       backHref={backHref}
       headerActions={
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11"
-          onClick={() => cancel.mutate()}
-          disabled={!canCancel || cancel.isPending}
-        >
-          {cancel.isPending ? "處理中…" : "取消申請"}
-        </Button>
+        <ConfirmAction
+          title={`取消這宗${CORPORATE_CHANGE_TYPE_LABELS[request.changeType] ?? "公司變更"}申請？`}
+          description="申請會標記為已取消，清單及文件會保留作紀錄，但不能再遞交或完成。"
+          undoNote="取消後不能復原；如仍需辦理，要重新開立申請。"
+          confirmLabel="確認取消申請"
+          onConfirm={() => cancel.mutate()}
+          trigger={
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              disabled={!canCancel || cancel.isPending}
+            >
+              {cancel.isPending ? "處理中…" : "取消申請"}
+            </Button>
+          }
+        />
       }
       meta={
         <>
@@ -384,7 +383,7 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
               {CORPORATE_CHANGE_STATUS_LABELS[request.status] ?? request.status}
             </StatusPill>
           </CaseMetaItem>
-          <CaseMetaItem label="報價">{`HKD ${request.quotedFee.toLocaleString("en-HK")}`}</CaseMetaItem>
+          <CaseMetaItem label="報價">{formatHKD(request.quotedFee)}</CaseMetaItem>
           {primaryValue ? <CaseMetaItem label="變更內容">{primaryValue}</CaseMetaItem> : null}
         </>
       }

@@ -42,6 +42,8 @@ import type { DataMode } from "@/features/runtime/data-mode";
 import { guardMutation } from "@/lib/guard-mutation";
 import { cases } from "@/lib/mock-data";
 import { formatDate } from "@/lib/format-date";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { ConfirmAction } from "@/components/confirm-action";
 import { KnowledgeBaseSection } from "@/components/knowledge-base-section";
 import { cn } from "@/lib/utils";
 import { settingsSectionsForMode } from "./-settings-sections";
@@ -73,7 +75,7 @@ type UpdateTemplateMutation = {
 const EMPTY_TEMPLATES: ChecklistTemplate[] = [];
 
 function describeMutationError(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
+  return userErrorMessage(error, fallback);
 }
 
 function SettingsPage() {
@@ -636,9 +638,18 @@ function TemplateEditor({
             <Button size="sm" onClick={onDuplicate} disabled={isSaving}>
               <Copy /> 複製
             </Button>
-            <Button variant="destructive" size="sm" onClick={onDelete} disabled={isSaving}>
-              <Trash2 /> 刪除
-            </Button>
+            <ConfirmAction
+              title={`刪除模板「${t.name}」？`}
+              description="已用此模板開立的案件不受影響，但之後不能再選用此模板。"
+              undoNote="刪除後不能復原；如只想暫停使用，可取消勾選「啟用」。"
+              confirmLabel="確認刪除"
+              onConfirm={onDelete}
+              trigger={
+                <Button variant="destructive" size="sm" disabled={isSaving}>
+                  <Trash2 /> 刪除
+                </Button>
+              }
+            />
           </div>
         )}
       </div>

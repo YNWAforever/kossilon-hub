@@ -80,7 +80,7 @@ function DashboardPage() {
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="今日工作"
+        eyebrow="工作"
         title="總覽"
         actions={
           dataMode === "production" &&

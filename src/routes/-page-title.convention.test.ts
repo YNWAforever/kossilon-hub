@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
+import { navGroupsForRole } from "@/components/navigation";
 import { marketingHead } from "@/features/marketing/seo";
 
 const routesDir = new URL("./", import.meta.url);
@@ -44,5 +45,28 @@ describe("page title convention", () => {
     ];
 
     expect(new Set(titles).size).toBe(titles.length);
+  });
+
+  // The sidebar is 主頁 / 客戶 / 工作 / 管理 plus the tool list. A page reached
+  // from a sidebar item is called what the item says, in the tab and in its
+  // <h1>, so the user never clicks 「工作」 and lands on a page titled
+  // something else.
+  it("names every sidebar destination with its sidebar label", () => {
+    const items = (["Admin", "Manager", "Staff"] as const).flatMap((role) =>
+      navGroupsForRole(role).flatMap((group) => group.items),
+    );
+    const mismatches = items.flatMap((item) => {
+      const file = `${item.to.slice(1).replaceAll("/", ".")}.tsx`;
+      const source = readFileSync(new URL(file, routesDir), "utf8");
+      const problems: string[] = [];
+      if (!source.includes(`title: pageTitle("${item.label}")`))
+        problems.push(`${file}: tab title is not ${item.label}`);
+      // Routes that draw their own header must title it with the label too.
+      if (/<(PageHeader|ActionHome)\b/.test(source) && !source.includes(`title="${item.label}"`))
+        problems.push(`${file}: <h1> is not ${item.label}`);
+      return problems;
+    });
+
+    expect([...new Set(mismatches)]).toEqual([]);
   });
 });

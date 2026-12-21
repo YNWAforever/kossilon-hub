@@ -69,6 +69,22 @@ async function mount() {
   return client;
 }
 describe("actual settings save feedback", () => {
+  it("asks before deleting a template, naming it, and deletes only on confirm", async () => {
+    fns.deleteChecklistTemplate.mockResolvedValue({ id: template.id });
+    await mount();
+    await screen.findByDisplayValue("Controlled template");
+    fireEvent.click(screen.getByRole("button", { name: "刪除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("刪除模板「Controlled template」？");
+    expect(dialog.textContent).toContain("刪除後不能復原");
+    expect(fns.deleteChecklistTemplate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(fns.deleteChecklistTemplate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "刪除" }));
+    fireEvent.click(await screen.findByRole("button", { name: "確認刪除" }));
+    await waitFor(() => expect(fns.deleteChecklistTemplate).toHaveBeenCalledTimes(1));
+  });
   it("binds the draft to its observed revision across another admin's refetch", async () => {
     fns.updateChecklistTemplate.mockRejectedValue(new Error("409: Template revision changed"));
     const client = await mount();
@@ -120,7 +136,10 @@ describe("actual settings save feedback", () => {
     const name = await screen.findByDisplayValue("Controlled template");
     fireEvent.change(name, { target: { value: "Keep me" } });
     fireEvent.blur(name);
-    expect((await screen.findByRole("alert")).textContent).toContain("Controlled offline");
+    const alert = await screen.findByRole("alert");
+    // The English server text is not shown; the screen says what failed in 繁中.
+    expect(alert.textContent).toContain("未能儲存更改。");
+    expect(alert.textContent).not.toContain("Controlled offline");
     expect(screen.getByDisplayValue("Keep me")).toBeTruthy();
     expect(fns.updateChecklistTemplate).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "重試儲存" }));

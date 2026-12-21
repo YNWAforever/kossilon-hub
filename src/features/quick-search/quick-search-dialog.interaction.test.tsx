@@ -295,7 +295,7 @@ describe("QuickSearchDialog production search", () => {
     expect(documentOption.textContent).toContain("fps-receipt.pdf");
     expect(documentOption.textContent).toContain("待覆核");
 
-    fireEvent.keyDown(input, { key: "ArrowDown" });
+    // The first result is highlighted by default, so Enter works without an arrow key.
     await waitFor(() => expect(input.getAttribute("aria-activedescendant")).toBe(companyOption.id));
     expect(companyOption.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(input, { key: "ArrowDown" });
@@ -327,6 +327,10 @@ describe("QuickSearchDialog production search", () => {
     expect(await screen.findByText("沒有權限搜尋此分類。")).toBeTruthy();
     expect(document.body.textContent).not.toContain("internal scope details");
     expect(screen.getAllByRole("option")).toHaveLength(1);
+    // Alerts and the retry button sit outside the listbox, which may only own options.
+    const listbox = screen.getByRole("listbox", { name: "搜尋結果" });
+    expect(listbox.querySelector('[role="alert"], [role="status"], button')).toBeNull();
+    expect(listbox.contains(screen.getByRole("button", { name: "重試" }))).toBe(false);
 
     api.listClientPage.mockResolvedValue({
       clients: [clientSummary],
@@ -395,6 +399,18 @@ describe("QuickSearchDialog production search", () => {
       { kind: "company", id: "client-1" },
     ]);
   });
+
+  it("keys recent records by record, not by the current page, so navigation does not refetch them", async () => {
+    rememberQuickSearchRecent("u-amy", { kind: "company", id: "client-1" });
+    api.getClient.mockResolvedValue(clientSummary);
+    const { client } = renderDialog();
+    await waitFor(() => expect(api.getClient).toHaveBeenCalledTimes(1));
+    const keys = client
+      .getQueryCache()
+      .findAll({ queryKey: ["quick-search", "recent"] })
+      .map((query) => query.queryKey);
+    expect(keys).toEqual([["quick-search", "recent", "u-amy", "company", "client-1"]]);
+  });
 });
 
 describe("QuickSearchDialog demo search", () => {
@@ -408,7 +424,6 @@ describe("QuickSearchDialog demo search", () => {
     expect(api.listClientPage).not.toHaveBeenCalled();
     const kinds = screen.getAllByRole("option").map((option) => option.getAttribute("data-kind"));
     expect(kinds).toEqual(expect.arrayContaining(["company", "annual-return", "corporate-change"]));
-    fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
       expect(api.navigate).toHaveBeenCalledWith({

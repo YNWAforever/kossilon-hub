@@ -422,6 +422,13 @@ describe.skipIf(!url)("actual Postgres approved manual handoff facts", () => {
           await tx`update package_handoffs set manifest_payload='{}' where id=${a.id}`;
         }),
       ).rejects.toThrow(/immutable/);
+      // The panel shows the approver's name, never their user id.
+      const [approver] = await sql!<
+        { name: string }[]
+      >`select name from users where id=${f.actor.userId!}`;
+      const listed = await repo.list(f.actor, f.caseId);
+      expect(listed.handoffs[0]?.approvedByName).toBe(approver!.name);
+      expect(listed.handoffs[0]?.manualRecordedByName).toBeNull();
       await expect(repo.list({ ...f.actor, role: "Staff" }, f.caseId)).rejects.toThrow(/authority/);
     } finally {
       await sql!.begin(async (tx) => {

@@ -32,6 +32,7 @@ import { BulkSelectionToolbar } from "@/components/bulk-selection-toolbar";
 import type { DocumentSummary } from "../features/documents/repository";
 import { DocumentRecoveryPanel } from "../features/documents/document-recovery-panel";
 import { DOCUMENT_CATEGORIES, type DocumentCategory } from "../features/documents/types";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 import { useAnnualReturnCases } from "../lib/annual-return-store";
 import {
@@ -196,7 +197,7 @@ function DocumentsSession() {
     },
     onError: (error) => {
       if (!active.current) return;
-      setWarning(error instanceof Error ? error.message : "未能覆核文件。");
+      setWarning(userErrorMessage(error, "未能覆核文件。"));
       setReviewUncertain(true);
     },
   });
@@ -284,7 +285,7 @@ function DocumentsSession() {
       // Revoked late so the new tab has time to load it.
       setTimeout(() => URL.revokeObjectURL(href), 60_000);
     } catch (error) {
-      setWarning(error instanceof Error ? error.message : "未能開啟文件。");
+      setWarning(userErrorMessage(error, "未能開啟文件。"));
     }
   }
 
@@ -300,7 +301,7 @@ function DocumentsSession() {
       anchor.click();
       URL.revokeObjectURL(href);
     } catch (error) {
-      setWarning(error instanceof Error ? error.message : "未能下載文件。");
+      setWarning(userErrorMessage(error, "未能下載文件。"));
     }
   }
 
@@ -319,7 +320,7 @@ function DocumentsSession() {
 
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="文件與付款" title="文件" />
+      <PageHeader eyebrow="工作" title="文件" />
       {dataMode === "production" &&
       !invalidCaseId &&
       actor?.active &&

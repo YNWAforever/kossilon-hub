@@ -65,7 +65,7 @@ export function DemoAnnualReturnCaseDetail({
   if (!caseItem) {
     return (
       <main className="flex-1 space-y-4 p-6">
-        <PageHeader eyebrow="案件與客戶" title="找不到案件" />
+        <PageHeader eyebrow="工作" title="找不到案件" />
         <p className="text-sm text-muted-foreground">示範工作區內沒有這宗周年申報案件。</p>
         <Button asChild>
           <Link to="/annual-returns">返回周年申報</Link>
@@ -160,11 +160,10 @@ export function DemoAnnualReturnCaseDetail({
   return (
     <CaseWorkspaceShell
       key={caseId}
-      eyebrow="案件與客戶"
+      eyebrow="工作"
       title={caseItem.companyName}
       subtitle={`${caseItem.contactName} · ${caseItem.phone} · 申報基準日 ${formatDate(caseItem.basisDate)}`}
       backHref={demoCaseReturnPath(returnTo ?? "/annual-returns", "/annual-returns")}
-      backLabel="返回"
       headerActions={
         <>
           <Button asChild variant="outline" className="min-h-11">

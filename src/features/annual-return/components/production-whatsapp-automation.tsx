@@ -16,9 +16,11 @@ import { getWhatsAppIntegrationStatus } from "@/features/whatsapp/server-fns";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { BulkSelectionToolbar } from "@/components/bulk-selection-toolbar";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { InternalLink } from "@/components/internal-link";
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "未能將跟進加入發送隊列。";
+  return userErrorMessage(error, "未能將跟進加入發送隊列。");
 }
 
 function typeLabel(source: ProductionFollowUpDraft["source"]): string {
@@ -210,7 +212,7 @@ function AutomationSession({
 
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="通訊" title="WhatsApp 追件" />
+      <PageHeader eyebrow="工作" title="WhatsApp 追件" />
       <p className="text-sm text-muted-foreground">
         供應商設定不代表連線正常。批准後會將已檢查的草稿加入發送隊列；只有回執才確認已送達。
       </p>
@@ -391,9 +393,12 @@ function ProductionAutomationRow({
   return (
     <div className="grid gap-3 px-4 py-4 text-sm lg:grid-cols-[1.2fr_1fr_160px_110px_minmax(0,1.5fr)_120px] lg:items-center">
       <div className="min-w-0">
-        <a className="font-medium hover:underline" href={`/annual-returns/${draft.caseId}`}>
+        <InternalLink
+          className="font-medium hover:underline"
+          href={`/annual-returns/${draft.caseId}?returnTo=${encodeURIComponent("/whatsapp/automation")}`}
+        >
           {draft.companyName}
-        </a>
+        </InternalLink>
         <p className="text-muted-foreground">{draft.ownerName}</p>
       </div>
       <p className="truncate">

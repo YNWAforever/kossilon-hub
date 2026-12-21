@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { addClientContact, updateClientContact } from "@/features/clients/server-fns";
 import type { CompanyContact } from "@/features/clients/types";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 type Props = {
   open: boolean;
@@ -81,7 +82,7 @@ export function ContactFormDialog({ open, onOpenChange, companyId, contact, onSa
       onSaved();
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "未能儲存聯絡人。");
+      setError(userErrorMessage(caught, "未能儲存聯絡人。"));
     } finally {
       setSaving(false);
     }

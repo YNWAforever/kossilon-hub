@@ -155,7 +155,7 @@ describe("production client detail", () => {
     serverFns.getClient.mockResolvedValue(makeClient());
     const returnTo = "/today?view=chaseToday&q=Acme";
     renderDetail(returnTo);
-    expect((await screen.findByRole("link", { name: "返回今日工作" })).getAttribute("href")).toBe(
+    expect((await screen.findByRole("link", { name: "返回主頁" })).getAttribute("href")).toBe(
       returnTo,
     );
   });
@@ -202,7 +202,7 @@ describe("production client detail", () => {
     );
 
     expect(screen.getByRole("heading", { name: "找不到客戶" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "返回客戶" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "返回客戶清單" })).toBeTruthy();
     expect(serverFns.getClient).not.toHaveBeenCalled();
   });
 

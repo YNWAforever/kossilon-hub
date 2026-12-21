@@ -28,8 +28,10 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { ConfirmAction } from "@/components/confirm-action";
 import { Input, Select, Textarea } from "@/components/ui/field";
 import { parseFaqImport, SAMPLE_CSV, type ImportRow } from "@/lib/faq-import";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 const categoryTone = (c: FaqCategory) =>
   c === "Annual Return"
@@ -153,24 +155,27 @@ function FaqRow({
     <li>
       <div
         className={cn(
-          "flex items-center justify-between gap-3 px-5 py-3 hover:bg-muted/40 cursor-pointer",
+          "flex items-center justify-between gap-3 px-5 py-3 hover:bg-muted/40",
           expanded && "bg-accent/40",
         )}
-        onClick={onToggle}
       >
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+        <Button
+          variant="ghost"
+          aria-expanded={expanded}
+          onClick={onToggle}
+          className="h-auto min-w-0 flex-1 flex-col items-start justify-start whitespace-normal p-0 text-left font-normal hover:bg-transparent"
+        >
+          <span className="flex items-center gap-2">
             <StatusPill tone={categoryTone(f.category)}>{categoryLabels[f.category]}</StatusPill>
             {!f.active && <StatusPill tone="neutral">草稿</StatusPill>}
-          </div>
-          <p className="mt-1 truncate text-sm font-medium text-foreground">{f.question}</p>
-        </div>
+          </span>
+          <span className="mt-1 block w-full truncate text-sm font-medium text-foreground">
+            {f.question}
+          </span>
+        </Button>
         <div className="flex shrink-0 items-center gap-1">
           <Button
-            onClick={(e) => {
-              e.stopPropagation();
-              kbStore.duplicateFaq(f.id);
-            }}
+            onClick={() => kbStore.duplicateFaq(f.id)}
             variant="ghost"
             size="icon"
             className="h-8 w-8 text-muted-foreground hover:text-foreground"
@@ -178,18 +183,23 @@ function FaqRow({
           >
             <Copy className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            onClick={(e) => {
-              e.stopPropagation();
-              kbStore.removeFaq(f.id);
-            }}
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-            aria-label="刪除"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
+          <ConfirmAction
+            title={`刪除常見問題「${f.question || "未命名問題"}」？`}
+            description="AI 助理之後不會再引用這條問答。"
+            undoNote="刪除後不能復原。"
+            confirmLabel="確認刪除"
+            onConfirm={() => kbStore.removeFaq(f.id)}
+            trigger={
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                aria-label="刪除"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            }
+          />
         </div>
       </div>
       {expanded && (
@@ -282,7 +292,7 @@ function ReferenceDocsManager() {
         await kbStore.uploadDoc(file);
         ok++;
       } catch (err) {
-        toast.error(`${file.name}: ${err instanceof Error ? err.message : "上載失敗"}`);
+        toast.error(`${file.name}：${userErrorMessage(err, "上載失敗。")}`);
       }
     }
     setUploading(false);
@@ -357,44 +367,53 @@ function DocRow({ d }: { d: ReferenceDoc }) {
   const [open, setOpen] = useState(false);
   return (
     <li>
-      <div
-        className="flex items-start gap-3 px-5 py-3 hover:bg-muted/40 cursor-pointer"
-        onClick={() => setOpen(!open)}
-      >
-        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent">
-          <FileText className="h-4 w-4 text-primary" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-foreground">{d.title}</p>
-          <p className="truncate text-[11px] text-muted-foreground">
-            {d.filename} · {d.sizeKb} KB{d.pageCount ? ` · ${d.pageCount} 頁` : ""}
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <StatusPill tone={categoryTone(d.category)}>{categoryLabels[d.category]}</StatusPill>
-            {d.chunks && d.chunks.length > 0 ? (
-              <StatusPill tone="green">
-                <span className="inline-flex items-center gap-1">
-                  <Sparkles className="h-2.5 w-2.5" /> 已索引 · {d.chunks.length} 段
-                </span>
-              </StatusPill>
-            ) : (
-              <StatusPill tone="neutral">只有基本資料</StatusPill>
-            )}
-            {!d.active && <StatusPill tone="neutral">已停用</StatusPill>}
-          </div>
-        </div>
+      <div className="flex items-start gap-3 px-5 py-3 hover:bg-muted/40">
         <Button
-          onClick={(e) => {
-            e.stopPropagation();
-            kbStore.removeDoc(d.id);
-          }}
           variant="ghost"
-          size="icon"
-          className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-          aria-label="刪除"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="h-auto min-w-0 flex-1 items-start justify-start gap-3 whitespace-normal p-0 text-left font-normal hover:bg-transparent"
         >
-          <Trash2 className="h-3.5 w-3.5" />
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent">
+            <FileText className="h-4 w-4 text-primary" />
+          </span>
+          <span className="block min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-foreground">{d.title}</span>
+            <span className="block truncate text-[11px] text-muted-foreground">
+              {d.filename} · {d.sizeKb} KB{d.pageCount ? ` · ${d.pageCount} 頁` : ""}
+            </span>
+            <span className="mt-1 flex flex-wrap items-center gap-1.5">
+              <StatusPill tone={categoryTone(d.category)}>{categoryLabels[d.category]}</StatusPill>
+              {d.chunks && d.chunks.length > 0 ? (
+                <StatusPill tone="green">
+                  <span className="inline-flex items-center gap-1">
+                    <Sparkles className="h-2.5 w-2.5" /> 已索引 · {d.chunks.length} 段
+                  </span>
+                </StatusPill>
+              ) : (
+                <StatusPill tone="neutral">只有基本資料</StatusPill>
+              )}
+              {!d.active && <StatusPill tone="neutral">已停用</StatusPill>}
+            </span>
+          </span>
         </Button>
+        <ConfirmAction
+          title={`刪除參考文件「${d.title}」？`}
+          description="AI 助理之後不會再引用這份文件的內容。"
+          undoNote="刪除後不能復原；如需要，要重新上載文件。"
+          confirmLabel="確認刪除"
+          onConfirm={() => kbStore.removeDoc(d.id)}
+          trigger={
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              aria-label="刪除"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          }
+        />
       </div>
       {open && (
         <div className="space-y-2 border-t border-border bg-background/40 p-5">

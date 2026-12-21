@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Paperclip } from "lucide-react";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,7 @@ import {
 const EMPTY_INBOX_MESSAGE = "您目前的權限範圍內未有 WhatsApp 對話記錄。";
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "無法載入 WhatsApp 收件箱。";
+  return userErrorMessage(error, "無法載入 WhatsApp 收件箱。");
 }
 
 /**
@@ -170,7 +171,7 @@ function InboxWorkspace({ actorKey }: { actorKey: string }) {
         {/* The conversation rail is this screen's header — an inbox has no room
             for a page title above it, so PageHeader sits inside the rail. */}
         <div className="border-b p-4">
-          <PageHeader eyebrow="通訊" title="WhatsApp 收件箱" />
+          <PageHeader eyebrow="工作" title="WhatsApp 收件箱" />
           <p className="mt-2 text-xs text-muted-foreground">
             設定狀態只顯示伺服器綁定是否存在，連線健康及實際收訊尚未核實。
           </p>
