@@ -145,8 +145,9 @@ export function CreateCorporateChangeRequestDialog({
     // Register-scoped selections (transferor/transferee shareholding, officer) belong to a
     // specific company's register. If the company changes, any such selection made against the
     // previous company's register is no longer valid and must be cleared — otherwise the form
-    // can submit companyId: B paired with a shareholding/officer id that actually belongs to A,
-    // and nothing downstream (repository insert, DB schema) checks that ownership.
+    // can submit companyId: B paired with a shareholding/officer id that actually belongs to A.
+    // The repository now rejects that pairing, so clearing it here keeps the form from
+    // submitting a request the server is bound to refuse.
     if (previousCompanyId.current !== form.companyId) {
       previousCompanyId.current = form.companyId;
       setForm((current) => ({
