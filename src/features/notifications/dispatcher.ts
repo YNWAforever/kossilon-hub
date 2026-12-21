@@ -15,6 +15,11 @@ import { createResendNotificationTransport } from "./resend-transport";
 import { createSimulatedNotificationTransport } from "./simulated-transport";
 import { staleNotificationCutoff } from "./types";
 import {
+  isExemptFromClientSendWindow,
+  isWithinClientSendWindow,
+  nextClientSendWindowOpensAt,
+} from "./send-window";
+import {
   notificationPayload,
   type DispatchSummary,
   type LastInboundResolver,
@@ -47,6 +52,12 @@ export type NotificationDispatcherOptions = {
    * action on the current state, not a stale queue entry.
    */
   recheckChase?: (notification: NotificationOutboxRecord) => Promise<ChaseRecheckVerdict>;
+  /**
+   * Holds client-facing rows outside 09:00–20:00 Asia/Hong_Kong (see
+   * send-window.ts). Opt-in so fixed-clock tests keep their behaviour; the
+   * production wiring in runtime-dispatch.ts always turns it on.
+   */
+  enforceClientSendWindow?: boolean;
 };
 
 export type ChaseRecheckVerdict = { applies: boolean; reason?: string };
@@ -142,10 +153,19 @@ export function createNotificationDispatcher(
         now,
         staleNotificationCutoff(now),
       )) ?? { superseded: 0 };
+      // Before the claim: a bounced or complained address must never become a
+      // claimed row. Settled as cancelled so it is visible, not silently skipped.
+      const suppressedRecipients = (await repository.cancelSuppressedRecipients?.(now)) ?? null;
+      const windowClosed =
+        options.enforceClientSendWindow === true && !isWithinClientSendWindow(now);
+      const claimOptions = {
+        ...(options.allowedChannels ? { channels: options.allowedChannels } : {}),
+        ...(windowClosed ? { clientFacing: false } : {}),
+      };
       const due = await repository.claimDue(
         now,
         limit,
-        options.allowedChannels ? { channels: options.allowedChannels } : undefined,
+        Object.keys(claimOptions).length > 0 ? claimOptions : undefined,
       );
       const summary: DispatchSummary = {
         claimed: due.length,
@@ -156,12 +176,32 @@ export function createNotificationDispatcher(
         sentButUnrecorded: 0,
         suppressedFixtureOrigin: suppressed.cancelled,
         staleSuperseded: stale.superseded,
+        ...(suppressedRecipients ? { suppressedRecipient: suppressedRecipients.cancelled } : {}),
       };
       for (const notification of due) {
         // Every terminal write is fenced on the attempt_count this claim saw. A
         // false return means another run reclaimed the row and finished it first,
         // so this outcome is not ours to count — previously both runs reported a
         // send and only one of them was recorded.
+        // Defence in depth behind the claim predicate: a client-facing row must
+        // not leave at 03:00 HKT even if a repository ignored `clientFacing`.
+        if (windowClosed && !isExemptFromClientSendWindow(notification.notificationType)) {
+          const input = {
+            attemptCount: notification.attemptCount,
+            notBefore: nextClientSendWindowOpensAt(now),
+          };
+          const released = repository.releaseForSendWindow
+            ? await repository.releaseForSendWindow(notification.id, input)
+            : await repository.markRetry(notification.id, {
+                errorCode: "outside_client_send_window",
+                errorMessage: "Held until the next 09:00 Hong Kong send window.",
+                now,
+                attemptCount: notification.attemptCount,
+              });
+          if (released) summary.deferredForSendWindow = (summary.deferredForSendWindow ?? 0) + 1;
+          else summary.superseded += 1;
+          continue;
+        }
         try {
           const context: NotificationDispatchContext | undefined =
             notification.channel === "whatsapp" && options.lastInboundResolver

@@ -1111,3 +1111,69 @@ describe("a claimed reminder is rechecked immediately before it is sent", () => 
     expect(summary.superseded).toBe(1);
   });
 });
+
+describe("client send window and recipient suppression", () => {
+  // 03:00 HKT and 10:00 HKT.
+  const NIGHT = "2026-12-21T19:00:00.000Z";
+  const DAY = "2026-12-22T02:00:00.000Z";
+
+  it("claims only staff-internal SLA alerts outside 09:00–20:00 HKT, spending no attempt on the rest", async () => {
+    const repo = repository([]);
+    await createNotificationDispatcher(repo, createLocalNotificationTransport(), {
+      enforceClientSendWindow: true,
+    }).dispatchDue(NIGHT);
+
+    expect(repo.claimDue).toHaveBeenCalledWith(NIGHT, 50, { clientFacing: false });
+  });
+
+  it("claims everything inside the window", async () => {
+    const repo = repository([]);
+    await createNotificationDispatcher(repo, createLocalNotificationTransport(), {
+      enforceClientSendWindow: true,
+      allowedChannels: ["email"],
+    }).dispatchDue(DAY);
+
+    expect(repo.claimDue).toHaveBeenCalledWith(DAY, 50, { channels: ["email"] });
+  });
+
+  it("refuses to send a client-facing row a claim returned outside the window", async () => {
+    // Defence in depth: a repository that ignored the claim option must still
+    // not deliver at 03:00. The row is released without spending its attempt.
+    const row = notification({ notificationType: "annual_return_reminder_1_week" });
+    const repo = repository([row]);
+    const release = vi.fn(async () => true);
+    vi.mocked(repo).releaseForSendWindow = release;
+    const dispatch = vi.fn();
+
+    const summary = await createNotificationDispatcher(
+      repo,
+      { dispatch },
+      { enforceClientSendWindow: true },
+    ).dispatchDue(NIGHT);
+
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledWith(row.id, {
+      attemptCount: row.attemptCount,
+      notBefore: "2026-12-22T01:00:00.000Z",
+    });
+    expect(summary.deferredForSendWindow).toBe(1);
+    expect(summary.sent).toBe(0);
+  });
+
+  it("cancels rows to suppressed (bounced or complained) addresses before claiming", async () => {
+    const repo = repository([]);
+    const sweep = vi.fn(async () => ({ cancelled: 3 }));
+    vi.mocked(repo).cancelSuppressedRecipients = sweep;
+
+    const summary = await createNotificationDispatcher(
+      repo,
+      createLocalNotificationTransport(),
+    ).dispatchDue(DAY);
+
+    expect(sweep).toHaveBeenCalledWith(DAY);
+    expect(sweep.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(repo.claimDue).mock.invocationCallOrder[0],
+    );
+    expect(summary.suppressedRecipient).toBe(3);
+  });
+});

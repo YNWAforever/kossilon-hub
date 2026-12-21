@@ -9,7 +9,7 @@ type FallbackRule = { prefix: string; template: FallbackTemplate };
  *
  * Deliberately code constants rather than rows in whatsapp_templates: that table
  * has no Meta approval status, no variable schema, is never SELECTed by any
- * application code, and its upsertTemplate resurrects paused/archived rows. Reading
+ * application code for sending, and sends only ever insert a missing row. Reading
  * it would launder the same guess through a table and add false authority. Template
  * names are already constants elsewhere (whatsapp-reminders.ts,
  * follow-up-server-fns.ts).

@@ -79,6 +79,19 @@ export const APPROVED_TEMPLATES: readonly ApprovedTemplate[] = [
   },
 ];
 
+/**
+ * The body stored in a whatsapp_templates row this code creates.
+ *
+ * Nothing in the repository holds a template's approved wording (that lives in
+ * the WOZTELL / Meta dashboard), and every send passes one client's
+ * case-specific text. Storing that as the definition kept a client's message
+ * in a shared row forever, outside the message-retention sweep, and fed it into
+ * the follow-up draft version string. Each send's own text stays on its
+ * whatsapp_messages row. Rows created before this keep the body they had.
+ */
+export const TEMPLATE_DEFINITION_PLACEHOLDER =
+  "（範本內容以 WOZTELL／Meta 已批核版本為準；此處不保存個別客戶訊息。）";
+
 export function findApprovedTemplate(templateName: string): ApprovedTemplate | null {
   return APPROVED_TEMPLATES.find((entry) => entry.templateName === templateName) ?? null;
 }
