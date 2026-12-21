@@ -15,6 +15,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { createWhatsAppRepository } from "@/features/whatsapp/repository";
 import * as notificationOutbox from "@/features/notifications/outbox";
 import { createSqlClient, type SqlClient } from "@/server/db/client";
+import { ensureWorkItemForEvent } from "@/features/work-items/repository";
 import { createAnnualReturnRepository, hongKongBusinessDate } from "./repository";
 import { assertAnnualReturnStatusActionAllowed } from "./server-fns";
 import type { AnnualReturnStatus, ChecklistStatus, PaymentStatus } from "./types";
@@ -622,7 +623,8 @@ describe.skipIf(!databaseUrl)("annual return repository", () => {
       ).toBe(2);
       const origins = await sql`select data_origin from companies where id=${client.companyId}`;
       expect(origins[0].data_origin).toBe("client");
-      await sql`update companies set annual_return_basis_date='2099-07-01' where id=any(${companyIds}::uuid[])`;
+      // Each company's only case must be Completed before its next return is offered.
+      await sql`update annual_return_cases set current_status='Completed', locked_at=now(), completed_at=now() where company_id=any(${companyIds}::uuid[])`;
       const eligible = (await repository.listCompaniesEligibleForCase()).filter((company) =>
         companyIds.includes(company.id),
       );
@@ -1989,6 +1991,100 @@ describe.skipIf(!databaseUrl)("annual return repository", () => {
     INTEGRATION_TEST_TIMEOUT_MS,
   );
 
+  async function workItemStatesForCase(caseId: string) {
+    return sqlForTests()<
+      { id: string; status: string; completed_at: Date | null; source_event_type: string }[]
+    >`
+      select id, status, completed_at, source_event_type from work_items
+      where annual_return_case_id = ${caseId}
+      order by created_at, id
+    `;
+  }
+
+  const ACTIVE_WORK_ITEM_STATUSES = ["open", "in_progress", "blocked"];
+
+  it(
+    "keeps at most one active work item per case, completing the one each new event supersedes",
+    async () => {
+      const fixture = await createMutableAnnualReturnFixture({
+        sequence: 70,
+        currentStatus: "Documents pending",
+      });
+      const repository = repositoryFor("2026-07-05");
+
+      for (const status of ["Verified", "Missing", "Verified"] as const) {
+        await repository.updateChecklistItem({
+          caseId: fixture.caseId,
+          itemId: fixture.checklistItemId,
+          status,
+          documentId: status === "Verified" ? fixture.evidenceDocumentId : null,
+          actorId: USER_AMY_ID,
+        });
+      }
+
+      const items = await workItemStatesForCase(fixture.caseId);
+      // Every event is still on record...
+      expect(items).toHaveLength(3);
+      // ...but only the newest still asks for attention.
+      const active = items.filter((item) => ACTIVE_WORK_ITEM_STATUSES.includes(item.status));
+      expect(active.map((item) => item.id)).toEqual([items[2].id]);
+      for (const superseded of items.slice(0, 2)) {
+        expect(superseded.status).toBe("completed");
+        expect(superseded.completed_at).not.toBeNull();
+      }
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "completes every active work item of a case in the transaction that completes the case",
+    async () => {
+      await ensurePolicyTestUsers();
+      const fixture = await createMutableAnnualReturnFixture({
+        sequence: 71,
+        currentStatus: "Filed",
+        checklistStatus: "Verified",
+        checklistDocument: true,
+        paymentStatus: "Payment received",
+        paymentProof: true,
+        filingProof: true,
+        ownerId: USER_MEI_ID,
+        reviewerId: USER_SAM_ID,
+        teamId: TEAM_ANNUAL_RETURN_ID,
+      });
+      // Two open items, as the per-event random keys used to pile them up.
+      await sqlForTests().begin(async (tx) => {
+        for (const key of ["a", "b"]) {
+          await ensureWorkItemForEvent(tx, {
+            companyId: fixture.companyId,
+            caseType: "annual_return",
+            annualReturnCaseId: fixture.caseId,
+            sourceEventKey: `annual-return:${fixture.caseId}:legacy:${key}`,
+            sourceEventType: "annual_return_status_changed",
+            workType: "annual_return_case",
+            requiredSkillKey: "annual-return",
+            title: `Legacy item ${key}`,
+            ownerId: USER_MEI_ID,
+            reviewerId: USER_SAM_ID,
+            teamId: TEAM_ANNUAL_RETURN_ID,
+          });
+        }
+      });
+      const repository = repositoryFor("2026-07-05");
+
+      await repository.updateStatus(fixture.caseId, "Completed", USER_SAM_ID);
+
+      const items = await workItemStatesForCase(fixture.caseId);
+      expect(items.length).toBeGreaterThanOrEqual(2);
+      expect(items.filter((item) => ACTIVE_WORK_ITEM_STATUSES.includes(item.status))).toEqual([]);
+      for (const item of items) {
+        expect(item.status).toBe("completed");
+        expect(item.completed_at).not.toBeNull();
+      }
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
   it(
     "allows the status server action rules to complete a ready case from a non-adjacent status",
     async () => {
@@ -2963,6 +3059,83 @@ describe.skipIf(!databaseUrl)("createCase", () => {
 
       const afterCreate = await repository.listCompaniesEligibleForCase();
       expect(afterCreate.some((company) => company.id === TEST_COMPANY_ID)).toBe(false);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  async function markCompanyCasesCompleted() {
+    await sqlForTests()`
+      update annual_return_cases
+      set current_status = 'Completed', locked_at = now(), completed_at = now()
+      where company_id = ${TEST_COMPANY_ID}
+    `;
+  }
+
+  it(
+    "offers and creates the next year's return once the previous case is completed",
+    async () => {
+      await seedCompanyAndTemplate("2026-07-01");
+      const repository = repositoryFor();
+      await repository.createCase({
+        companyId: TEST_COMPANY_ID,
+        templateId: TEST_TEMPLATE_ID,
+        ownerId: USER_AMY_ID,
+        invoiceNumber: "INV-TEST-0006",
+        feeAmount: 2800,
+        actorId: USER_AMY_ID,
+      });
+      await markCompanyCasesCompleted();
+
+      const eligible = (await repository.listCompaniesEligibleForCase()).find(
+        (company) => company.id === TEST_COMPANY_ID,
+      );
+      expect(eligible?.annualReturnBasisDate).toBe("2027-07-01");
+
+      const next = await repository.createCase({
+        companyId: TEST_COMPANY_ID,
+        templateId: TEST_TEMPLATE_ID,
+        ownerId: USER_AMY_ID,
+        invoiceNumber: "INV-TEST-0007",
+        feeAmount: 2800,
+        actorId: USER_AMY_ID,
+      });
+      expect(next.returnYear).toBe(2027);
+      expect(next.madeUpDate).toBe("2027-07-01");
+      expect(next.filingDueDate).toBe("2027-08-12");
+
+      // The 2027 case is now the open one, so the company leaves the picker again.
+      const afterNext = await repository.listCompaniesEligibleForCase();
+      expect(afterNext.some((company) => company.id === TEST_COMPANY_ID)).toBe(false);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "rolls a 29 February basis date to 1 March in a non-leap year",
+    async () => {
+      await seedCompanyAndTemplate("2028-02-29");
+      const repository = repositoryFor();
+      await repository.createCase({
+        companyId: TEST_COMPANY_ID,
+        templateId: TEST_TEMPLATE_ID,
+        ownerId: USER_AMY_ID,
+        invoiceNumber: "INV-TEST-0008",
+        feeAmount: 2800,
+        actorId: USER_AMY_ID,
+      });
+      await markCompanyCasesCompleted();
+
+      const next = await repository.createCase({
+        companyId: TEST_COMPANY_ID,
+        templateId: TEST_TEMPLATE_ID,
+        ownerId: USER_AMY_ID,
+        invoiceNumber: "INV-TEST-0009",
+        feeAmount: 2800,
+        actorId: USER_AMY_ID,
+      });
+      expect(next.returnYear).toBe(2029);
+      expect(next.madeUpDate).toBe("2029-03-01");
+      expect(next.filingDueDate).toBe("2029-04-12");
     },
     INTEGRATION_TEST_TIMEOUT_MS,
   );

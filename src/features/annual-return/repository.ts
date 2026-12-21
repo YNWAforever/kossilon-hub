@@ -43,6 +43,7 @@ import {
   calculateFilingDueDate,
   hongKongBusinessDate,
   isAllowedStatusTransition,
+  nextAnnualReturnBasisDate,
   offsetDateOnly,
   riskForCase,
 } from "./workflow";
@@ -167,6 +168,7 @@ type EligibleCompanyRow = {
   data_origin: import("@/features/clients/data-origin").CompanyDataOrigin;
   cr_number: string;
   annual_return_basis_date: string | Date;
+  latest_return_year: number | null;
   assigned_owner_id: string;
   assigned_team_id: string;
   team_name: string;
@@ -802,7 +804,33 @@ export function createAnnualReturnRepository(
     return options.today ?? hongKongBusinessDate();
   }
 
-  function ensureAnnualReturnWorkItem(
+  /**
+   * Closes a case's active work items, optionally sparing one.
+   *
+   * Every case event inserts a fresh work item (its own SLA clock), so without
+   * this the queue kept one open item per event forever and escalations warned
+   * and breached on all of them. A case holds at most one active item: the one
+   * for its latest event. The case row is already locked by every caller, which
+   * keeps the existing case -> work item lock order.
+   */
+  async function completeActiveAnnualReturnWorkItems(
+    tx: TransactionSqlClient,
+    caseId: string,
+    exceptWorkItemId: string | null = null,
+  ): Promise<void> {
+    await tx`
+      update work_items
+      set status = 'completed',
+          completed_at = now(),
+          version = version + 1,
+          updated_at = now()
+      where annual_return_case_id = ${caseId}
+        and status in ('open', 'in_progress', 'blocked')
+        and (${exceptWorkItemId}::uuid is null or id <> ${exceptWorkItemId}::uuid)
+    `;
+  }
+
+  async function ensureAnnualReturnWorkItem(
     tx: TransactionSqlClient,
     lockedCase: LockedCaseRow,
     event: {
@@ -812,7 +840,7 @@ export function createAnnualReturnRepository(
       priority?: number;
     },
   ) {
-    return ensureWorkItemForEvent(tx, {
+    const workItem = await ensureWorkItemForEvent(tx, {
       companyId: lockedCase.company_id,
       caseType: "annual_return",
       annualReturnCaseId: lockedCase.id,
@@ -826,6 +854,10 @@ export function createAnnualReturnRepository(
       reviewerId: lockedCase.reviewer_id,
       teamId: lockedCase.company_team_id,
     });
+    // Insert first, then supersede: ensureWorkItemForEvent takes its own locks
+    // in a fixed order, and the new item must exist before the old ones close.
+    await completeActiveAnnualReturnWorkItems(tx, lockedCase.id, workItem.id);
+    return workItem;
   }
 
   async function writeAuditEvent(
@@ -1255,21 +1287,33 @@ export function createAnnualReturnRepository(
         c.data_origin,
         c.cr_number,
         c.annual_return_basis_date::text as annual_return_basis_date,
+        cases.latest_return_year,
         c.assigned_owner_id,
         c.assigned_team_id,
         t.name as team_name
       from companies c
       join teams t on t.id = c.assigned_team_id
+      -- Same rule as createCaseRecord: the next return is due once every earlier
+      -- one is Completed (historical imports are records, not work); its basis
+      -- date is nextAnnualReturnBasisDate(basis, latest_return_year).
+      cross join lateral (
+        select
+          max(arc.return_year)::int as latest_return_year,
+          coalesce(
+            bool_or(
+              arc.current_status <> 'Completed'
+              and arc.import_origin is distinct from 'historical'
+            ),
+            false
+          ) as has_open_case
+        from annual_return_cases arc
+        where arc.company_id = c.id
+      ) cases
       where c.status = 'active'
         and (${filters.includeFixtures ?? false}::boolean or c.data_origin <> 'fixture')
         and (${filters.teamId ?? null}::uuid is null or c.assigned_team_id=${filters.teamId ?? null}::uuid)
         and (${q}::text is null or c.company_name ilike ${q} escape '\\' or c.cr_number ilike ${q} escape '\\')
-        and not exists (
-          select 1
-          from annual_return_cases arc
-          where arc.company_id = c.id
-            and arc.return_year = extract(year from c.annual_return_basis_date)::int
-        )
+        and not cases.has_open_case
       order by c.company_name asc,c.id limit ${Math.min(200, Math.max(1, filters.limit ?? 200))}
     `;
 
@@ -1278,7 +1322,10 @@ export function createAnnualReturnRepository(
       companyName: row.company_name,
       dataOrigin: row.data_origin,
       crNumber: row.cr_number,
-      annualReturnBasisDate: dateOnly(row.annual_return_basis_date),
+      annualReturnBasisDate: nextAnnualReturnBasisDate(
+        dateOnly(row.annual_return_basis_date),
+        row.latest_return_year,
+      ),
       assignedOwnerId: row.assigned_owner_id,
       assignedTeamId: row.assigned_team_id,
       assignedTeamName: row.team_name,
@@ -1356,8 +1403,35 @@ export function createAnnualReturnRepository(
 
       assertAnnualReturnCaseCreatable(actor, { teamId: company.assigned_team_id });
 
-      const basisDate =
-        input.importSource?.madeUpDate ?? dateOnly(company.annual_return_basis_date);
+      let basisDate: string;
+      if (input.importSource) {
+        basisDate = input.importSource.madeUpDate;
+      } else {
+        // The stored basis date is never rolled forward, so derive the next
+        // return from the company's cases (the company row lock above
+        // serialises concurrent creates). Same rule as listCompaniesEligibleForCase.
+        const [caseState] = await tx<
+          { latest_return_year: number | null; open_return_year: number | null }[]
+        >`
+          select
+            max(return_year)::int as latest_return_year,
+            max(return_year) filter (
+              where current_status <> 'Completed'
+                and import_origin is distinct from 'historical'
+            )::int as open_return_year
+          from annual_return_cases
+          where company_id = ${input.companyId}
+        `;
+        if (caseState?.open_return_year != null) {
+          throw new Error(
+            `This company already has a case for ${caseState.open_return_year}. Complete it before opening the next annual return.`,
+          );
+        }
+        basisDate = nextAnnualReturnBasisDate(
+          dateOnly(company.annual_return_basis_date),
+          caseState?.latest_return_year ?? null,
+        );
+      }
       const returnYear = input.importSource?.returnYear ?? Number(basisDate.slice(0, 4));
       if (
         input.importSource &&
@@ -1990,12 +2064,17 @@ export function createAnnualReturnRepository(
 
       assertSingleMutatedRow(updatedRows, COMPLETED_CASE_LOCKED_MESSAGE);
 
-      await ensureAnnualReturnWorkItem(tx, lockedCase, {
-        sourceEventKey: `annual-return:${caseId}:status:${crypto.randomUUID()}`,
-        sourceEventType: "annual_return_status_changed",
-        title: `Review annual return status: ${nextStatus}`,
-        priority: completing ? 80 : 60,
-      });
+      if (completing) {
+        // Terminal: nothing on this case needs attention any more.
+        await completeActiveAnnualReturnWorkItems(tx, caseId);
+      } else {
+        await ensureAnnualReturnWorkItem(tx, lockedCase, {
+          sourceEventKey: `annual-return:${caseId}:status:${crypto.randomUUID()}`,
+          sourceEventType: "annual_return_status_changed",
+          title: `Review annual return status: ${nextStatus}`,
+          priority: 60,
+        });
+      }
 
       await tx`
         insert into timeline_events (

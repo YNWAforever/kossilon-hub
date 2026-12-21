@@ -51,6 +51,29 @@ export function calculateFilingDueDate(annualReturnBasisDate: string): string {
   return offsetDateOnly(annualReturnBasisDate, 42);
 }
 
+/**
+ * The made-up date of the next annual return a company owes.
+ *
+ * `companies.annual_return_basis_date` is written once (client creation,
+ * incorporation, import) and never rolled forward, but the return recurs on
+ * every anniversary of it. So the next one is the stored date's anniversary in
+ * the year after the company's latest case, and never earlier than the stored
+ * date itself (a historical import for an older year does not pull it back).
+ *
+ * Each anniversary is computed from the stored date, not chained year by year,
+ * with the same `Date.UTC` roll-over as `oneYearLater`: a 29 February basis
+ * lands on 1 March in a common year and back on 29 February in a leap year.
+ */
+export function nextAnnualReturnBasisDate(
+  storedBasisDate: string,
+  latestCaseReturnYear: number | null,
+): string {
+  const [year, month, day] = storedBasisDate.slice(0, 10).split("-").map(Number);
+  const targetYear =
+    latestCaseReturnYear === null ? year : Math.max(year, latestCaseReturnYear + 1);
+  return formatDateOnly(new Date(Date.UTC(targetYear, month - 1, day)));
+}
+
 export function shouldGenerateCase(filingDueDate: string, today: string): boolean {
   return daysBetween(today, filingDueDate) <= 90;
 }

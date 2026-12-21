@@ -11,6 +11,7 @@ import {
   hasRequiredChecklistEvidence,
   hongKongBusinessDate,
   isAllowedStatusTransition,
+  nextAnnualReturnBasisDate,
   offsetDateOnly,
   riskForCase,
   shouldGenerateCase,
@@ -433,5 +434,34 @@ describe("riskForCase at date boundaries", () => {
     // count from subtracting the calendar year.
     expect(riskForCase(incomplete("2027-01-07"), "2026-12-31")).toBe("red");
     expect(riskForCase(incomplete("2027-01-30"), "2026-12-31")).toBe("yellow");
+  });
+});
+
+describe("nextAnnualReturnBasisDate", () => {
+  it("uses the stored basis date when the company has no case yet", () => {
+    expect(nextAnnualReturnBasisDate("2026-07-01", null)).toBe("2026-07-01");
+  });
+
+  it("moves to the anniversary after the latest case's return year", () => {
+    expect(nextAnnualReturnBasisDate("2026-07-01", 2026)).toBe("2027-07-01");
+    expect(nextAnnualReturnBasisDate("2026-07-01", 2029)).toBe("2030-07-01");
+  });
+
+  it("never goes earlier than the stored basis date", () => {
+    // A historical import for a year before the stored basis does not pull the
+    // next return backwards.
+    expect(nextAnnualReturnBasisDate("2026-07-01", 2024)).toBe("2026-07-01");
+  });
+
+  it("rolls a 29 February anniversary forward the way oneYearLater does", () => {
+    expect(nextAnnualReturnBasisDate("2028-02-29", 2028)).toBe("2029-03-01");
+    // Computed from the stored date each time, so a leap year lands back on the 29th.
+    expect(nextAnnualReturnBasisDate("2028-02-29", 2031)).toBe("2032-02-29");
+  });
+
+  it("keeps the 42-day filing window on the rolled basis date", () => {
+    expect(calculateFilingDueDate(nextAnnualReturnBasisDate("2026-07-01", 2026))).toBe(
+      "2027-08-12",
+    );
   });
 });
