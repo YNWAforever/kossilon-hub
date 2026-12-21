@@ -182,6 +182,18 @@ export function InvoiceCheckout({
           </div>
         ) : null}
       </div>
+      {history
+        .filter((session) => session.providerExpiryState === "failed")
+        .map((session) => (
+          <p
+            key={`expiry-${session.id}`}
+            role="alert"
+            className="rounded-md bg-status-yellow-soft px-2 py-1 text-xs text-status-yellow-text"
+          >
+            Stripe 付款連結未能自動失效，客戶仍可能用舊連結付款。系統會在下次操作時重試；
+            如持續失敗，請在 Stripe 測試後台手動作廢 {session.providerSessionId ?? session.id}。
+          </p>
+        ))}
       {history.length ? (
         <details>
           <summary className="cursor-pointer font-medium">
@@ -200,6 +212,15 @@ export function InvoiceCheckout({
                   <span className="block break-all text-muted-foreground">
                     {session.provider === "stripe" ? "Stripe 測試模式" : "模擬付款"} ·{" "}
                     {session.providerSessionId ?? session.id}
+                    {session.providerExpiryState === "expired"
+                      ? " · Stripe 連結已失效"
+                      : session.providerExpiryState === "pending"
+                        ? " · Stripe 連結待失效"
+                        : session.providerExpiryState === "failed"
+                          ? " · Stripe 連結未能失效"
+                          : session.providerExpiryState === "paid"
+                            ? " · 客戶已用舊連結付款，已轉交覆核"
+                            : ""}
                   </span>
                 </li>
               );

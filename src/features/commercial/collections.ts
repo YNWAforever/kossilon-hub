@@ -10,13 +10,26 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   other: "其他",
 };
 
-export type InvoiceStatus = "open" | "partial" | "paid" | "void";
+export type InvoiceStatus =
+  | "open"
+  | "partial"
+  | "paid"
+  | "void"
+  /** Checkout money was refunded or charged back and the balance is owed again. */
+  | "partially_refunded"
+  | "refunded";
 export type PaymentStatus = "pending" | "approved" | "rejected";
 
 export type InvoiceSummary = {
   approvedCents: number;
   simulatedCents: number;
   providerTestCents: number;
+  /**
+   * Checkout settlements reversed by a refund or chargeback, capped at what
+   * checkout settled. Subtracted from the money received, so the ledger no
+   * longer reads a refunded invoice as settled.
+   */
+  reversedCents: number;
   pendingCents: number;
   creditedCents: number;
   outstandingCents: number;
@@ -32,6 +45,7 @@ export function summarizeInvoice(
   today: string,
   simulatedCents = 0,
   providerTestCents = 0,
+  reversedCheckoutCents = 0,
 ): InvoiceSummary {
   const approvedCents = payments
     .filter((payment) => payment.status === "approved")
@@ -40,25 +54,33 @@ export function summarizeInvoice(
     .filter((payment) => payment.status === "pending")
     .reduce((sum, payment) => sum + payment.amountCents, 0);
   const creditedCents = credits.reduce((sum, credit) => sum + credit.amountCents, 0);
+  const checkoutCents = simulatedCents + providerTestCents;
+  const reversedCents = Math.min(Math.max(0, reversedCheckoutCents), checkoutCents);
   const voided = invoice.voidedAt !== null;
   const outstandingCents = voided
     ? 0
     : Math.max(
         0,
-        invoice.amountCents - approvedCents - creditedCents - simulatedCents - providerTestCents,
+        invoice.amountCents - approvedCents - creditedCents - (checkoutCents - reversedCents),
       );
   const availableToRecordCents = Math.max(0, outstandingCents - pendingCents);
+  const netReceivedCents = approvedCents + creditedCents + checkoutCents - reversedCents;
   const status: InvoiceStatus = voided
     ? "void"
     : outstandingCents === 0
       ? "paid"
-      : approvedCents > 0 || creditedCents > 0 || simulatedCents > 0 || providerTestCents > 0
-        ? "partial"
-        : "open";
+      : reversedCents > 0
+        ? netReceivedCents > 0
+          ? "partially_refunded"
+          : "refunded"
+        : approvedCents > 0 || creditedCents > 0 || simulatedCents > 0 || providerTestCents > 0
+          ? "partial"
+          : "open";
   return {
     approvedCents,
     simulatedCents,
     providerTestCents,
+    reversedCents,
     pendingCents,
     creditedCents,
     outstandingCents,

@@ -19,6 +19,7 @@ import type {
 
 const migration = "0096_mock_checkout.sql";
 const providerMigration = "0097_provider_checkout.sql";
+const followThroughMigration = "0100_checkout_expiry_and_reversals.sql";
 type Adapter = NonNullable<ReturnType<typeof mockCheckout>>;
 export type CheckoutMode = "mock" | "stripe_test" | "disabled";
 export type StripeFinancialEvent = Extract<StripeVerifiedEvent, { kind: StripeFinancialEventKind }>;
@@ -83,6 +84,48 @@ export async function providerCheckoutInstalled(tx: TransactionSql) {
   return Boolean(row);
 }
 
+/** Provider expiry tracking (M6) and refund/chargeback reversals (M7). */
+export async function checkoutFollowThroughInstalled(tx: TransactionSql) {
+  const [row] =
+    await tx`select 1 as installed from schema_migrations where id=${followThroughMigration}`;
+  return Boolean(row);
+}
+
+/**
+ * Records money a refund or chargeback took back from a settled checkout.
+ *
+ * Stripe's charge.refunded carries the cumulative amount_refunded, so one row
+ * per provider object keeps the largest amount seen: a replay, or a second
+ * partial refund reported as the new running total, never double counts.
+ */
+export async function recordCheckoutReversal(
+  tx: TransactionSql,
+  input: {
+    workspaceId: string;
+    sessionId: string;
+    kind: "refund" | "chargeback";
+    providerReference: string;
+    amountCents: number;
+    receiptId: string;
+    now: Date;
+  },
+) {
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents < 1)
+    throw new Error("Reversal amount must be whole cents");
+  if (!(await checkoutFollowThroughInstalled(tx))) return;
+  await tx`
+    insert into commercial_checkout_reversals(
+      workspace_id,session_id,kind,provider_reference,reversed_cents,first_receipt_id,created_at,updated_at
+    ) values(
+      ${input.workspaceId},${input.sessionId},${input.kind},${input.providerReference},
+      ${input.amountCents},${input.receiptId},${input.now},${input.now}
+    )
+    on conflict (workspace_id,session_id,kind,provider_reference) do update
+      set reversed_cents=greatest(commercial_checkout_reversals.reversed_cents,excluded.reversed_cents),
+        updated_at=case when excluded.reversed_cents>commercial_checkout_reversals.reversed_cents
+          then excluded.updated_at else commercial_checkout_reversals.updated_at end`;
+}
+
 // Retire the quote permanently, even if a later rejection restores the old
 // balance. No action may turn a previously invalid checkout back into a payable one.
 export async function supersedeCheckout(
@@ -92,9 +135,65 @@ export async function supersedeCheckout(
   now: Date,
 ) {
   if (!(await checkoutInstalled(tx))) return;
+  // A Stripe session retired here is still payable at Stripe until expired
+  // there. Marked inside this transaction; the provider call runs after commit.
+  if ((await providerCheckoutInstalled(tx)) && (await checkoutFollowThroughInstalled(tx)))
+    await tx`update commercial_checkout_sessions set provider_expiry_state='pending',provider_expiry_error=null
+      where workspace_id=${workspaceId} and invoice_id=${invoiceId} and status='open'
+        and provider='stripe' and provider_session_id is not null and expires_at>${now}`;
   await tx`update commercial_checkout_sessions set status=case when expires_at<=${now} then 'expired' else 'superseded' end,
       closed_at=${now}
     where workspace_id=${workspaceId} and invoice_id=${invoiceId} and status in ('creating','open')`;
+}
+
+export type StripeExpiryTarget = {
+  id: string;
+  providerSessionId: string;
+  binding: StripeSessionBinding;
+};
+
+/** Superseded Stripe sessions still to be expired at Stripe (new or previously failed). */
+export async function listStripeExpiryTargets(
+  tx: TransactionSql,
+  workspaceId: string,
+): Promise<StripeExpiryTarget[]> {
+  if (!(await providerCheckoutInstalled(tx)) || !(await checkoutFollowThroughInstalled(tx)))
+    return [];
+  const rows = await tx<SessionRow[]>`
+    select s.*,i.invoice_number from commercial_checkout_sessions s
+    join commercial_invoices i on i.id=s.invoice_id and i.workspace_id=s.workspace_id
+    where s.workspace_id=${workspaceId} and s.provider='stripe' and s.provider_mode='test'
+      and s.provider_expiry_state in ('pending','failed') and s.provider_session_id is not null
+    -- Never-attempted first, then the longest-waiting retry, so rows that fail
+    -- every time rotate to the back instead of starving newer sessions.
+    order by s.provider_expiry_attempted_at asc nulls first, s.closed_at nulls last, s.id
+    limit 20`;
+  return rows.map((row) => ({
+    id: row.id,
+    providerSessionId: row.provider_session_id!,
+    binding: stripeBinding(row, workspaceId),
+  }));
+}
+
+export async function recordStripeExpiryOutcome(
+  tx: TransactionSql,
+  input: {
+    workspaceId: string;
+    id: string;
+    /** 'paid' is terminal: Stripe took the payment and it has been recorded for review. */
+    outcome: "expired" | "failed" | "paid";
+    error?: string | null;
+    now: Date;
+  },
+) {
+  const error =
+    input.outcome === "failed" ? (input.error ?? "Stripe expiry failed").slice(0, 200) : null;
+  await tx`
+    update commercial_checkout_sessions
+    set provider_expiry_state=${input.outcome},provider_expiry_error=${error},
+      provider_expiry_attempted_at=${input.now},provider_synced_at=${input.now}
+    where workspace_id=${input.workspaceId} and id=${input.id} and provider='stripe'
+      and provider_expiry_state in ('pending','failed')`;
 }
 
 // The caller holds the verified workspace write lock, also used by manual collection commands.
@@ -128,6 +227,19 @@ export async function readInvoiceLedger(
       simulatedCents = Number(settlement?.amount_cents ?? 0);
     }
   }
+  let reversedCents = 0;
+  if ((await checkoutInstalled(tx)) && (await checkoutFollowThroughInstalled(tx))) {
+    const [reversal] = await tx<{ reversed_cents: string }[]>`
+      select coalesce(sum(least(per_session.reversed, per_session.settled)),0)::text as reversed_cents
+      from (
+        select s.amount_cents as settled, sum(r.reversed_cents) as reversed
+        from commercial_checkout_reversals r
+        join commercial_checkout_sessions s on s.id=r.session_id and s.workspace_id=r.workspace_id
+        where r.workspace_id=${workspaceId} and s.invoice_id=${invoiceId} and s.status='settled'
+        group by s.id, s.amount_cents
+      ) per_session`;
+    reversedCents = Number(reversal?.reversed_cents ?? 0);
+  }
   return {
     payments: payments.map((row) => ({
       amountCents: Number(row.amount_cents),
@@ -136,6 +248,7 @@ export async function readInvoiceLedger(
     credits: credits.map((row) => ({ amountCents: Number(row.amount_cents) })),
     simulatedCents,
     providerTestCents,
+    reversedCents,
   };
 }
 
@@ -167,6 +280,7 @@ async function lockedInvoice(
     hongKongDate(now),
     ledger.simulatedCents,
     ledger.providerTestCents,
+    ledger.reversedCents,
   );
   return {
     number: row.invoice_number,
@@ -294,6 +408,16 @@ export async function recordVerifiedCheckout(
       where workspace_id=${workspaceId} and id=${event.sessionId} and status='open' returning id`;
     if (!updated) throw new Error("Checkout state changed");
   }
+  if (session && (reason === "refund" || reason === "chargeback"))
+    await recordCheckoutReversal(tx, {
+      workspaceId,
+      sessionId: session.id,
+      kind: reason,
+      providerReference: event.id,
+      amountCents: event.amountCents,
+      receiptId: receipt.id,
+      now,
+    });
   if (reason)
     await tx`insert into commercial_checkout_exceptions(workspace_id,receipt_id,reason)
     values(${workspaceId},${receipt.id},${reason})`;
@@ -401,6 +525,12 @@ export async function reserveStripeCheckout(
   const invoice = await lockedInvoice({ tx, workspaceId, now }, command.invoiceId);
   if (invoice.payable <= 0 || invoice.payable !== command.expectedCents)
     throw new Error("Invoice balance unavailable");
+  if (await checkoutFollowThroughInstalled(tx))
+    await tx`
+      update commercial_checkout_sessions set provider_expiry_state='pending',provider_expiry_error=null
+      where workspace_id=${workspaceId} and invoice_id=${command.invoiceId}
+        and status='open' and provider='stripe' and provider_session_id is not null
+        and expires_at>${now} and amount_cents<>${invoice.payable}`;
   await tx`
     update commercial_checkout_sessions
     set status=case when expires_at<=${now} then 'expired' else 'superseded' end, closed_at=${now}
@@ -653,6 +783,18 @@ export async function recordVerifiedStripeEvent(
       returning id`;
     if (!updated) throw new Error("Checkout state changed");
   }
+  // The review exception stays: a person still decides what the refund means.
+  // The ledger, though, must stop reading the money as received.
+  if (session && (reason === "refund" || reason === "chargeback"))
+    await recordCheckoutReversal(tx, {
+      workspaceId,
+      sessionId: session.id,
+      kind: reason,
+      providerReference: event.providerObjectId ?? event.providerPaymentId ?? event.eventId,
+      amountCents: event.amountCents,
+      receiptId: receipt.id,
+      now,
+    });
   if (reason && !retryableDecline)
     await tx`insert into commercial_checkout_exceptions(workspace_id,receipt_id,reason)
       values(${workspaceId},${receipt.id},${reason})`;
@@ -756,6 +898,31 @@ export async function readCheckout(
         provider_session_id: null,
         provider_payment_id: null,
       }));
+  const followThrough = hasProvider && (await checkoutFollowThroughInstalled(tx));
+  const reversalRows = followThrough
+    ? await tx<{ session_id: string; reversed_cents: string }[]>`
+        select r.session_id,sum(r.reversed_cents)::text as reversed_cents
+        from commercial_checkout_reversals r
+        join commercial_checkout_sessions s on s.id=r.session_id and s.workspace_id=r.workspace_id
+        where r.workspace_id=${workspaceId} and s.invoice_id=any(${invoiceIds}::uuid[])
+        group by r.session_id`
+    : [];
+  const reversedBySession = new Map(
+    reversalRows.map((row) => [row.session_id, Number(row.reversed_cents)]),
+  );
+  const expiryRows = followThrough
+    ? await tx<
+        {
+          id: string;
+          provider_expiry_state: "pending" | "expired" | "failed" | "paid" | null;
+          provider_expiry_error: string | null;
+        }[]
+      >`
+        select id,provider_expiry_state,provider_expiry_error from commercial_checkout_sessions
+        where workspace_id=${workspaceId} and invoice_id=any(${invoiceIds}::uuid[])
+          and provider_expiry_state is not null`
+    : [];
+  const expiryBySession = new Map(expiryRows.map((row) => [row.id, row]));
   type ReceiptRow = {
     id: string;
     event_id: string;
@@ -833,6 +1000,9 @@ export async function readCheckout(
       createdBy: row.creator,
       createdAt: row.created_at.toISOString(),
       expiresAt: row.expires_at.toISOString(),
+      reversedCents: reversedBySession.get(row.id) ?? 0,
+      providerExpiryState: expiryBySession.get(row.id)?.provider_expiry_state ?? null,
+      providerExpiryError: expiryBySession.get(row.id)?.provider_expiry_error ?? null,
     })),
     receipts: receiptRows.map((row) => ({
       id: row.id,

@@ -131,6 +131,7 @@ const openInvoice: CommercialInvoiceView = {
     approvedCents: 0,
     simulatedCents: 0,
     providerTestCents: 0,
+    reversedCents: 0,
     pendingCents: 0,
     creditedCents: 0,
     outstandingCents: 8000,
@@ -203,6 +204,9 @@ describe("Admin billing simulation", () => {
           createdAt: now.toISOString(),
           expiresAt: new Date(+now + 1800000).toISOString(),
           createdBy: "Admin One",
+          reversedCents: 0,
+          providerExpiryState: null,
+          providerExpiryError: null,
         },
       ],
       receipts: [
@@ -374,6 +378,42 @@ describe("commercial control plane panel", () => {
     expect(screen.getByText(/成本為規劃估算，並非供應商賬單/)).toBeTruthy();
   });
 
+  it("refuses 1e3 and three-decimal amounts with a Traditional Chinese reason", async () => {
+    renderPanel(configuredStatus());
+    await screen.findAllByText("Starter");
+    fireEvent.change(screen.getByLabelText("賬單說明"), {
+      target: { value: "Fictional January 2027 SaaS subscription" },
+    });
+    for (const value of ["1e3", "10.005"]) {
+      const amount = screen.getByLabelText("金額（HKD）") as HTMLInputElement;
+      fireEvent.change(amount, { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "建立內部賬單" }));
+      await waitFor(() => expect(amount.validationMessage).toMatch(/兩位小數/));
+    }
+    expect(api.changeCommercialCollection).not.toHaveBeenCalled();
+  });
+
+  it("shows a refunded checkout invoice as refunded, never as settled", async () => {
+    renderPanel(
+      configuredStatus([
+        {
+          ...openInvoice,
+          summary: {
+            ...openInvoice.summary,
+            providerTestCents: 8000,
+            reversedCents: 3000,
+            outstandingCents: 3000,
+            availableToRecordCents: 3000,
+            status: "partially_refunded",
+          },
+        },
+      ]),
+    );
+    expect(await screen.findByText("已部分退款（尚欠餘額）")).toBeTruthy();
+    expect(screen.queryByText("Stripe 測試已結清")).toBeNull();
+    expect(screen.getByText("已退款／拒付")).toBeTruthy();
+  });
+
   it("requires a different Admin to review a pending manual payment", async () => {
     const invoice: CommercialInvoiceView = {
       id: "44444444-4444-4444-8444-444444444444",
@@ -393,6 +433,7 @@ describe("commercial control plane panel", () => {
         approvedCents: 0,
         simulatedCents: 0,
         providerTestCents: 0,
+        reversedCents: 0,
         pendingCents: 180_000,
         creditedCents: 0,
         outstandingCents: 180_000,

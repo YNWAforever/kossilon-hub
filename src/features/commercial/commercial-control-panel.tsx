@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { parseMoney, rejectMoneyInput } from "./money-input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, BarChart3, CheckCircle2, ReceiptText, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -55,6 +56,8 @@ const invoiceStatusLabels = {
   partial: "部分收款",
   paid: "已結清",
   void: "已作廢",
+  partially_refunded: "已部分退款（尚欠餘額）",
+  refunded: "已退款（尚欠全數）",
 } as const;
 const paymentStatusLabels = {
   pending: "待另一名管理員審核",
@@ -89,14 +92,6 @@ function formatDate(value: string | null): string {
     dateStyle: "medium",
     timeStyle: "short",
   });
-}
-
-function parseMoney(value: FormDataEntryValue | null): number | null {
-  const raw = String(value ?? "").trim();
-  if (!raw) return null;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < 0) return null;
-  return Math.round(parsed * 100);
 }
 
 function newKey(): string {
@@ -345,7 +340,7 @@ function SubscriptionActions({
           const planKey = String(values.get("plan")) as PlanKey;
           const reason = String(values.get("reason") ?? "").trim();
           const price = parseMoney(values.get("price"));
-          if (price === null && String(values.get("price") ?? "").trim() !== "") return;
+          if (Number.isNaN(price)) return rejectMoneyInput(form, "price");
           if (reason.length < 3) return;
           const ok = await mutate(
             () =>
@@ -509,7 +504,7 @@ function SubscriptionActions({
             const values = new FormData(form);
             const raw = String(values.get("price") ?? "").trim();
             const price = raw === "" ? null : parseMoney(raw);
-            if (raw !== "" && price === null) return;
+            if (Number.isNaN(price)) return rejectMoneyInput(form, "price");
             const ok = await mutate(
               () =>
                 changeCommercialSubscription({
@@ -685,6 +680,7 @@ function CreateInvoiceForm({ pending, mutate }: { pending: boolean; mutate: Muta
         const form = event.currentTarget;
         const values = new FormData(form);
         const amountCents = parseMoney(values.get("amount"));
+        if (Number.isNaN(amountCents)) return rejectMoneyInput(form, "amount");
         const description = String(values.get("description") ?? "").trim();
         const dueDate = String(values.get("dueDate") ?? "");
         if (!amountCents || amountCents <= 0 || description.length < 3 || !dueDate) return;
@@ -768,11 +764,13 @@ function InvoiceCard({
           </p>
         </div>
         <span className="rounded-full bg-muted px-2 py-0.5 text-xs">
-          {invoice.summary.providerTestCents > 0
-            ? "Stripe 測試已結清"
-            : invoice.summary.simulatedCents > 0
-              ? "模擬結清"
-              : invoiceStatusLabels[invoice.summary.status]}
+          {invoice.summary.reversedCents > 0 || invoice.summary.status !== "paid"
+            ? invoiceStatusLabels[invoice.summary.status]
+            : invoice.summary.providerTestCents > 0
+              ? "Stripe 測試已結清"
+              : invoice.summary.simulatedCents > 0
+                ? "模擬結清"
+                : invoiceStatusLabels[invoice.summary.status]}
         </span>
       </div>
       <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 lg:grid-cols-7">
@@ -798,6 +796,14 @@ function InvoiceCard({
             {money.format(invoice.summary.providerTestCents / 100)}
           </dd>
         </div>
+        {invoice.summary.reversedCents > 0 ? (
+          <div>
+            <dt className="text-muted-foreground">已退款／拒付</dt>
+            <dd className="font-medium tabular-nums text-destructive">
+              {money.format(invoice.summary.reversedCents / 100)}
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt className="text-muted-foreground">待審批</dt>
           <dd className="font-medium tabular-nums">
@@ -904,6 +910,7 @@ function RecordPaymentForm({
         const form = event.currentTarget;
         const values = new FormData(form);
         const amountCents = parseMoney(values.get("amount"));
+        if (Number.isNaN(amountCents)) return rejectMoneyInput(form, "amount");
         const method = String(values.get("method")) as PaymentMethod;
         const reference = String(values.get("reference") ?? "").trim();
         const date = String(values.get("receivedOn") ?? "");
@@ -1038,6 +1045,7 @@ function CreditNoteForm({
         const form = event.currentTarget;
         const values = new FormData(form);
         const amountCents = parseMoney(values.get("amount"));
+        if (Number.isNaN(amountCents)) return rejectMoneyInput(form, "amount");
         const reason = String(values.get("reason") ?? "").trim();
         if (!amountCents || amountCents <= 0 || reason.length < 3) return;
         const ok = await mutate(
