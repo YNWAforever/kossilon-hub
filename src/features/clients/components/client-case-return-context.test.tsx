@@ -31,7 +31,7 @@ vi.mock("../server-fns", () => ({
 vi.mock("../company-work-server-fns", () => ({ listCompanyWorkPage: rpc.work }));
 vi.mock("@/features/documents/server-fns", () => ({
   listDocumentPage: rpc.documents,
-  downloadDocument: vi.fn(),
+  downloadDocumentSlice: vi.fn(),
 }));
 vi.mock("@/features/service-subscriptions/server-fns", () => ({
   listServiceSubscriptions: async () => [],

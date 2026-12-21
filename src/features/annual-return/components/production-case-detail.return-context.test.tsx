@@ -44,7 +44,7 @@ vi.mock("@/features/clients/company-work-server-fns", () => ({
 }));
 vi.mock("@/features/documents/server-fns", () => ({
   listDocumentPage: async () => ({ documents: [], nextCursor: null }),
-  downloadDocument: vi.fn(),
+  downloadDocumentSlice: vi.fn(),
 }));
 vi.mock("@/features/service-subscriptions/server-fns", () => ({
   listServiceSubscriptions: async () => [],

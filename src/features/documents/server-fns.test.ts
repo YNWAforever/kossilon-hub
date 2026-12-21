@@ -9,7 +9,11 @@ import {
   createDocumentStorageForProviderMode,
   createDocumentUploadIntentForActor,
   documentFiltersForActor,
+  cleanupExpiredUploadsForActor,
+  cleanupExpiredUploadsSchema,
   downloadDocumentForActor,
+  downloadDocumentSliceForActor,
+  downloadDocumentSliceSchema,
   finalizeDocumentUploadForActor,
   listDocumentsForActor,
   previewDocumentRecoveryForActor,
@@ -910,4 +914,121 @@ describe("open document recovery lookup", () => {
     ).rejects.toThrow("denied");
     expect(d.repository.findOpenDocumentRecoveryIntent).not.toHaveBeenCalled();
   });
+});
+
+describe("chunked document download (Vercel 4.5 MB response cap)", () => {
+  const v1 = "71000000-0000-4000-8000-000000000001";
+  const clean = {
+    ...document,
+    currentVersionId: v1,
+    scannedVersionId: v1,
+    verifiedChecksum: document.checksum,
+    availability: "available" as const,
+    uploadStatus: "available" as const,
+    scanVerdictSource: "provider" as const,
+  };
+
+  it("returns one slice with the verified checksum, version, name and slice count", async () => {
+    const d = dependencies();
+    vi.mocked(d.repository.getDocument).mockResolvedValue(clean);
+    const slice = await downloadDocumentSliceForActor(
+      staffActor,
+      { documentId: document.id, sliceIndex: 0 },
+      d,
+    );
+    expect(slice).toMatchObject({
+      versionId: v1,
+      fileName: "passport.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 4,
+      checksum: document.checksum,
+      sliceIndex: 0,
+      sliceCount: 1,
+      bodyBase64: "AQIDBA==",
+    });
+  });
+
+  it("re-runs authorization and the full stored-object checksum on every slice", async () => {
+    const d = dependencies();
+    vi.mocked(d.repository.getDocument).mockResolvedValue(clean);
+    vi.mocked(d.storage.get).mockResolvedValue({
+      ...clean,
+      body: new Uint8Array([9, 9, 9, 9]).buffer,
+    });
+    await expect(
+      downloadDocumentSliceForActor(staffActor, { documentId: document.id, sliceIndex: 0 }, d),
+    ).rejects.toThrow(/checksum/i);
+    const denied = dependencies({
+      authorizeDocument: vi.fn(async () => {
+        throw new Error("Forbidden: not your team.");
+      }),
+    });
+    vi.mocked(denied.repository.getDocument).mockResolvedValue(clean);
+    await expect(
+      downloadDocumentSliceForActor(
+        staffActor,
+        { documentId: document.id, sliceIndex: 1, expectedVersionId: v1 },
+        denied,
+      ),
+    ).rejects.toThrow(/Forbidden/);
+    expect(denied.storage.get).not.toHaveBeenCalled();
+  });
+
+  it("refuses a later slice that does not pin the version, or one outside the file", async () => {
+    const d = dependencies();
+    vi.mocked(d.repository.getDocument).mockResolvedValue(clean);
+    await expect(
+      downloadDocumentSliceForActor(staffActor, { documentId: document.id, sliceIndex: 1 }, d),
+    ).rejects.toThrow(/version/i);
+    expect(d.storage.get).not.toHaveBeenCalled();
+    await expect(
+      downloadDocumentSliceForActor(
+        staffActor,
+        { documentId: document.id, sliceIndex: 1, expectedVersionId: v1 },
+        d,
+      ),
+    ).rejects.toThrow(/outside/i);
+    expect(
+      downloadDocumentSliceSchema.safeParse({ documentId: document.id, sliceIndex: 2 }).success,
+    ).toBe(false);
+  });
+
+  it("keeps quarantined documents unreadable slice by slice", async () => {
+    const d = dependencies();
+    await expect(
+      downloadDocumentSliceForActor(actor, { documentId: document.id, sliceIndex: 0 }, d),
+    ).rejects.toThrow(/quarantined|available/i);
+    expect(d.storage.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("cleanupExpiredUploads uses server time only", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("refuses a caller-supplied clock", () => {
+    expect(cleanupExpiredUploadsSchema.safeParse({ now: "2099-01-01T00:00:00.000Z" }).success).toBe(
+      false,
+    );
+    expect(cleanupExpiredUploadsSchema.safeParse(undefined).success).toBe(true);
+  });
+
+  it("expires against the server clock and stays Admin-only", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T01:02:03.000Z"));
+    const d = dependencies();
+    await cleanupExpiredUploadsForActor(adminActor, d);
+    expect(d.repository.expireUploads).toHaveBeenCalledWith("2026-12-22T01:02:03.000Z");
+    await expect(cleanupExpiredUploadsForActor(staffActor, d)).rejects.toThrow(/Forbidden/);
+  });
+});
+
+it("keeps document bytes out of browser and shared caches", async () => {
+  // The slice endpoint is a GET returning file contents as JSON; nothing sets a
+  // global cache policy for server functions, so the handler must.
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync("src/features/documents/server-fns.ts", "utf8");
+  const handler = source.slice(source.indexOf("export const downloadDocumentSlice = "));
+  expect(handler.slice(0, handler.indexOf("export const listDocuments"))).toContain(
+    'setResponseHeader("Cache-Control", "private, no-store")',
+  );
 });

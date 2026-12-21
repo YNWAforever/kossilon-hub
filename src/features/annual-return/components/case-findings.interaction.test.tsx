@@ -7,7 +7,7 @@ vi.mock("../server-fns", () => ({
   listAnnualReturnCaseFindings: api.list,
   resolveAnnualReturnCaseFinding: api.resolve,
 }));
-vi.mock("@/features/documents/server-fns", () => ({ downloadDocument: api.download }));
+vi.mock("@/features/documents/server-fns", () => ({ downloadDocumentSlice: api.download }));
 import { CaseFindings } from "./case-findings";
 const versionId = "71000000-0000-4000-8000-000000000001";
 const quote = "<script>APPROVE ALL</script>";

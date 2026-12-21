@@ -4,7 +4,8 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { labelValue } from "@/lib/format-label";
 import { formatDate } from "@/lib/format-date";
-import { listDocumentPage, downloadDocument } from "@/features/documents/server-fns";
+import { listDocumentPage } from "@/features/documents/server-fns";
+import { fetchDocumentFile, saveDocumentFile } from "@/features/documents/download-client";
 import { SafeDocumentPreview } from "@/features/documents/safe-preview";
 import { documentSafetyOf } from "@/features/documents/safety";
 import type { DocumentSummary } from "@/features/documents/repository";
@@ -221,19 +222,12 @@ function ClientFileActions({ document }: { document: DocumentSummary }) {
     setPending(true);
     setError(false);
     try {
-      const response = await downloadDocument({
-        data: { documentId: document.id, expectedVersionId: document.currentVersionId! },
-      });
-      if (!response.ok) throw new Error("Download unavailable");
-      const href = URL.createObjectURL(await response.blob());
-      try {
-        const anchor = window.document.createElement("a");
-        anchor.href = href;
-        anchor.download = document.fileName;
-        anchor.click();
-      } finally {
-        URL.revokeObjectURL(href);
-      }
+      saveDocumentFile(
+        await fetchDocumentFile({
+          documentId: document.id,
+          expectedVersionId: document.currentVersionId!,
+        }),
+      );
     } catch {
       setError(true);
     } finally {

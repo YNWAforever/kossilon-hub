@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { downloadDocument } from "./server-fns";
+import { fetchDocumentFile } from "./download-client";
 import { canApproveDocument, documentSafetyOf } from "./safety";
 import type { DocumentSummary } from "./repository";
 type SafeDocumentPreviewProps = {
@@ -60,11 +60,10 @@ function DocumentPreview({
     setError(false);
     setSource(null);
     try {
-      const response = await downloadDocument({
-        data: { documentId: document.id, expectedVersionId: document.currentVersionId! },
+      const { blob } = await fetchDocumentFile({
+        documentId: document.id,
+        expectedVersionId: document.currentVersionId!,
       });
-      if (!response.ok) throw new Error("Preview unavailable");
-      const blob = await response.blob();
       if (!active.current) return;
       if (!["application/pdf", "image/png", "image/jpeg"].includes(blob.type))
         throw new Error("Unsupported preview type");

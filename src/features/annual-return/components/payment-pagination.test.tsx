@@ -20,7 +20,7 @@ vi.mock("@/features/annual-return/server-fns", () => ({
 }));
 vi.mock("@/features/documents/server-fns", () => ({
   listDocumentPage: f.documents,
-  downloadDocument: f.download,
+  downloadDocumentSlice: f.download,
 }));
 vi.mock("@/components/bulk-selection-toolbar", () => ({ BulkSelectionToolbar: () => null }));
 vi.mock("@tanstack/react-router", () => ({
