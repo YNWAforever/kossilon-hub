@@ -367,9 +367,9 @@ function SettingsPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr]">
+          <div className="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)]">
             {/* Left: template list */}
-            <aside className="border-b border-border lg:border-b-0 lg:border-r">
+            <aside className="border-b border-border xl:border-b-0 xl:border-r">
               <div className="p-3">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
