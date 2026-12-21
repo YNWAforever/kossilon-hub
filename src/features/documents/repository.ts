@@ -509,6 +509,19 @@ export type DocumentRepository = {
     decision: "verified" | "rejected";
     reason?: string;
   }): Promise<PrivateDocument>;
+  /**
+   * H5 chunked upload staging. Stores one chunk only while the intent is still
+   * open ('created', no document, not expired); a re-sent index overwrites its
+   * own slot. Placement/size validation happens in the caller before this.
+   */
+  stageUploadChunk(input: {
+    intentId: string;
+    chunkIndex: number;
+    bytes: Uint8Array;
+  }): Promise<void>;
+  listUploadChunks(intentId: string): Promise<{ chunkIndex: number; bytes: Uint8Array }[]>;
+  deleteUploadChunks(intentId: string): Promise<void>;
+  /** Also deletes staged chunks of every intent that is no longer open. */
   expireUploads(now: string): Promise<DocumentUploadIntent[]>;
   listStalledQuarantine(now: string, limit?: number): Promise<DocumentUploadIntent[]>;
   close(): Promise<void>;
@@ -1263,7 +1276,42 @@ export function createDocumentRepository(
           and status in ('created','uploaded')
           and document_id is null
         returning *`;
+      // Staged chunks are only useful to an open intent. Dropping them here
+      // covers the rows just expired and any leftovers whose intent moved on
+      // (e.g. a finalize that committed but failed before its own cleanup).
+      await sql`
+        delete from document_upload_chunks c
+        using document_upload_intents i
+        where c.intent_id = i.id
+          and (i.status <> 'created' or i.document_id is not null or i.expires_at <= ${now})`;
       return rows.map(mapIntent);
+    },
+
+    async stageUploadChunk(input) {
+      const bytes = Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength);
+      const rows = await sql<{ chunk_index: number }[]>`
+        insert into document_upload_chunks (intent_id, chunk_index, bytes, byte_length)
+        select i.id, ${input.chunkIndex}, ${bytes}, ${input.bytes.byteLength}
+        from document_upload_intents i
+        where i.id = ${input.intentId}
+          and i.status = 'created'
+          and i.document_id is null
+          and i.expires_at > now()
+        on conflict (intent_id, chunk_index) do update
+          set bytes = excluded.bytes, byte_length = excluded.byte_length, created_at = now()
+        returning chunk_index`;
+      if (rows.length === 0) throw new Error("Upload intent cannot accept more data.");
+    },
+
+    async listUploadChunks(intentId) {
+      const rows = await sql<{ chunk_index: number; bytes: Uint8Array }[]>`
+        select chunk_index, bytes from document_upload_chunks
+        where intent_id = ${intentId} order by chunk_index asc`;
+      return rows.map((row) => ({ chunkIndex: row.chunk_index, bytes: new Uint8Array(row.bytes) }));
+    },
+
+    async deleteUploadChunks(intentId) {
+      await sql`delete from document_upload_chunks where intent_id = ${intentId}`;
     },
 
     /**

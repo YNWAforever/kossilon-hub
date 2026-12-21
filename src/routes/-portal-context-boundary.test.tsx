@@ -46,6 +46,7 @@ vi.mock("../features/documents/server-fns", () => ({
   createDocumentUploadIntent: vi.fn(),
   downloadDocument: vi.fn(),
   finalizeDocumentUpload: vi.fn(),
+  uploadDocumentChunk: vi.fn(),
 }));
 import { Route } from "./portal";
 const Page = Route.options.component!;

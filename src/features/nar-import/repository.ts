@@ -206,6 +206,36 @@ export type StageBatchInput = {
   read: NarSheetReadResult;
 };
 
+/** H5: a short-lived chunked-upload session for one workbook, owned by one Admin. */
+export type NarImportUploadSession = {
+  id: string;
+  authUserId: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  expiresAt: string;
+};
+
+type UploadSessionRow = {
+  id: string;
+  auth_user_id: string;
+  file_name: string;
+  size_bytes: string | number;
+  sha256: string;
+  expires_at: Date | string;
+};
+
+function mapUploadSession(row: UploadSessionRow): NarImportUploadSession {
+  return {
+    id: row.id,
+    authUserId: row.auth_user_id,
+    fileName: row.file_name,
+    sizeBytes: Number(row.size_bytes),
+    sha256: row.sha256,
+    expiresAt: new Date(row.expires_at).toISOString(),
+  };
+}
+
 export type NarImportRepository = {
   /**
    * Parse results in, staged batch out. Idempotent on the source bytes: the same
@@ -225,6 +255,28 @@ export type NarImportRepository = {
     authUserId: string;
     expectedCompanyId?: string | null;
   }): Promise<void>;
+  /**
+   * H5 chunked upload staging. Opening a session re-checks Admin authority
+   * against the database and sweeps sessions (and, by cascade, chunks) that
+   * have expired, so abandoned uploads do not accumulate.
+   */
+  createUploadSession(input: {
+    authUserId: string;
+    createdBy: string;
+    fileName: string;
+    sizeBytes: number;
+    sha256: string;
+    expiresAt: string;
+  }): Promise<NarImportUploadSession>;
+  getUploadSession(id: string): Promise<NarImportUploadSession | null>;
+  /** Stores one chunk while the session is unexpired; a re-sent index overwrites. */
+  stageUploadChunk(input: {
+    sessionId: string;
+    chunkIndex: number;
+    bytes: Uint8Array;
+  }): Promise<void>;
+  listUploadChunks(sessionId: string): Promise<{ chunkIndex: number; bytes: Uint8Array }[]>;
+  deleteUploadSession(sessionId: string): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -424,6 +476,51 @@ export function createNarImportRepository(
         await tx`insert into company_external_references(source_system,external_client_id,company_id,mapped_by) values(${system},${input.externalClientId},${input.companyId},${input.mappedBy}) on conflict(source_system,external_client_id) do update set company_id=excluded.company_id,mapped_by=excluded.mapped_by,updated_at=now()`;
         await tx`insert into nar_mapping_events(source_system,external_client_id,before_company_id,after_company_id,actor_user_id) values(${system},${input.externalClientId},${old?.company_id ?? null},${input.companyId},${input.mappedBy})`;
       });
+    },
+
+    async createUploadSession(input) {
+      return withTransaction(sql, async (tx) => {
+        await requireCurrentNarAdmin(tx, { userId: input.createdBy, authUserId: input.authUserId });
+        await tx`delete from nar_import_upload_sessions where expires_at <= now()`;
+        const [row] = await tx<UploadSessionRow[]>`
+          insert into nar_import_upload_sessions
+            (auth_user_id, created_by, file_name, size_bytes, sha256, expires_at)
+          values (${input.authUserId}, ${input.createdBy}, ${input.fileName}, ${input.sizeBytes},
+            ${input.sha256}, ${input.expiresAt})
+          returning id, auth_user_id, file_name, size_bytes, sha256, expires_at`;
+        return mapUploadSession(row);
+      });
+    },
+
+    async getUploadSession(id) {
+      const [row] = await sql<UploadSessionRow[]>`
+        select id, auth_user_id, file_name, size_bytes, sha256, expires_at
+        from nar_import_upload_sessions where id = ${id}`;
+      return row ? mapUploadSession(row) : null;
+    },
+
+    async stageUploadChunk(input) {
+      const bytes = Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength);
+      const rows = await sql<{ chunk_index: number }[]>`
+        insert into nar_import_upload_chunks (session_id, chunk_index, bytes, byte_length)
+        select s.id, ${input.chunkIndex}, ${bytes}, ${input.bytes.byteLength}
+        from nar_import_upload_sessions s
+        where s.id = ${input.sessionId} and s.expires_at > now()
+        on conflict (session_id, chunk_index) do update
+          set bytes = excluded.bytes, byte_length = excluded.byte_length, created_at = now()
+        returning chunk_index`;
+      if (rows.length === 0) throw new Error("Import upload session cannot accept more data.");
+    },
+
+    async listUploadChunks(sessionId) {
+      const rows = await sql<{ chunk_index: number; bytes: Uint8Array }[]>`
+        select chunk_index, bytes from nar_import_upload_chunks
+        where session_id = ${sessionId} order by chunk_index asc`;
+      return rows.map((row) => ({ chunkIndex: row.chunk_index, bytes: new Uint8Array(row.bytes) }));
+    },
+
+    async deleteUploadSession(sessionId) {
+      await sql`delete from nar_import_upload_sessions where id = ${sessionId}`;
     },
 
     async close() {

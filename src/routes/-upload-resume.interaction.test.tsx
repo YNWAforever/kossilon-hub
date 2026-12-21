@@ -9,6 +9,7 @@ const f = vi.hoisted(() => ({
   documents: vi.fn(),
   intent: vi.fn(),
   finalize: vi.fn(),
+  chunk: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
@@ -32,9 +33,11 @@ vi.mock("../features/documents/server-fns", () => ({
   listDocumentPage: f.documents,
   createDocumentUploadIntent: f.intent,
   finalizeDocumentUpload: f.finalize,
+  uploadDocumentChunk: f.chunk,
   downloadDocument: vi.fn(),
 }));
 import { Route } from "./portal";
+import { UPLOAD_CHUNK_BASE64_LENGTH, UPLOAD_CHUNK_BYTES } from "@/lib/chunked-upload";
 const companyId = "98d2f4c9-0150-4150-8150-000000000003",
   caseId = "98d2f4c9-0150-4150-8150-000000000004",
   itemId = "98d2f4c9-0150-4150-8150-000000000007";
@@ -46,7 +49,13 @@ type Attempt = {
   documentId: string | null;
   [key: string]: unknown;
 };
-let attempts: Attempt[], saved: object[], lostCreate: boolean, lostFinalize: boolean;
+let attempts: Attempt[],
+  saved: object[],
+  lostCreate: boolean,
+  lostFinalize: boolean,
+  failChunkOnce: number | null;
+// Staged chunk lengths per intent, as the server's staging table would hold them.
+let staged: Map<string, Map<number, number>>;
 const clients: QueryClient[] = [];
 beforeEach(() => {
   vi.resetAllMocks();
@@ -56,6 +65,8 @@ beforeEach(() => {
   saved = [];
   lostCreate = false;
   lostFinalize = false;
+  failChunkOnce = null;
+  staged = new Map();
   f.cases.mockImplementation(async () => ({
     id: caseId,
     companyId,
@@ -99,9 +110,32 @@ beforeEach(() => {
     }
     return structuredClone(row);
   });
-  f.finalize.mockImplementation(async ({ data }: { data: { intentId: string } }) => {
+  f.chunk.mockImplementation(
+    async ({ data }: { data: { intentId: string; chunkIndex: number; bodyBase64: string } }) => {
+      const row = attempts.find((a) => a.id === data.intentId)!;
+      if (row.documentId || row.status !== "created")
+        throw Error("Upload intent cannot accept more data.");
+      // Vercel refuses request bodies over 4.5 MB: no chunk may approach that.
+      expect(data.bodyBase64.length).toBeLessThanOrEqual(UPLOAD_CHUNK_BASE64_LENGTH);
+      if (failChunkOnce === data.chunkIndex) {
+        failChunkOnce = null;
+        throw Error("Network dropped mid-upload");
+      }
+      const slots = staged.get(row.id) ?? new Map<number, number>();
+      slots.set(data.chunkIndex, atob(data.bodyBase64).length);
+      staged.set(row.id, slots);
+      return { intentId: row.id, chunkIndex: data.chunkIndex, chunkCount: 0 };
+    },
+  );
+  f.finalize.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+    // The finalize request carries no file body any more.
+    expect(Object.keys(data)).toEqual(["intentId"]);
     const row = attempts.find((a) => a.id === data.intentId)!;
     if (!row.documentId) {
+      const slots = staged.get(row.id) ?? new Map<number, number>();
+      const total = [...slots.values()].reduce((sum, length) => sum + length, 0);
+      if (total !== row.sizeBytes) throw Error("Upload is missing chunks; resend the file.");
+      staged.delete(row.id);
       row.documentId = `98d2f4c9-0150-4150-8150-${String(200 + saved.length).padStart(12, "0")}`;
       row.status = "quarantined";
       saved.push({
@@ -173,6 +207,26 @@ it("reuses one logical upload after a near-limit PDF commits but its response is
     attempts[0].id,
     attempts[0].id,
   ]);
+  // H5: a near-10MB file goes out as 2 MiB chunks, never as one request body,
+  // and the retry after a committed receipt does not resend them.
+  expect(f.chunk.mock.calls.map((c) => c[0].data.chunkIndex)).toEqual([0, 1, 2, 3, 4]);
+  expect(
+    f.chunk.mock.calls.every((c) => atob(c[0].data.bodyBase64).length <= UPLOAD_CHUNK_BYTES),
+  ).toBe(true);
+}, 20_000);
+it("resumes a chunked upload whose connection dropped part-way by resending its chunks", async () => {
+  failChunkOnce = 1;
+  await view();
+  await choose(3 * 1024 * 1024);
+  fireEvent.click(screen.getByRole("button", { name: "安全上載" }));
+  fireEvent.click(await screen.findByRole("button", { name: "重試" }));
+  await screen.findByText(/已收到，等待掃描/);
+  expect(attempts).toHaveLength(1);
+  expect(saved).toHaveLength(1);
+  // First pass stopped at the failed chunk; the retry resent from the start
+  // against the same intent, which the server treats as idempotent overwrites.
+  expect(f.chunk.mock.calls.map((c) => c[0].data.chunkIndex)).toEqual([0, 1, 0, 1]);
+  expect(f.finalize).toHaveBeenCalledTimes(1);
 }, 20_000);
 it("reuses the request identity when even the intent response was lost", async () => {
   lostCreate = true;

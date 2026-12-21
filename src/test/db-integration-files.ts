@@ -36,6 +36,7 @@ export const DB_INTEGRATION_TEST_FILES = [
   "src/features/nar-import/apply.integration.test.ts",
   "src/features/nar-import/scale.integration.test.ts",
   "src/features/nar-import/mixed-xlsx.integration.test.ts",
+  "src/features/nar-import/upload-session.integration.test.ts",
   "scripts/audit-schema-readiness.test.ts",
   "scripts/prepare-historical-schema-release.test.ts",
   // Rehearsal subprocess refusal uses a DB URL; retain the conservative registry gate.
@@ -61,6 +62,7 @@ export const DB_INTEGRATION_TEST_FILES = [
   "src/features/documents/upload-resume.integration.test.ts",
   "src/features/documents/company-document-register.integration.test.ts",
   "src/features/documents/document-volume.integration.test.ts",
+  "src/features/documents/upload-chunks.integration.test.ts",
   "src/features/incorporation/repository.test.ts",
   "src/features/incorporation/checklist-recovery.integration.test.ts",
   "src/features/incorporation/read-page.integration.test.ts",

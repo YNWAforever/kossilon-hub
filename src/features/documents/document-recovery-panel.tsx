@@ -8,8 +8,19 @@ import {
   previewDocumentRecovery,
   readDocumentUploadReceipt,
   readOpenDocumentRecovery,
+  uploadDocumentChunk,
   type OpenDocumentRecoveryLookup,
 } from "./server-fns";
+import { sendFileInChunks } from "@/lib/chunked-upload";
+
+/**
+ * Stages the file in 2 MiB chunks, then finalizes. Vercel refuses request
+ * bodies over 4.5 MB, so the bytes never travel in one request (H5).
+ */
+async function sendAndFinalize(intentId: string, bytes: Uint8Array) {
+  await sendFileInChunks(bytes, (chunk) => uploadDocumentChunk({ data: { intentId, ...chunk } }));
+  await finalizeDocumentUpload({ data: { intentId } });
+}
 
 export function DocumentRecoveryPanel({
   documentId,
@@ -36,12 +47,8 @@ async function fileFingerprint(file: File) {
   const checksum = Array.from(new Uint8Array(digest), (value) =>
     value.toString(16).padStart(2, "0"),
   ).join("");
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 8192)
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
   return {
     bytes,
-    binary,
     fileName: file.name,
     contentType: file.type,
     sizeBytes: file.size,
@@ -178,9 +185,7 @@ function DocumentRecoverySession({
       rememberIntent(intent.id);
       if (intent.status !== "created")
         throw new Error("Recovery already received; reconcile before further upload.");
-      await finalizeDocumentUpload({
-        data: { intentId: intent.id, bodyBase64: btoa(fingerprint.binary) },
-      });
+      await sendAndFinalize(intent.id, fingerprint.bytes);
       return { kind: "uploaded" as const };
     },
     onSuccess: (result) => {
@@ -256,9 +261,7 @@ function DocumentRecoverySession({
         return { kind: "refresh" as const, found };
       }
       resumeWriteStarted.current = true;
-      await finalizeDocumentUpload({
-        data: { intentId: found.intentId, bodyBase64: btoa(fingerprint.binary) },
-      });
+      await sendAndFinalize(found.intentId, fingerprint.bytes);
       return { kind: "finalized" as const };
     },
     onSuccess: (result) => {

@@ -30,6 +30,13 @@ import {
 } from "./storage";
 import { DocumentVersionConflictError, withDocumentVersionConflict } from "./version-conflict";
 import { documentSearchFields } from "./list-filters";
+import {
+  UPLOAD_CHUNK_BASE64_LENGTH,
+  assembleUploadChunks,
+  assertUploadChunkPlacement,
+  base64ToBytes,
+  uploadChunkCount,
+} from "@/lib/chunked-upload";
 
 export function createDocumentStorageForProviderMode(
   providerMode: ProviderMode,
@@ -237,11 +244,6 @@ const committedUploadDocument = createServerOnlyFn(
     return document;
   },
 );
-
-function bytesFromBase64(value: string): Uint8Array {
-  const binary = atob(value);
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
 
 export async function createDocumentUploadIntentForActor(
   actor: AuthenticatedActor,
@@ -472,6 +474,97 @@ export async function finalizeDocumentUploadForActor(
   });
 }
 
+/**
+ * One chunk of a chunked upload (H5). Vercel Functions refuse request bodies
+ * over 4.5 MB, so the browser sends the file in 2 MiB chunks that are staged in
+ * Postgres until finalize assembles them.
+ *
+ * Authorizes exactly as finalize does -- operating profile, intent access
+ * subject, intent ownership -- and only while the intent is still open. The
+ * chunk's placement is validated before anything is stored, which keeps the
+ * staged total within the declared size; a re-sent index overwrites its slot.
+ */
+export async function stageDocumentUploadChunkForActor(
+  actor: AuthenticatedActor,
+  input: { intentId: string; chunkIndex: number; bytes: Uint8Array },
+  dependencies: DocumentOperationDependencies,
+) {
+  if (currentOperatingProfile().allows.documentUploadIntake === "disabled") {
+    throw new Error("Operating profile does not allow document uploads.");
+  }
+  const intent = await dependencies.repository.getUploadIntent(input.intentId);
+  if (!intent) throw new Error("Upload intent not found.");
+  await authorizeIntentById(actor, input.intentId, dependencies);
+  if (intent.requestedByAuthUserId !== actor.authUserId) {
+    throw new Error("Forbidden: upload intent belongs to another user.");
+  }
+  if (intent.documentId || intent.status !== "created")
+    throw new Error("Upload intent cannot accept more data.");
+  if (Date.parse(intent.expiresAt) <= Date.now()) throw new Error("Upload intent expired.");
+  assertUploadChunkPlacement({
+    totalBytes: intent.expectedSizeBytes,
+    chunkIndex: input.chunkIndex,
+    byteLength: input.bytes.byteLength,
+  });
+  // The insert re-checks that the intent is open in SQL, so a chunk racing a
+  // finalize or the expiry sweep is refused rather than orphaned.
+  await dependencies.repository.stageUploadChunk({
+    intentId: input.intentId,
+    chunkIndex: input.chunkIndex,
+    bytes: input.bytes,
+  });
+  return {
+    intentId: input.intentId,
+    chunkIndex: input.chunkIndex,
+    chunkCount: uploadChunkCount(intent.expectedSizeBytes),
+  };
+}
+
+/**
+ * Finalize a chunked upload: assemble the staged chunks in order (refusing a
+ * gap, an extra chunk or a size mismatch), then run finalizeDocumentUploadForActor
+ * unchanged -- the same size and SHA-256 checks, authorization and storage PUT.
+ * Staged rows are dropped only after a successful finalize; on failure they stay
+ * so the client can resend just what is needed, and the expiry sweep removes
+ * them if it never does.
+ */
+export async function finalizeStagedDocumentUploadForActor(
+  actor: AuthenticatedActor,
+  intentId: string,
+  dependencies: DocumentOperationDependencies,
+) {
+  if (currentOperatingProfile().allows.documentUploadIntake === "disabled") {
+    throw new Error("Operating profile does not allow document uploads.");
+  }
+  const intent = await dependencies.repository.getUploadIntent(intentId);
+  if (!intent) throw new Error("Upload intent not found.");
+  await authorizeIntentById(actor, intentId, dependencies);
+  if (intent.requestedByAuthUserId !== actor.authUserId) {
+    throw new Error("Forbidden: upload intent belongs to another user.");
+  }
+  if (intent.documentId) {
+    // Replay after a receipt the client never saw. Same readback and re-check
+    // as finalizeDocumentUploadForActor's replay branch; the bytes were already
+    // verified and stored when the document was committed.
+    const document = await committedUploadDocument(
+      intent,
+      await dependencies.repository.getDocument(intent.documentId),
+    );
+    await authorizeIntentById(actor, intentId, dependencies);
+    await dependencies.repository.deleteUploadChunks(intentId);
+    return document;
+  }
+  if (intent.status !== "created") throw new Error("Upload intent cannot be finalized.");
+  if (Date.parse(intent.expiresAt) <= Date.now()) throw new Error("Upload intent expired.");
+  const body = assembleUploadChunks(
+    await dependencies.repository.listUploadChunks(intentId),
+    intent.expectedSizeBytes,
+  );
+  const document = await finalizeDocumentUploadForActor(actor, intentId, body, dependencies);
+  await dependencies.repository.deleteUploadChunks(intentId);
+  return document;
+}
+
 export async function scanQuarantinedDocumentForActor(
   actor: AuthenticatedActor,
   intentId: string,
@@ -612,16 +705,18 @@ export async function listDocumentPageForActor(
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 /**
- * The declared size is capped on the intent, but the upload body was only
- * `z.string().min(1)` — unbounded. bytesFromBase64 decoded the whole thing before
- * finalizeDocumentUploadForActor compared byteLength to the intent, so a caller
- * with any valid intent could hand the Worker a several-hundred-megabyte string
- * and OOM it against the 128MB limit before the size check ever ran.
- *
- * Bounding the encoded length rejects that at the validator, ahead of any
- * allocation. 4 characters per 3 bytes, plus padding.
+ * Upload bodies arrive as chunks (H5): Vercel Functions refuse request bodies
+ * over 4.5 MB, so the old single-request finalize failed above ~3.3 MB. Each
+ * chunk's encoded length is bounded at the validator, ahead of any decode, so a
+ * caller cannot hand the server an oversized string to allocate either.
  */
-const MAX_UPLOAD_BASE64_LENGTH = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4;
+const uploadChunkSchema = z
+  .object({
+    intentId: z.string().guid(),
+    chunkIndex: z.number().int().min(0).max(63),
+    bodyBase64: z.string().min(1).max(UPLOAD_CHUNK_BASE64_LENGTH),
+  })
+  .strict();
 
 const createIntentSchema = z
   .object({
@@ -706,18 +801,28 @@ export const readDocumentUploadReceipt = createServerFn({ method: "GET" })
     ),
   );
 
-export const finalizeDocumentUpload = createServerFn({ method: "POST" })
-  .validator(
-    intentIdSchema.extend({ bodyBase64: z.string().min(1).max(MAX_UPLOAD_BASE64_LENGTH) }).strict(),
-  )
+export const uploadDocumentChunk = createServerFn({ method: "POST" })
+  .validator(uploadChunkSchema)
   .handler(({ data }) =>
     withDefaultDocumentContext((actor, dependencies) =>
-      finalizeDocumentUploadForActor(
+      stageDocumentUploadChunkForActor(
         actor,
-        data.intentId,
-        bytesFromBase64(data.bodyBase64),
+        {
+          intentId: data.intentId,
+          chunkIndex: data.chunkIndex,
+          bytes: base64ToBytes(data.bodyBase64),
+        },
         dependencies,
       ),
+    ),
+  );
+
+/** Assembles the chunks staged by uploadDocumentChunk; accepts no body itself. */
+export const finalizeDocumentUpload = createServerFn({ method: "POST" })
+  .validator(intentIdSchema)
+  .handler(({ data }) =>
+    withDefaultDocumentContext((actor, dependencies) =>
+      finalizeStagedDocumentUploadForActor(actor, data.intentId, dependencies),
     ),
   );
 

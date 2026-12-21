@@ -15,6 +15,7 @@ const f = vi.hoisted(() => ({
   documents: vi.fn(),
   intent: vi.fn(),
   finalize: vi.fn(),
+  chunk: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
@@ -38,6 +39,7 @@ vi.mock("../features/documents/server-fns", () => ({
   listDocumentPage: f.documents,
   createDocumentUploadIntent: f.intent,
   finalizeDocumentUpload: f.finalize,
+  uploadDocumentChunk: f.chunk,
   downloadDocument: vi.fn(),
 }));
 import { Route } from "./portal";
@@ -80,7 +82,13 @@ beforeEach(() => {
     documents: structuredClone(saved),
     nextCursor: null,
   }));
-  f.intent.mockResolvedValue({ id: "4e52ac19-0149-4149-8149-000000000008" });
+  f.intent.mockResolvedValue({
+    id: "4e52ac19-0149-4149-8149-000000000008",
+    status: "created",
+    documentId: null,
+    expiresAt: "2099-01-01T00:00:00Z",
+  });
+  f.chunk.mockResolvedValue({});
   f.finalize.mockImplementation(async () => {
     received = true;
     saved.push({

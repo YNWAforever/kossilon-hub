@@ -8,6 +8,14 @@ import type { NarApplyRepository } from "./apply";
 import { readNarSheet, type NarSheetReadResult } from "./mapping";
 import type { NarImportRepository } from "./repository";
 import { readXlsxWorkbook, XlsxFormatError } from "./xlsx/workbook";
+import {
+  UPLOAD_CHUNK_BASE64_LENGTH,
+  UPLOAD_CHUNK_BYTES,
+  assembleUploadChunks,
+  assertUploadChunkPlacement,
+  base64ToBytes,
+  uploadChunkCount,
+} from "@/lib/chunked-upload";
 
 /**
  * The import's request-facing edge.
@@ -21,9 +29,13 @@ import { readXlsxWorkbook, XlsxFormatError } from "./xlsx/workbook";
  * cannot invent a CR number.
  */
 
-/** Bounded before any allocation: the base64 body is decoded whole. */
+/**
+ * The workbook cap. Bytes arrive as 2 MiB chunks staged in Postgres (H5: Vercel
+ * Functions refuse request bodies over 4.5 MB), each bounded at its validator.
+ */
 const MAX_WORKBOOK_BYTES = 25 * 1024 * 1024;
-const MAX_WORKBOOK_BASE64_LENGTH = Math.ceil(MAX_WORKBOOK_BYTES / 3) * 4;
+/** Long enough to send 25 MB over a slow office link; swept when a new session opens. */
+const UPLOAD_SESSION_TTL_MS = 30 * 60 * 1000;
 
 export type NarImportDependencies = {
   repository: NarImportRepository;
@@ -50,11 +62,6 @@ async function withContext<T>(
   } finally {
     await dependencies.repository.close();
   }
-}
-
-function bytesFromBase64(value: string): Uint8Array {
-  const binary = atob(value);
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
 async function sha256Hex(body: Uint8Array): Promise<string> {
@@ -92,13 +99,132 @@ export type StageNarImportInput = {
   returnYear: number;
 };
 
+/** Whole-body entry point, kept for in-process callers and tests. */
 export async function stageNarImportForActor(
   actor: AuthenticatedActor,
   input: StageNarImportInput,
   dependencies: NarImportDependencies,
 ) {
+  assertImportAuthority(actor);
+  return stageNarWorkbookForActor(
+    actor,
+    {
+      fileName: input.fileName,
+      bytes: base64ToBytes(input.bodyBase64),
+      sheetName: input.sheetName,
+      returnYear: input.returnYear,
+    },
+    dependencies,
+  );
+}
+
+function assertSessionUsable(
+  actor: AuthenticatedActor,
+  session: Awaited<ReturnType<NarImportDependencies["repository"]["getUploadSession"]>>,
+) {
+  if (!session) throw new Error("Import upload session not found.");
+  if (session.authUserId !== actor.authUserId)
+    throw new Error("Forbidden: import upload session belongs to another user.");
+  if (Date.parse(session.expiresAt) <= Date.now())
+    throw new Error("Import upload session expired; choose the file again.");
+  return session;
+}
+
+/** Opens a chunked upload for one workbook (H5). */
+export async function createNarImportUploadForActor(
+  actor: AuthenticatedActor,
+  input: { fileName: string; sizeBytes: number; sha256: string },
+  dependencies: NarImportDependencies,
+) {
   const staff = assertImportAuthority(actor);
-  const bytes = bytesFromBase64(input.bodyBase64);
+  if (!Number.isInteger(input.sizeBytes) || input.sizeBytes <= 0)
+    throw new Error("The uploaded workbook is empty.");
+  if (input.sizeBytes > MAX_WORKBOOK_BYTES)
+    throw new Error("The workbook is too large; the limit is 25 MB.");
+  const session = await dependencies.repository.createUploadSession({
+    authUserId: staff.authUserId,
+    createdBy: staff.userId!,
+    fileName: input.fileName,
+    sizeBytes: input.sizeBytes,
+    sha256: input.sha256,
+    expiresAt: new Date(Date.now() + UPLOAD_SESSION_TTL_MS).toISOString(),
+  });
+  return {
+    sessionId: session.id,
+    chunkBytes: UPLOAD_CHUNK_BYTES,
+    chunkCount: uploadChunkCount(session.sizeBytes),
+  };
+}
+
+/**
+ * One chunk of a workbook. Same Admin authority as staging, plus session
+ * ownership and expiry; placement is validated before anything is stored, so
+ * the staged total can never exceed the declared size. Re-sending an index is
+ * an idempotent overwrite.
+ */
+export async function stageNarImportChunkForActor(
+  actor: AuthenticatedActor,
+  input: { sessionId: string; chunkIndex: number; bytes: Uint8Array },
+  dependencies: NarImportDependencies,
+) {
+  assertImportAuthority(actor);
+  const session = assertSessionUsable(
+    actor,
+    await dependencies.repository.getUploadSession(input.sessionId),
+  );
+  assertUploadChunkPlacement({
+    totalBytes: session.sizeBytes,
+    chunkIndex: input.chunkIndex,
+    byteLength: input.bytes.byteLength,
+  });
+  await dependencies.repository.stageUploadChunk(input);
+  return { sessionId: session.id, chunkIndex: input.chunkIndex };
+}
+
+/**
+ * Assembles a session's chunks (refusing a gap or size mismatch), verifies the
+ * declared SHA-256, then stages exactly as the whole-body path always did --
+ * same parser refusals, same advisory lock and SHA dedup in stageBatch. The
+ * session is dropped only after success; one left behind by a failed parse is
+ * swept once it expires (the next createUploadSession deletes expired ones).
+ */
+export async function stageNarImportUploadForActor(
+  actor: AuthenticatedActor,
+  input: { sessionId: string; sheetName?: string; returnYear: number },
+  dependencies: NarImportDependencies,
+) {
+  assertImportAuthority(actor);
+  const session = assertSessionUsable(
+    actor,
+    await dependencies.repository.getUploadSession(input.sessionId),
+  );
+  const bytes = assembleUploadChunks(
+    await dependencies.repository.listUploadChunks(session.id),
+    session.sizeBytes,
+  );
+  if ((await sha256Hex(bytes)) !== session.sha256)
+    throw new Error("Uploaded checksum does not match the declared workbook.");
+  const result = await stageNarWorkbookForActor(
+    actor,
+    {
+      fileName: session.fileName,
+      bytes,
+      sheetName: input.sheetName,
+      returnYear: input.returnYear,
+    },
+    dependencies,
+  );
+  await dependencies.repository.deleteUploadSession(session.id);
+  return result;
+}
+
+async function stageNarWorkbookForActor(
+  actor: AuthenticatedActor,
+  input: { fileName: string; bytes: Uint8Array; sheetName?: string; returnYear: number },
+  dependencies: NarImportDependencies,
+) {
+  const staff = assertImportAuthority(actor);
+  const bytes = input.bytes;
   if (bytes.byteLength === 0) throw new Error("The uploaded workbook is empty.");
 
   let workbook;
@@ -185,10 +311,25 @@ export async function mapNarImportCompanyForActor(
   return { mapped: true as const };
 }
 
-const stageSchema = z
+const createUploadSchema = z
   .object({
     fileName: z.string().trim().min(1).max(255),
-    bodyBase64: z.string().min(1).max(MAX_WORKBOOK_BASE64_LENGTH),
+    sizeBytes: z.number().int().positive().max(MAX_WORKBOOK_BYTES),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict();
+
+const uploadChunkSchema = z
+  .object({
+    sessionId: z.string().guid(),
+    chunkIndex: z.number().int().min(0).max(63),
+    bodyBase64: z.string().min(1).max(UPLOAD_CHUNK_BASE64_LENGTH),
+  })
+  .strict();
+
+const stageSchema = z
+  .object({
+    sessionId: z.string().guid(),
     sheetName: z.string().trim().min(1).max(120).optional(),
     // Chosen by the staff member, never read out of the sheet name. The supplied
     // sheet is called "8.2025" and is historical; inferring a period from that
@@ -197,10 +338,33 @@ const stageSchema = z
   })
   .strict();
 
+export const createNarImportUpload = createServerFn({ method: "POST" })
+  .validator(createUploadSchema)
+  .handler(({ data }) =>
+    withContext((actor, dependencies) => createNarImportUploadForActor(actor, data, dependencies)),
+  );
+
+export const uploadNarImportChunk = createServerFn({ method: "POST" })
+  .validator(uploadChunkSchema)
+  .handler(({ data }) =>
+    withContext((actor, dependencies) =>
+      stageNarImportChunkForActor(
+        actor,
+        {
+          sessionId: data.sessionId,
+          chunkIndex: data.chunkIndex,
+          bytes: base64ToBytes(data.bodyBase64),
+        },
+        dependencies,
+      ),
+    ),
+  );
+
+/** Parses and stages the workbook assembled from an upload session's chunks. */
 export const stageNarImportBatch = createServerFn({ method: "POST" })
   .validator(stageSchema)
   .handler(({ data }) =>
-    withContext((actor, dependencies) => stageNarImportForActor(actor, data, dependencies)),
+    withContext((actor, dependencies) => stageNarImportUploadForActor(actor, data, dependencies)),
   );
 
 export const listNarImportBatches = createServerFn({ method: "GET" })

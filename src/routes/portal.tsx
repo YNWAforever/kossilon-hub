@@ -30,7 +30,9 @@ import {
   downloadDocument,
   finalizeDocumentUpload,
   listDocumentPage,
+  uploadDocumentChunk,
 } from "../features/documents/server-fns";
+import { sendFileInChunks, uploadProgressLabel } from "../lib/chunked-upload";
 import { DOCUMENT_CATEGORIES, type DocumentCategory } from "../features/documents/types";
 import {
   createUploadJournal,
@@ -974,9 +976,32 @@ function ScopedDocumentPanel({
         ...current,
         [key]: { state: "uploading", stage: "傳送完整檔案或核實已收到的結果…" },
       }));
-      const received = await finalizeDocumentUpload({
-        data: { intentId: intent.id, bodyBase64: bytesToBase64(bytes) },
-      });
+      // Chunked (H5): Vercel refuses request bodies over 4.5 MB, so the file is
+      // staged on the server in 2 MiB pieces and finalize assembles them. An
+      // intent that already holds a document skips straight to finalize, which
+      // returns that receipt; a still-open intent is (re)sent from the start --
+      // a re-sent chunk index is an idempotent overwrite on the server.
+      if (intent.status === "created" && !intent.documentId) {
+        await sendFileInChunks(
+          bytes,
+          (chunk) => uploadDocumentChunk({ data: { intentId: intent.id, ...chunk } }),
+          {
+            onProgress: (sent, total) => {
+              if (!alive.current) return;
+              setOutcomes((current) => ({
+                ...current,
+                [key]: { state: "uploading", stage: uploadProgressLabel(sent, total) },
+              }));
+            },
+          },
+        );
+        if (!alive.current) return;
+        setOutcomes((current) => ({
+          ...current,
+          [key]: { state: "uploading", stage: "核實已收到的檔案…" },
+        }));
+      }
+      const received = await finalizeDocumentUpload({ data: { intentId: intent.id } });
       // Consume the server's actual targeted result: the finalized document
       // names the requirement it answers, so the journal keeps the server's id
       // rather than the client's guess if they somehow differ.
@@ -1023,9 +1048,9 @@ function ScopedDocumentPanel({
     batchPending.current = true;
     setUploading(true);
     try {
-      // Sequential on purpose: each upload sends the whole body through a single
-      // Worker request, and firing a batch at once is how a large intake becomes
-      // a memory failure rather than a slow one.
+      // Sequential on purpose: each upload holds the whole file in memory while
+      // its chunks are sent, and firing a batch at once is how a large intake
+      // becomes a memory failure rather than a slow one.
       for (const candidate of candidates) {
         if (!alive.current) break;
         await uploadOne(candidate);
@@ -1272,14 +1297,6 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join(
     "",
   );
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  }
-  return btoa(binary);
 }
 
 function primaryActionLabel(action: ClientPortalRequiredAction): string {
