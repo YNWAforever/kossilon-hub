@@ -13,16 +13,25 @@ import { assertMaintenanceSchema, MaintenanceSchemaError } from "./maintenance-s
 import { resolveAttestedCommit } from "./build-attestation";
 import { embeddedBuildAttestation } from "./embedded-build";
 import { currentOperatingProfile } from "@/features/runtime/operating-profile";
+import { scheduledMaintenanceIntervalSeconds } from "@/features/operations/health";
 /**
- * One claim per tick, on purpose.
+ * Scan claims per tick, derived from the declared schedule.
  *
- * The rollout starts scanning slowly: a busy schedule that claims
- * twenty files would spend the whole tick inside one provider call chain and
- * turn a provider outage into a stalled scheduler. One file per tick is 288 a
- * day, which is enough to drain a pilot queue while keeping the blast radius of
- * a single bad verdict small and observable.
+ * The rollout scans slowly on purpose: a tick that claims twenty files would
+ * spend itself inside one provider call chain and turn a provider outage into a
+ * stalled scheduler. The budget is one file per five minutes -- 288 a day --
+ * which drains a pilot queue while keeping the blast radius of a single bad
+ * verdict small and observable. On the five-minute cadence that is one claim
+ * per tick; on the paused pilot's hourly cadence it is twelve, so moving the
+ * cron does not silently cut daily throughput twelvefold.
  */
-const DOCUMENT_SCAN_BATCH_LIMIT = 1;
+const DOCUMENT_SCANS_PER_FIVE_MINUTES = 1;
+
+export function documentScanBatchLimit(intervalSeconds: number): number {
+  return Math.max(1, Math.ceil(intervalSeconds / 300) * DOCUMENT_SCANS_PER_FIVE_MINUTES);
+}
+
+const DOCUMENT_SCAN_BATCH_LIMIT = documentScanBatchLimit(scheduledMaintenanceIntervalSeconds());
 
 export const SAFE_SCHEDULED_JOBS: readonly MaintenanceJobKind[] = [
   "evaluateEscalations",
@@ -35,7 +44,7 @@ export const SAFE_SCHEDULED_JOBS: readonly MaintenanceJobKind[] = [
   // enablement after a long silence reviewable instead of a mass mailing.
   "runReminderSweeps",
   "dispatchNotifications",
-  // The document lifecycle. Bounded to one claim per tick and deliberately
+  // The document lifecycle. Bounded per tick (see DOCUMENT_SCAN_BATCH_LIMIT) and deliberately
   // separate from the reminder sweep: a scan provider timeout must not decide
   // whether a reminder was evaluated, and vice versa.
   "runDocumentPipeline",
@@ -218,6 +227,8 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
       retried: summary.retried,
       permanentlyFailed: summary.permanentlyFailed,
       staleSuperseded: summary.staleSuperseded ?? 0,
+      suppressedRecipient: summary.suppressedRecipient ?? 0,
+      deferredForSendWindow: summary.deferredForSendWindow ?? 0,
     };
   }
   if (job === "settleNotificationAttempts" || job === "redactNotifications") {

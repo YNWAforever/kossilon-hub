@@ -152,6 +152,60 @@ export function scheduledMaintenanceIntervalSeconds(): number {
 }
 
 /**
+ * The slowest maintenance cadence under which live client automation may run.
+ *
+ * The hourly schedule exists only to let Neon compute suspend while the
+ * email-first pilot keeps reminders, dispatch and scan release paused. Under
+ * `standard` the same tick evaluates SLA escalations, queues and sends
+ * reminders and releases scanned documents, and an hour of latency on each of
+ * those is a product defect rather than a saving. Five minutes is the cadence
+ * the product ran on before the pilot pause.
+ */
+export const LIVE_AUTOMATION_MAX_INTERVAL_SECONDS = 5 * 60;
+
+export type SchedulerCadence = {
+  state: "ok" | "too-slow-for-profile";
+  profileId: string;
+  intervalSeconds: number;
+  /** Null when the profile places no limit on the cadence. */
+  maxIntervalSeconds: number | null;
+  summary: string | null;
+};
+
+/**
+ * Whether the declared schedule is fast enough for the operating profile.
+ *
+ * Only `standard` turns live automation on, so only `standard` carries a
+ * ceiling. The paused pilot and the locked profile keep the compute saving.
+ */
+export function schedulerCadenceForProfile(input: {
+  profileId: string;
+  intervalSeconds: number;
+}): SchedulerCadence {
+  if (input.profileId !== "standard") {
+    return {
+      state: "ok",
+      profileId: input.profileId,
+      intervalSeconds: input.intervalSeconds,
+      maxIntervalSeconds: null,
+      summary: null,
+    };
+  }
+  const tooSlow = input.intervalSeconds > LIVE_AUTOMATION_MAX_INTERVAL_SECONDS;
+  return {
+    state: tooSlow ? "too-slow-for-profile" : "ok",
+    profileId: input.profileId,
+    intervalSeconds: input.intervalSeconds,
+    maxIntervalSeconds: LIVE_AUTOMATION_MAX_INTERVAL_SECONDS,
+    summary: tooSlow
+      ? `正式營運模式（standard）下背景維護每 ${Math.round(input.intervalSeconds / 60)} 分鐘才執行一次，` +
+        `超過上限 ${LIVE_AUTOMATION_MAX_INTERVAL_SECONDS / 60} 分鐘：提醒、訊息派送、逾期升級及檔案掃描都會延誤。` +
+        "請先恢復五分鐘排程，再啟用正式營運模式。"
+      : null,
+  };
+}
+
+/**
  * Throws rather than falling back if the declared schedule becomes unreadable.
  *
  * A default invented here would be a staleness threshold nobody derived, and it

@@ -92,6 +92,7 @@ export const EXPECTED_MIGRATIONS = [
   "0097_provider_checkout.sql",
   "0098_close_stale_annual_return_work_items.sql",
   "0099_chunked_upload_staging.sql",
+  "0100_checkout_expiry_and_reversals.sql",
 ] as const;
 
 export const ONBOARDING_COMPLETION_MIGRATION = "0084_request_access_onboarding_completion.sql";
@@ -132,6 +133,7 @@ export const ROLLOUT_OPTIONAL_MIGRATIONS = [
   "0097_provider_checkout.sql",
   "0098_close_stale_annual_return_work_items.sql",
   "0099_chunked_upload_staging.sql",
+  "0100_checkout_expiry_and_reversals.sql",
 ] as const;
 
 /** Intake completion and reminder-period history do not gate core writes. */

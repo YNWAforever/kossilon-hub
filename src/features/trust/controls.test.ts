@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { MaintenanceHealth } from "@/features/operations/health";
+import {
+  scheduledMaintenanceIntervalSeconds,
+  type MaintenanceHealth,
+} from "@/features/operations/health";
 import type { JobQueueDepth, QueueDepths } from "@/features/operations/repository";
 import type { SchemaHealth } from "@/features/operations/schema-health";
 import {
   assessTrustOperations,
   TRUST_BACKLOG_AGE_WARNING_SECONDS,
   TRUST_DUE_AGE_WARNING_SECONDS,
+  trustDueAgeWarningSeconds,
   type TrustInput,
 } from "./controls";
 
@@ -193,7 +197,14 @@ describe("trust operational controls", () => {
   });
 
   it("declares the age thresholds explicitly and warns only after them", () => {
-    expect(TRUST_DUE_AGE_WARNING_SECONDS).toBe(15 * 60);
+    // One declared maintenance interval plus a fifteen-minute margin: on the
+    // hourly pilot cadence work legitimately waits up to an hour for the next
+    // tick, so a 15-minute threshold fired routinely and trained operators to
+    // ignore it.
+    expect(TRUST_DUE_AGE_WARNING_SECONDS).toBe(scheduledMaintenanceIntervalSeconds() + 15 * 60);
+    expect(trustDueAgeWarningSeconds(5 * 60)).toBe(20 * 60);
+    expect(trustDueAgeWarningSeconds(60 * 60)).toBe(75 * 60);
+    expect(TRUST_DUE_AGE_WARNING_SECONDS).toBeLessThan(TRUST_BACKLOG_AGE_WARNING_SECONDS);
     expect(TRUST_BACKLOG_AGE_WARNING_SECONDS).toBe(2 * 60 * 60);
     const scan = (oldestPendingAt: string, dueNow: number, pending = 1) =>
       assessTrustOperations(

@@ -96,6 +96,22 @@ maintenance cron plus a fifteen-minute health monitor therefore prevents scale-t
 maintenance runs hourly (`0 * * * *`) and the scheduled smoke checks every two hours (`30 */2 * * *`). Before resuming
 automated reminders or SLA dispatch, restore the five-minute cadence and confirm the revised compute budget first.
 
+**The hourly cadence is pilot-only, and `/api/health` enforces it.** Only `KOSSILON_OPERATING_PROFILE=email-first-pilot`
+(and the locked profile) may run on the hourly tick. Under `standard` (including an unset profile) the tick queues and
+sends reminders, dispatches the outbox, escalates SLA work and releases scanned documents, so `/api/health` returns
+`503` with `cadence.state: "too-slow-for-profile"` whenever the declared schedule is slower than five minutes
+(`LIVE_AUTOMATION_MAX_INTERVAL_SECONDS`). The scheduled smoke then opens the `ops-alert` issue. Switch the profile and the
+cron in the same release: change the cron first (step 4 below), deploy, then set the profile. The document-scan batch
+and the trust "due work" threshold both derive from the declared interval, so they follow the cron automatically.
+
+**Accepted risk: slow dead-scheduler detection while paused.** With an hourly tick, staleness tolerance is two
+intervals (2 hours, because Vercel may fire an hourly cron late within its hour) and the scheduled smoke runs every two
+hours, so a dead scheduler can take up to about 4 hours to raise `ops-alert` (it was about 25 minutes on the five-minute
+cadence). There is no cheap fix that keeps Neon compute suspended: a more frequent health probe wakes compute, which is
+the cost the hourly cadence exists to avoid. This is acceptable only because the pilot sends no automatic reminders and
+dispatches nothing on a schedule; it ends when the five-minute cadence is restored for `standard`. While paused, check
+`/operations` at the start of each working day.
+
 **Actions, fastest first.**
 
 1. Move the project to a Launch organisation or upgrade its organisation out of the free tier. Service resumes without
@@ -109,6 +125,18 @@ automated reminders or SLA dispatch, restore the five-minute cadence and confirm
 **Monitoring gap to know about.** A 503 is what opens the `ops-alert` issue, and that alert runs in GitHub Actions. If
 Actions is refusing to start jobs for billing reasons, no alert fires for a database outage. Check `/api/health` by hand
 whenever Actions has been failing, and do not read silence as health.
+
+## Outbound send window and suppressions
+
+- **Send window.** Client-facing outbox messages leave only between 09:00 and 20:00 Asia/Hong_Kong
+  (`src/features/notifications/send-window.ts`). A row due outside the window is not claimed, keeps its attempt
+  budget, and goes out on the first tick at or after the next 09:00 HKT. Staff-internal SLA alerts
+  (`work_item_sla_*`, sent to staff email only) are exempt. A run that held rows reports `deferredForSendWindow`.
+- **Suppressions.** Before each claim, queued email rows to an address in `pilot_live_email_suppressions`
+  (hard bounce, complaint or provider suppression) are cancelled with `recipient_suppressed` and counted as
+  `suppressedRecipient`. Gap: that ledger is fed only by the pilot live-email status lookup. Production outbox sends
+  have no Resend webhook or status reconciliation of their own, so a bounce on a production reminder is not learned
+  until such an ingestion path exists.
 
 ## Pausing a capability
 
