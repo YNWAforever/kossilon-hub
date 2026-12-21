@@ -40,3 +40,47 @@ export function isValidCrNumber(value: string): boolean {
 export function isValidBrNumber(value: string): boolean {
   return BR_NUMBER.test(normalizeBrNumber(value));
 }
+
+/**
+ * Hong Kong Identity Card number: one or two letters, six digits and a check
+ * character (0-9 or A), usually written A123456(3). The check character is
+ * 11 - (weighted sum mod 11), weights 9..2 over the eight positions, letters
+ * A-Z valued 10-35 and a leading space (single-letter prefix) valued 36; a
+ * result of 10 is written "A" and 11 is written "0".
+ */
+const HKID = /^([A-Z]{1,2})(\d{6})([0-9A])$/;
+export const HKID_MESSAGE = "香港身份證號碼無效，請核對格式及括號內的核對碼（例如 A123456(3)）。";
+export const PASSPORT_MESSAGE = "護照號碼須為 5 至 20 個英文字母或數字。";
+
+export function normalizeHkid(value: string): string {
+  return value.replace(/[\s()]/g, "").toUpperCase();
+}
+
+export function isValidHkid(value: string): boolean {
+  const match = HKID.exec(normalizeHkid(value));
+  if (!match) return false;
+  const [, prefix, digits, check] = match;
+  const letterValue = (letter: string) => letter.charCodeAt(0) - 55;
+  const values = [
+    ...(prefix.length === 1 ? [36] : []),
+    ...[...prefix].map(letterValue),
+    ...[...digits].map(Number),
+  ];
+  const sum = values.reduce((total, value, index) => total + value * (9 - index), 0);
+  const remainder = (11 - (sum % 11)) % 11;
+  return check === (remainder === 10 ? "A" : String(remainder));
+}
+
+export function isValidPassportNumber(value: string): boolean {
+  return /^[A-Z0-9]{5,20}$/.test(value.replace(/\s+/g, "").toUpperCase());
+}
+
+/** The 繁中 error for a number that does not fit its declared type, or null. */
+export function identificationNumberError(
+  type: "hkid" | "passport" | "br_number",
+  value: string,
+): string | null {
+  if (type === "hkid") return isValidHkid(value) ? null : HKID_MESSAGE;
+  if (type === "passport") return isValidPassportNumber(value) ? null : PASSPORT_MESSAGE;
+  return isValidBrNumber(value) ? null : BR_NUMBER_MESSAGE;
+}

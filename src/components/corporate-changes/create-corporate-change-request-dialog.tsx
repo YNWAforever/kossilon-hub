@@ -112,14 +112,18 @@ export function CreateCorporateChangeRequestDialog({
     setSubmitError(null);
   };
 
-  function transferErrors(): { data: CreateChangePayload | null; errors: Record<string, string> } {
+  function validationErrors(): {
+    data: CreateChangePayload | null;
+    errors: Record<string, string>;
+  } {
     const data = buildData();
     const result = createCorporateChangeRequestSchema.safeParse(data);
     if (result.success) return { data: result.data, errors: {} };
     const errors: Record<string, string> = {};
     for (const issue of result.error.issues) errors[String(issue.path[0])] ??= issue.message;
-    const transferee = shareTransferTransfereeSchema.safeParse(data);
-    if (!transferee.success) {
+    const transferee =
+      data.changeType === "share_transfer" ? shareTransferTransfereeSchema.safeParse(data) : null;
+    if (transferee && !transferee.success) {
       for (const issue of transferee.error.issues) errors[String(issue.path[0])] ??= issue.message;
     }
     return { data: null, errors };
@@ -274,20 +278,22 @@ export function CreateCorporateChangeRequestDialog({
     event.preventDefault();
     if (submitInFlight.current) return;
     let data: CreateChangePayload = buildData();
-    if (form.changeType === "share_transfer") {
-      const checked = transferErrors();
-      setFieldErrors(checked.errors);
-      if (!checked.data) {
-        const first = formRef.current?.querySelector<HTMLElement>(
-          `[name="${Object.keys(checked.errors).find((field) =>
-            field === "transfereeShareholdingId" ? form.transfereeMode === "existing" : true,
-          )}"]`,
-        );
-        first?.focus();
-        return;
-      }
-      data = checked.data;
+    // Every change type is checked here with the server's own schema, so an
+    // invalid HKID, an impossible date or a blank name is shown at its field
+    // instead of as a generic failure after the round trip.
+    const checked = validationErrors();
+    setFieldErrors(checked.errors);
+    if (!checked.data) {
+      const firstField = Object.keys(checked.errors).find((field) =>
+        field === "transfereeShareholdingId" ? form.transfereeMode === "existing" : true,
+      );
+      const first = formRef.current?.querySelector<HTMLElement>(`[name="${firstField}"]`);
+      first?.focus();
+      // Not every field renders its own message; the summary always shows one.
+      if (!first && firstField) setSubmitError(checked.errors[firstField]);
+      return;
     }
+    data = checked.data;
     submitInFlight.current = true;
     setSubmitting(true);
     setSubmitError(null);
@@ -347,7 +353,7 @@ export function CreateCorporateChangeRequestDialog({
               if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement))
                 return;
               const field = target.name;
-              const { errors } = transferErrors();
+              const { errors } = validationErrors();
               if (field && errors[field])
                 setFieldErrors((current) => ({ ...current, [field]: errors[field] }));
             }}
@@ -426,10 +432,13 @@ export function CreateCorporateChangeRequestDialog({
                   id="corp-change-new-office"
                   size="sm"
                   className="w-full"
+                  name="newRegisteredOffice"
                   value={form.newRegisteredOffice}
                   onChange={(event) => set("newRegisteredOffice", event.target.value)}
                   required
+                  {...errorProps("newRegisteredOffice")}
                 />
+                {fieldError("newRegisteredOffice")}
               </div>
             )}
 
@@ -443,10 +452,13 @@ export function CreateCorporateChangeRequestDialog({
                     id="corp-change-new-name-en"
                     size="sm"
                     className="w-full"
+                    name="newNameEn"
                     value={form.newNameEn}
                     onChange={(event) => set("newNameEn", event.target.value)}
                     required
+                    {...errorProps("newNameEn")}
                   />
+                  {fieldError("newNameEn")}
                 </div>
                 <div>
                   <label className={labelClass} htmlFor="corp-change-new-name-zh">
@@ -712,10 +724,13 @@ export function CreateCorporateChangeRequestDialog({
                         id="corp-change-new-officer-name"
                         size="sm"
                         className="w-full"
+                        name="newOfficerName"
                         value={form.newOfficerName}
                         onChange={(event) => set("newOfficerName", event.target.value)}
                         required
+                        {...errorProps("newOfficerName")}
                       />
+                      {fieldError("newOfficerName")}
                     </div>
                     <div>
                       <label className={labelClass} htmlFor="corp-change-new-officer-id-type">
@@ -747,11 +762,14 @@ export function CreateCorporateChangeRequestDialog({
                         id="corp-change-new-officer-id-number"
                         size="sm"
                         className="w-full"
+                        name="newOfficerIdentificationNumber"
                         value={form.newOfficerIdentificationNumber}
                         onChange={(event) =>
                           set("newOfficerIdentificationNumber", event.target.value)
                         }
+                        {...errorProps("newOfficerIdentificationNumber")}
                       />
+                      {fieldError("newOfficerIdentificationNumber")}
                     </div>
                     <div>
                       <label className={labelClass} htmlFor="corp-change-new-officer-address">
@@ -777,10 +795,13 @@ export function CreateCorporateChangeRequestDialog({
                     type="date"
                     size="sm"
                     className="w-full"
+                    name="effectiveDate"
                     value={form.effectiveDate}
                     onChange={(event) => set("effectiveDate", event.target.value)}
                     required
+                    {...errorProps("effectiveDate")}
                   />
+                  {fieldError("effectiveDate")}
                 </div>
               </>
             )}

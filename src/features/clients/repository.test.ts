@@ -839,6 +839,16 @@ describe.skipIf(!databaseUrl)("officers integration", () => {
           );
           expect(ceased.companySecretary).toBe("A Secretary Ltd");
 
+          // M12: a second cessation must not overwrite the recorded date.
+          await expect(
+            repository.ceaseOfficer({
+              companyId: client.id,
+              officerId: updated.officers.find((o) => o.name === "Jane Director")!.id,
+              cessationDate: "2026-09-01",
+              actorId: owner.id,
+            }),
+          ).rejects.toThrow(/already ceased/);
+
           throw new Error("rollback officers integration fixture");
         }),
       ).rejects.toThrow("rollback officers integration fixture");

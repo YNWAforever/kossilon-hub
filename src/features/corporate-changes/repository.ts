@@ -463,6 +463,17 @@ export function createCorporateChangeRequestRepository(
     input: UpdateChecklistItemStatusInput,
   ): Promise<CorporateChangeRequestDetail> {
     return withTransaction(sql, async (tx) => {
+      // A finished request's checklist is its record; it does not change after
+      // the request is Completed or Cancelled.
+      const requests = await tx<{ status: CorporateChangeRequest["status"] }[]>`
+        select status from corporate_change_requests where id = ${input.requestId} for update
+      `;
+      if (!requests[0]) throw new Error("Corporate change request not found.");
+      if (requests[0].status === "Completed" || requests[0].status === "Cancelled") {
+        throw new Error(
+          "Checklist items cannot change after the request is Completed or Cancelled.",
+        );
+      }
       const rows = await tx<{ id: string }[]>`
         update corporate_change_checklist_items
         set status = ${input.status},
@@ -480,9 +491,32 @@ export function createCorporateChangeRequestRepository(
     });
   }
 
+  /**
+   * The single cancellation path (M11): the request and its SLA work item close
+   * together, whether reached via cancelRequest or transitionStatus.
+   */
+  async function cancelInTransaction(tx: QueryClient, requestId: string) {
+    await tx`
+      update corporate_change_requests set status = 'Cancelled', updated_at = now()
+      where id = ${requestId}
+    `;
+    await tx`
+      update work_items set status = 'cancelled', updated_at = now()
+      where corporate_change_request_id = ${requestId}
+    `;
+  }
+
   async function transitionStatus(
     input: TransitionStatusInput,
   ): Promise<CorporateChangeRequestDetail> {
+    // Completion applies the change to the company record (name, office,
+    // officers, shareholdings) and closes the work item; only completeRequest
+    // does that. A bare status flip used to hit a raw DB constraint instead.
+    if (input.toStatus === "Completed") {
+      throw new Error(
+        "Complete a corporate change with completeRequest, which applies it to the company record; a status transition cannot complete it.",
+      );
+    }
     return withTransaction(sql, async (tx) => {
       const rows = await tx<{ status: CorporateChangeRequest["status"] }[]>`
         select status from corporate_change_requests where id = ${input.requestId} for update
@@ -491,6 +525,11 @@ export function createCorporateChangeRequestRepository(
       if (!current) throw new Error("Corporate change request not found.");
       if (!isAllowedCorporateChangeStatusTransition(current.status, input.toStatus)) {
         throw new Error(`Cannot transition from ${current.status} to ${input.toStatus}.`);
+      }
+
+      if (input.toStatus === "Cancelled") {
+        await cancelInTransaction(tx, input.requestId);
+        return hydrateOrThrow(tx, input.requestId);
       }
 
       await tx`
@@ -513,14 +552,7 @@ export function createCorporateChangeRequestRepository(
         throw new Error(`Cannot transition from ${current.status} to Cancelled.`);
       }
 
-      await tx`
-        update corporate_change_requests set status = 'Cancelled', updated_at = now()
-        where id = ${input.requestId}
-      `;
-      await tx`
-        update work_items set status = 'cancelled', updated_at = now()
-        where corporate_change_request_id = ${input.requestId}
-      `;
+      await cancelInTransaction(tx, input.requestId);
 
       return hydrateOrThrow(tx, input.requestId);
     });
