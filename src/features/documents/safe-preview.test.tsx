@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const download = vi.hoisted(() => vi.fn());
-vi.mock("./server-fns", () => ({ downloadDocument: download }));
+vi.mock("./download-client", () => ({ fetchDocumentFile: download }));
+const file = (body: string) => ({ blob: new Blob([body], { type: "application/pdf" }) });
 import { SafeDocumentPreview } from "./safe-preview";
 const document = {
   id: "document-a",
@@ -16,9 +17,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal("URL", { createObjectURL: createUrl, revokeObjectURL: revokeUrl });
   createUrl.mockReturnValue("blob:old-proof");
-  download.mockImplementation(
-    async () => new Response("pdf", { headers: { "content-type": "application/pdf" } }),
-  );
+  download.mockImplementation(async () => file("pdf"));
 });
 afterEach(() => {
   cleanup();
@@ -47,17 +46,18 @@ it.each(["version", "document", "safety"])(
         "blob:fresh-proof",
       );
       expect(download).toHaveBeenLastCalledWith({
-        data: { documentId: changed.id, expectedVersionId: changed.currentVersionId },
+        documentId: changed.id,
+        expectedVersionId: changed.currentVersionId,
       });
     } else expect(screen.queryByRole("button")).toBeNull();
   },
 );
 
 it("discards a late old-version result while a fresh preview remains available", async () => {
-  let finishOld!: (value: Response) => void;
+  let finishOld!: (value: ReturnType<typeof file>) => void;
   download.mockImplementationOnce(
     () =>
-      new Promise<Response>((resolve) => {
+      new Promise<ReturnType<typeof file>>((resolve) => {
         finishOld = resolve;
       }),
   );
@@ -70,20 +70,21 @@ it("discards a late old-version result while a fresh preview remains available",
   fireEvent.click(button);
   await screen.findByTitle("付款憑證預覽");
   await act(async () => {
-    finishOld(new Response("old", { headers: { "content-type": "application/pdf" } }));
+    finishOld(file("old"));
   });
   expect(createUrl).toHaveBeenCalledTimes(1);
   expect(screen.getByTitle("付款憑證預覽").getAttribute("src")).toBe("blob:fresh-proof");
   expect(download).toHaveBeenLastCalledWith({
-    data: { documentId: document.id, expectedVersionId: "version-b" },
+    documentId: document.id,
+    expectedVersionId: "version-b",
   });
 });
 
 it("does not allocate a URL when download finishes after unmount", async () => {
-  let finish!: (value: Response) => void;
+  let finish!: (value: ReturnType<typeof file>) => void;
   download.mockImplementationOnce(
     () =>
-      new Promise<Response>((resolve) => {
+      new Promise<ReturnType<typeof file>>((resolve) => {
         finish = resolve;
       }),
   );
@@ -91,7 +92,7 @@ it("does not allocate a URL when download finishes after unmount", async () => {
   fireEvent.click(screen.getByRole("button", { name: "預覽當前付款憑證" }));
   view.unmount();
   await act(async () => {
-    finish(new Response("pdf", { headers: { "content-type": "application/pdf" } }));
+    finish(file("pdf"));
   });
   expect(createUrl).not.toHaveBeenCalled();
 });
@@ -113,30 +114,11 @@ it("removes old bytes before a failed retry and allows a subsequent explicit ret
   expect(download).toHaveBeenCalledTimes(3);
 });
 
-it("discards bytes that finish reading after the preview is unmounted", async () => {
-  let finishBlob!: (blob: Blob) => void;
-  download.mockResolvedValueOnce({
-    ok: true,
-    blob: () =>
-      new Promise<Blob>((resolve) => {
-        finishBlob = resolve;
-      }),
-  });
-  const view = render(<SafeDocumentPreview document={document} />);
-  fireEvent.click(screen.getByRole("button", { name: "預覽當前付款憑證" }));
-  await waitFor(() => expect(finishBlob).toBeTypeOf("function"));
-  view.unmount();
-  await act(async () => {
-    finishBlob(new Blob(["pdf"], { type: "application/pdf" }));
-  });
-  expect(createUrl).not.toHaveBeenCalled();
-});
-
 it("admits only one pending download for same-turn preview clicks", async () => {
-  let finish!: (value: Response) => void;
+  let finish!: (value: ReturnType<typeof file>) => void;
   download.mockImplementationOnce(
     () =>
-      new Promise<Response>((resolve) => {
+      new Promise<ReturnType<typeof file>>((resolve) => {
         finish = resolve;
       }),
   );
@@ -148,7 +130,7 @@ it("admits only one pending download for same-turn preview clicks", async () => 
   });
   expect(download).toHaveBeenCalledTimes(1);
   await act(async () => {
-    finish(new Response("pdf", { headers: { "content-type": "application/pdf" } }));
+    finish(file("pdf"));
   });
   await screen.findByTitle("付款憑證預覽");
   expect(createUrl).toHaveBeenCalledTimes(1);

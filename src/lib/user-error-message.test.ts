@@ -36,6 +36,43 @@ describe("userErrorMessage", () => {
     expect(userErrorMessage(new Error("請重新預覽。"))).toBe("請重新預覽。");
   });
 
+  it("shows only the Chinese text of a validation issue list, never its JSON", () => {
+    const issues = [
+      { code: "custom", message: "請輸入獲委任人士的姓名。", path: ["newOfficerName"] },
+      { code: "custom", message: "請輸入獲委任人士的姓名。", path: ["other"] },
+      { code: "too_small", message: "String must contain at least 1 character(s)", path: ["x"] },
+    ];
+    expect(userErrorMessage(new Error(JSON.stringify(issues, null, 2)))).toBe(
+      "請輸入獲委任人士的姓名。",
+    );
+    expect(userErrorMessage(new Error(JSON.stringify([issues[2]])), "未能儲存。")).toBe(
+      "未能儲存。",
+    );
+  });
+
+  it.each([
+    ["Unsupported extension for signed_form documents.", "不支援"],
+    ["Content type does not match the file extension.", "格式"],
+    ["Document size must be between 1 and 10485760 bytes.", "10 MB"],
+    ["Uploaded checksum does not match intent.", "重新上載"],
+    ["Case does not belong to the company.", "不屬於"],
+    ["Checklist item does not belong to the case.", "不屬於"],
+    ["Officer has already ceased; the recorded cessation date is kept.", "已離任"],
+    ["Payment already reviewed", "已覆核"],
+    ["A different Admin must review the payment", "另一位管理員"],
+    ["Payment reference already used", "付款參考編號"],
+    ["Credit exceeds available invoice balance", "尚欠餘額"],
+    ["Received date cannot be in the future", "收款日期"],
+    ["Invoice has active payments or credit notes", "不能作廢"],
+    ["Invoice balance unavailable", "餘額"],
+    [
+      "Stripe checkout cs_test_123 was created for a superseded reservation and could not be expired; expire it in the Stripe dashboard.",
+      "cs_test_123",
+    ],
+  ])("tells the user what to fix for %s", (message, expected) => {
+    expect(userErrorMessage(new Error(message))).toContain(expected);
+  });
+
   it("never leaks unknown English text", () => {
     expect(userErrorMessage(new Error("DOCUMENTS_BUCKET requires a Workers R2 binding."))).toBe(
       GENERIC_ERROR_MESSAGE,

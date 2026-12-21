@@ -22,6 +22,7 @@ import {
 import { caseListQuerySchema } from "./case-list-query";
 import type { IncorporationRepository } from "./repository";
 import { INCORPORATION_STATUSES } from "./types";
+import { calendarDateSchema } from "@/lib/calendar-date";
 
 const loadDefaultIncorporationContext = createServerOnlyFn(async () => {
   const [{ getRequest }, { requireStaffActor }, { createIncorporationRepository }] =
@@ -72,17 +73,46 @@ async function withIncorporationRepository<T>(
   }
 }
 
-const createCaseSchema = z.object({
-  proposedCompanyNameEn: z.string().min(1),
-  proposedCompanyNameZh: z.string().nullable(),
-  proposedRegisteredOffice: z.string().min(1),
-  proposedCompanySecretary: z.string().min(1),
+/** Trimmed; whitespace-only is not a value. */
+const requiredText = (message: string) => z.string().trim().min(1, message);
+
+export const createIncorporationCaseSchema = z.object({
+  proposedCompanyNameEn: requiredText("請輸入擬用英文公司名稱。"),
+  proposedCompanyNameZh: z
+    .string()
+    .trim()
+    .nullable()
+    .transform((value) => value || null),
+  proposedRegisteredOffice: requiredText("請輸入擬用註冊辦事處地址。"),
+  proposedCompanySecretary: requiredText("請輸入擬任公司秘書。"),
   registeredCapital: z.number().int().positive(),
-  businessNature: z.string().min(1),
+  businessNature: requiredText("請輸入業務性質。"),
   ownerId: z.string().guid(),
   teamId: z.string().guid(),
-  targetCompletionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  // A real calendar date: 2025-02-31 used to reach Postgres and return a 500.
+  targetCompletionDate: calendarDateSchema,
 });
+type CreateIncorporationCaseData = z.infer<typeof createIncorporationCaseSchema>;
+
+/**
+ * Test seam for createIncorporationCase. The case owner must be an active
+ * staff member of the case's team (an Admin is not team-scoped): the owner was
+ * previously taken as given, so a case could be owned by someone the team's
+ * queue and permissions never reach.
+ */
+export async function createIncorporationCaseForActor(
+  actor: AuthenticatedActor,
+  data: CreateIncorporationCaseData,
+  repository: Pick<IncorporationRepository, "getOwnerAssignment" | "createCase">,
+) {
+  if (!actor.userId) throw new Error("Forbidden: a staff database identity is required.");
+  assertIncorporationCaseCreatable(actor, { teamId: data.teamId });
+  const owner = await repository.getOwnerAssignment(data.ownerId);
+  if (!owner) throw new Error("負責人不存在或已停用，請重新選擇負責人。");
+  if (owner.role !== "Admin" && owner.teamId !== data.teamId)
+    throw new Error("負責人不屬於所選團隊，請重新選擇負責人或團隊。");
+  return repository.createCase({ ...data, actorId: actor.userId });
+}
 
 const updateChecklistItemSchema = z.object({
   caseId: z.string().guid(),
@@ -96,11 +126,11 @@ const updateCaseStatusSchema = z.object({
   status: z.enum(INCORPORATION_STATUSES),
 });
 
-const completeCaseSchema = z.object({
+export const completeIncorporationCaseSchema = z.object({
   caseId: z.string().guid(),
   crNumber: z.string().transform(normalizeCrNumber).refine(isValidCrNumber, CR_NUMBER_MESSAGE),
   brNumber: z.string().transform(normalizeBrNumber).refine(isValidBrNumber, BR_NUMBER_MESSAGE),
-  incorporationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  incorporationDate: calendarDateSchema,
 });
 
 const listCasesSchema = z
@@ -148,13 +178,11 @@ export const getIncorporationCase = createServerFn({ method: "GET" })
   });
 
 export const createIncorporationCase = createServerFn({ method: "POST" })
-  .validator(createCaseSchema)
+  .validator(createIncorporationCaseSchema)
   .handler(async ({ data }) =>
-    withIncorporationRepository(async (repository) => {
-      const actor = await getCurrentIncorporationActor();
-      assertIncorporationCaseCreatable(actor, { teamId: data.teamId });
-      return repository.createCase({ ...data, actorId: actor.userId });
-    }),
+    withIncorporationRepository(async (repository) =>
+      createIncorporationCaseForActor(await getCurrentIncorporationActor(), data, repository),
+    ),
   );
 
 /** Test seam for the existing command; request authentication stays in the native handler. */
@@ -196,7 +224,7 @@ export const updateIncorporationCaseStatus = createServerFn({ method: "POST" })
   );
 
 export const completeIncorporationCase = createServerFn({ method: "POST" })
-  .validator(completeCaseSchema)
+  .validator(completeIncorporationCaseSchema)
   .handler(async ({ data }) =>
     withIncorporationRepository(async (repository) =>
       repository.completeCase({

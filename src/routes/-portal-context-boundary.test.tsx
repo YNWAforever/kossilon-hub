@@ -44,7 +44,7 @@ vi.mock("../features/annual-return/client-portal-server-fns", () => ({
 vi.mock("../features/documents/server-fns", () => ({
   listDocumentPage: state.docs,
   createDocumentUploadIntent: vi.fn(),
-  downloadDocument: vi.fn(),
+  downloadDocumentSlice: vi.fn(),
   finalizeDocumentUpload: vi.fn(),
   uploadDocumentChunk: vi.fn(),
 }));

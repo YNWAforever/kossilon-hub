@@ -25,11 +25,13 @@ function handler(
     runs?: MaintenanceRunRecord[];
     candidateRuns?: MaintenanceRunRecord[];
     lastScheduledSuccessAt?: string | null;
+    profileId?: string;
   } = {},
 ) {
   const runs = options.runs ?? [run({ platformTriggerVerified: true })];
   return createHealthHttpHandler({
     now: () => new Date(NOW),
+    operatingProfileId: () => options.profileId ?? "email-first-pilot",
     readMaintenance: async () => ({
       runs,
       candidateRuns: options.candidateRuns ?? runs,
@@ -71,6 +73,31 @@ describe("/api/health", () => {
     expect(body.maintenance.state).toBe("stale");
   });
 
+  it("returns 503 when standard (live reminders and dispatch) runs on the hourly pilot cadence", async () => {
+    const response = await handler({ profileId: "standard" })(
+      new Request("https://app.test/api/health"),
+    );
+
+    expect(response.status).toBe(503);
+    const body = await response.json();
+    expect(body.ok).toBe(false);
+    expect(body.scheduler.running).toBe(true);
+    expect(body.cadence).toMatchObject({
+      state: "too-slow-for-profile",
+      profileId: "standard",
+      intervalSeconds: 3600,
+    });
+  });
+
+  it("keeps the paused pilot healthy on the hourly cadence", async () => {
+    const response = await handler({ profileId: "email-first-pilot" })(
+      new Request("https://app.test/api/health"),
+    );
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).cadence.state).toBe("ok");
+  });
+
   it("returns 503 when the scheduler has never run", async () => {
     const response = await handler({ runs: [], candidateRuns: [] })(
       new Request("https://app.test/api/health"),
@@ -105,6 +132,7 @@ describe("/api/health", () => {
   it("returns 503 without leaking the failure when the read throws", async () => {
     const response = await createHealthHttpHandler({
       now: () => new Date(NOW),
+      operatingProfileId: () => "email-first-pilot",
       readMaintenance: async () => {
         throw new Error("postgres://user:secret@host/db is unreachable");
       },
@@ -120,6 +148,7 @@ describe("/api/health", () => {
     const quotaError = Object.assign(new Error("quota"), { code: "53000" });
     const response = await createHealthHttpHandler({
       now: () => new Date(NOW),
+      operatingProfileId: () => "email-first-pilot",
       readMaintenance: async () => {
         throw quotaError;
       },
@@ -137,6 +166,7 @@ describe("/api/health", () => {
     const reasonFor = async (error: unknown) => {
       const response = await createHealthHttpHandler({
         now: () => new Date(NOW),
+        operatingProfileId: () => "email-first-pilot",
         readMaintenance: async () => {
           throw error;
         },

@@ -71,6 +71,11 @@ export type StripeVerifiedEvent =
       eventType: string;
       providerSessionId: string | null;
       providerPaymentId: string | null;
+      /**
+       * The charge (refund) or dispute (chargeback) the event describes. Keys
+       * reversal amounts, because charge.refunded reports a running total.
+       */
+      providerObjectId?: string | null;
       internalSessionId: string | null;
       workspaceId: string | null;
       invoiceId: string | null;
@@ -93,6 +98,14 @@ export type StripeCheckoutAdapter = {
     providerSessionId: string;
     expected: StripeSessionBinding;
   }): Promise<StripeSessionSnapshot>;
+  /**
+   * Expires an open hosted session at Stripe so a superseded quote can no
+   * longer be paid. Resolves only when Stripe reports the session expired.
+   */
+  expireHostedCheckout(input: {
+    providerSessionId: string;
+    expected: StripeSessionBinding;
+  }): Promise<{ state: "expired" }>;
   verifyWebhook(bytes: Uint8Array, headers: Headers, now: Date): StripeVerification;
 };
 type MockAdapter = NonNullable<ReturnType<typeof mockCheckout>>;
@@ -406,6 +419,25 @@ export function createStripeCheckoutAdapter(
         redirectUrl: validated.status === "open" ? validated.redirectUrl : null,
       };
     },
+    async expireHostedCheckout({ providerSessionId, expected }) {
+      if (!sessionPattern.test(providerSessionId))
+        throw new Error("Stripe Checkout Session reference is invalid");
+      const raw = await requestJson(
+        `/checkout/sessions/${encodeURIComponent(providerSessionId)}/expire`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${secretKey}`,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Idempotency-Key": `kossilon-expire-${expected.sessionId}`,
+          },
+          body: "",
+        },
+      );
+      const validated = validateSession(raw, expected, providerSessionId);
+      if (validated.status !== "expired") throw new Error("Stripe Checkout Session did not expire");
+      return { state: "expired" };
+    },
     verifyWebhook(bytes, headers, checkedAt) {
       const signature = parseStripeSignature(headers.get("stripe-signature"));
       if (!signature) return { error: 401 };
@@ -456,6 +488,7 @@ export function createStripeCheckoutAdapter(
       let kind: StripeFinancialEventKind;
       let providerSessionId: string | null = null;
       let providerPaymentId: string | null = null;
+      let providerObjectId: string | null = null;
       let internalSessionId: string | null = null;
       let workspaceId: string | null = null;
       let invoiceId: string | null = null;
@@ -515,6 +548,8 @@ export function createStripeCheckoutAdapter(
       } else if (eventType === "charge.refunded" || eventType === "charge.dispute.created") {
         kind = eventType === "charge.refunded" ? "refund.succeeded" : "chargeback";
         providerPaymentId = optionalPaymentId(obj.payment_intent);
+        providerObjectId =
+          typeof obj.id === "string" && /^[A-Za-z0-9_]{1,200}$/.test(obj.id) ? obj.id : null;
         eventAmount = amount(eventType === "charge.refunded" ? obj.amount_refunded : obj.amount);
         eventCurrency = normalizedCurrency(obj.currency);
         internalSessionId = metadataValue(obj.metadata, "kossilon_session_id");
@@ -532,6 +567,7 @@ export function createStripeCheckoutAdapter(
           eventType,
           providerSessionId,
           providerPaymentId,
+          ...(providerObjectId ? { providerObjectId } : {}),
           internalSessionId,
           workspaceId,
           invoiceId,

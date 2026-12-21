@@ -711,3 +711,23 @@ describe("runtime dispatch wiring", () => {
     expect(createRepository).not.toHaveBeenCalled();
   });
 });
+
+describe("production dispatch honours the 09:00–20:00 HKT client send window", () => {
+  it("claims only staff SLA alerts at 03:00 HKT and sends no client reminder", async () => {
+    const repo = repository([row]);
+    const summary = await dispatchDueNotificationsWithDependencies(
+      { now: "2026-07-14T19:00:00.000Z", limit: 10 },
+      { currentProviderMode: () => "simulated", createRepository: () => repo },
+    );
+
+    expect(repo.claimDue).toHaveBeenCalledWith(
+      "2026-07-14T19:00:00.000Z",
+      10,
+      expect.objectContaining({ clientFacing: false }),
+    );
+    // The fake ignores the claim option; the dispatcher still holds the row.
+    expect(repo.markDispatchStarted).not.toHaveBeenCalled();
+    expect(summary.sent).toBe(0);
+    expect(summary.deferredForSendWindow).toBe(1);
+  });
+});

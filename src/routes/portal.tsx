@@ -27,15 +27,17 @@ import {
 } from "../features/annual-return/client-portal-server-fns";
 import {
   createDocumentUploadIntent,
-  downloadDocument,
   finalizeDocumentUpload,
   listDocumentPage,
   uploadDocumentChunk,
 } from "../features/documents/server-fns";
+import { fetchDocumentFile, saveDocumentFile } from "../features/documents/download-client";
 import { sendFileInChunks, uploadProgressLabel } from "../lib/chunked-upload";
 import { DOCUMENT_CATEGORIES, type DocumentCategory } from "../features/documents/types";
 import {
+  classifyUploadFailure,
   createUploadJournal,
+  isUnresolvedUploadAttempt,
   matchesUploadFile,
   type UploadAttempt,
 } from "../features/documents/upload-resume";
@@ -137,7 +139,7 @@ function PortalRoute() {
           </Button>
           {actor?.role !== "Client" ? (
             <Button asChild>
-              <Link to="/today">返回今日工作</Link>
+              <Link to="/today">返回主頁</Link>
             </Button>
           ) : null}
         </main>
@@ -198,7 +200,7 @@ function PortalRoute() {
             <Link to="/annual-returns">瀏覽周年申報</Link>
           </Button>
           <Button asChild>
-            <Link to="/today">返回今日工作</Link>
+            <Link to="/today">返回主頁</Link>
           </Button>
         </main>
       );
@@ -862,11 +864,28 @@ function ScopedDocumentPanel({
     }
   });
   const [resumeId, setResumeId] = useState<string | null>(null);
+  const [discardId, setDiscardId] = useState<string | null>(null);
   const fileAttempts = useRef(new Map<string, UploadAttempt>());
   function remember(attempt: UploadAttempt) {
     journal.save(attempt);
     if (alive.current) setJournalEntries(journal.read());
     return attempt;
+  }
+  function discardAttempt(uploadRequestId: string) {
+    try {
+      journal.discard(uploadRequestId);
+      for (const [key, attempt] of fileAttempts.current)
+        if (attempt.uploadRequestId === uploadRequestId) fileAttempts.current.delete(key);
+      if (resumeId === uploadRequestId) {
+        setResumeId(null);
+        setFiles([]);
+      }
+      setJournalEntries(journal.read());
+    } catch (error) {
+      onWarning(userErrorMessage(error, "未能捨棄上載紀錄。"));
+    } finally {
+      setDiscardId(null);
+    }
   }
   const [uploading, setUploading] = useState(false);
   const productionReady = isUuid(companyId) && isUuid(caseId);
@@ -922,12 +941,7 @@ function ScopedDocumentPanel({
         !attempt &&
         journal
           .read()
-          .some(
-            (row) =>
-              row.phase !== "received" &&
-              row.phase !== "expired" &&
-              matchesUploadFile(row, metadata),
-          )
+          .some((row) => isUnresolvedUploadAttempt(row) && matchesUploadFile(row, metadata))
       ) {
         throw new Error("此檔案有未確認的上載，請選擇「繼續此上載」核對先前結果。");
       }
@@ -1025,18 +1039,32 @@ function ScopedDocumentPanel({
         queryClient.invalidateQueries({ queryKey: ["client-portal", "cases", actorScope] }),
       ]);
     } catch (error) {
+      // M10: only a lost or unexplained outcome is uncertain. A definite server
+      // refusal committed nothing and would fail identically on resume, so it
+      // settles the attempt and frees the file for a corrected, fresh request.
+      const failure = classifyUploadFailure(error);
       if (attempt && fileAttempts.current.has(key)) {
         try {
-          remember({ ...attempt, phase: "uncertain" });
+          remember({ ...attempt, phase: failure });
         } catch {
           /* Preserve the last durable identity. */
         }
+        if (failure !== "uncertain") {
+          fileAttempts.current.delete(key);
+          setResumeId(null);
+        }
       }
+      const detail = userErrorMessage(error, "上載失敗。");
       setOutcomes((current) => ({
         ...current,
         [key]: {
           state: "failed",
-          message: userErrorMessage(error, "上載失敗。"),
+          message:
+            failure === "rejected"
+              ? `伺服器拒絕了此檔案，未有保存任何內容：${detail}請核對檔案或要求後重試。`
+              : failure === "expired"
+                ? "上載要求已過期且未提交；按重試會建立新要求並重新傳送完整檔案。"
+                : detail,
         },
       }));
     } finally {
@@ -1065,14 +1093,7 @@ function ScopedDocumentPanel({
 
   async function handleDownload(documentId: string) {
     try {
-      const response = await downloadDocument({ data: { documentId } });
-      if (!response.ok) throw new Error(`下載失敗（${response.status}）。`);
-      const href = URL.createObjectURL(await response.blob());
-      const anchor = document.createElement("a");
-      anchor.href = href;
-      anchor.download = "document";
-      anchor.click();
-      URL.revokeObjectURL(href);
+      saveDocumentFile(await fetchDocumentFile({ documentId }));
     } catch (error) {
       onWarning(userErrorMessage(error, "未能下載文件。"));
     }
@@ -1161,35 +1182,71 @@ function ScopedDocumentPanel({
           <p className="mt-3 text-sm text-muted-foreground">
             中斷後可重新選取原檔並核對先前結果。檔案會由頭重傳；返回不會撤回已送出的檔案。
           </p>
-          {journalEntries.filter((entry) => entry.phase !== "received" && entry.phase !== "expired")
-            .length > 0 ? (
+          {journalEntries.filter(isUnresolvedUploadAttempt).length > 0 ? (
             <div aria-label="未完成上載" className="mt-3 space-y-2 rounded-md border p-3">
               <p className="text-sm">
                 有上載尚未確認結果。繼續時請重新選取同一檔案；先前的文件類別及要求會保留。
               </p>
-              {journalEntries
-                .filter((entry) => entry.phase !== "received" && entry.phase !== "expired")
-                .map((entry) => (
-                  <div
-                    key={entry.uploadRequestId}
-                    className="flex items-center justify-between gap-2 text-sm"
-                  >
+              {journalEntries.filter(isUnresolvedUploadAttempt).map((entry) => (
+                <div key={entry.uploadRequestId} className="space-y-2 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span>{entry.fileName}</span>
-                    <Button
-                      size="sm"
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => {
-                        setResumeId(entry.uploadRequestId);
-                        setCategory(entry.category);
-                        setChecklistItemId(entry.checklistItemId ?? "");
-                        setFiles([]);
-                      }}
-                    >
-                      繼續此上載
-                    </Button>
+                    <span className="flex gap-2">
+                      <Button
+                        size="sm"
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => {
+                          setResumeId(entry.uploadRequestId);
+                          setCategory(entry.category);
+                          setChecklistItemId(entry.checklistItemId ?? "");
+                          setFiles([]);
+                        }}
+                      >
+                        繼續此上載
+                      </Button>
+                      <Button
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                        disabled={uploading}
+                        onClick={() => setDiscardId(entry.uploadRequestId)}
+                      >
+                        捨棄此紀錄
+                      </Button>
+                    </span>
                   </div>
-                ))}
+                  {discardId === entry.uploadRequestId ? (
+                    <div
+                      role="group"
+                      aria-label="確認捨棄上載紀錄"
+                      className="rounded-md bg-muted p-2"
+                    >
+                      <p>
+                        捨棄後將不再核對此上載的結果。如先前的檔案其實已送達，它仍會出現在下方文件清單；再次上載同一檔案可能會產生重複提交。
+                      </p>
+                      <div className="mt-2 flex gap-2">
+                        <Button
+                          size="sm"
+                          type="button"
+                          variant="destructive"
+                          onClick={() => discardAttempt(entry.uploadRequestId)}
+                        >
+                          確認捨棄
+                        </Button>
+                        <Button
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                          onClick={() => setDiscardId(null)}
+                        >
+                          保留紀錄
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
               {resumeId ? (
                 <Button
                   size="sm"

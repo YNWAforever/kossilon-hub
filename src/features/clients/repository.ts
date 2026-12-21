@@ -981,10 +981,18 @@ export function createClientRepository(
         await assertActor(tx, input.actorId);
         const officer = await assertOfficerBelongsToCompany(tx, input.companyId, input.officerId);
 
-        await tx`
+        // Ceasing is once only: a second call used to overwrite the recorded
+        // cessation date. The guard is in the UPDATE itself, so two concurrent
+        // cessations cannot both succeed.
+        const ceased = await tx<{ id: string }[]>`
           update officers set cessation_date = ${input.cessationDate}, updated_at = now()
           where id = ${input.officerId} and company_id = ${input.companyId}
+            and cessation_date is null
+          returning id
         `;
+        if (ceased.length === 0) {
+          throw new Error("Officer has already ceased; the recorded cessation date is kept.");
+        }
 
         await writeTimelineEvent(tx, {
           companyId: input.companyId,

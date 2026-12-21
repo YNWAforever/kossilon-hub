@@ -66,3 +66,107 @@ describe("UC166 share transfer field validation", () => {
     ).toBe(true);
   });
 });
+
+describe("M12: corporate change input validation", () => {
+  const companyId = "f7337fb9-0166-4166-8166-000000000001";
+  const appoint = {
+    changeType: "officer_change" as const,
+    companyId,
+    quotedFee: 1800,
+    officerAction: "appoint" as const,
+    officerId: null,
+    newOfficerType: "director" as const,
+    newOfficerName: "Chan Tai Man",
+    newOfficerIdentificationType: "hkid" as const,
+    newOfficerIdentificationNumber: "A123456(3)",
+    newOfficerAddress: "1 Test Street, Hong Kong",
+    effectiveDate: "2026-03-01",
+  };
+  const fieldsOf = (input: unknown) => {
+    const result = createCorporateChangeRequestSchema.safeParse(input);
+    return result.success ? [] : result.error.issues.map((issue) => issue.path[0]);
+  };
+
+  it("accepts a valid appointment and stores the HKID normalised", () => {
+    const parsed = createCorporateChangeRequestSchema.parse({
+      ...appoint,
+      newOfficerName: "  Chan Tai Man  ",
+    });
+    expect(parsed).toMatchObject({
+      newOfficerName: "Chan Tai Man",
+      newOfficerIdentificationNumber: "A1234563",
+    });
+  });
+  it.each(["2025-02-31", "2026-02-29", "2026-13-01"])(
+    "rejects the impossible effective date %s as a field error",
+    (effectiveDate) => expect(fieldsOf({ ...appoint, effectiveDate })).toContain("effectiveDate"),
+  );
+  it("rejects an HKID with a wrong check digit", () =>
+    expect(fieldsOf({ ...appoint, newOfficerIdentificationNumber: "A123456(4)" })).toContain(
+      "newOfficerIdentificationNumber",
+    ));
+  it("rejects a BR number that is not 8 digits", () =>
+    expect(
+      fieldsOf({
+        ...appoint,
+        newOfficerType: "secretary",
+        newOfficerIdentificationType: "br_number",
+        newOfficerIdentificationNumber: "1234567",
+      }),
+    ).toContain("newOfficerIdentificationNumber"));
+  it("requires an identification for an appointment", () => {
+    expect(
+      fieldsOf({
+        ...appoint,
+        newOfficerIdentificationType: null,
+        newOfficerIdentificationNumber: null,
+      }),
+    ).toContain("newOfficerIdentificationNumber");
+  });
+  it("requires type and number together", () =>
+    expect(fieldsOf({ ...appoint, newOfficerIdentificationNumber: null })).toContain(
+      "newOfficerIdentificationNumber",
+    ));
+  it.each(["", "   "])("rejects a whitespace-only appointee name %j", (newOfficerName) =>
+    expect(fieldsOf({ ...appoint, newOfficerName })).toContain("newOfficerName"),
+  );
+  it("requires a name for an appointment", () =>
+    expect(fieldsOf({ ...appoint, newOfficerName: null })).toContain("newOfficerName"));
+  it("lets a resignation omit appointee details", () =>
+    expect(
+      fieldsOf({
+        ...appoint,
+        officerAction: "resign",
+        officerId: "f7337fb9-0166-4166-8166-000000000009",
+        newOfficerType: null,
+        newOfficerName: null,
+        newOfficerIdentificationType: null,
+        newOfficerIdentificationNumber: null,
+        newOfficerAddress: null,
+      }),
+    ).toEqual([]));
+  it.each(["   ", ""])("rejects a whitespace-only new English name %j", (newNameEn) =>
+    expect(
+      fieldsOf({ changeType: "name_change", companyId, quotedFee: 1, newNameEn, newNameZh: null }),
+    ).toContain("newNameEn"),
+  );
+  it("trims names and turns a blank Chinese name into null", () =>
+    expect(
+      createCorporateChangeRequestSchema.parse({
+        changeType: "name_change",
+        companyId,
+        quotedFee: 1,
+        newNameEn: "  New Name Limited ",
+        newNameZh: "   ",
+      }),
+    ).toMatchObject({ newNameEn: "New Name Limited", newNameZh: null }));
+  it("rejects a whitespace-only registered office", () =>
+    expect(
+      fieldsOf({
+        changeType: "address_change",
+        companyId,
+        quotedFee: 1,
+        newRegisteredOffice: "  ",
+      }),
+    ).toContain("newRegisteredOffice"));
+});

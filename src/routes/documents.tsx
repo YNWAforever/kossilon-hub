@@ -16,7 +16,12 @@ import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 import { labelValue } from "@/lib/format-label";
-import { downloadDocument, listDocumentPage } from "../features/documents/server-fns";
+import { listDocumentPage } from "../features/documents/server-fns";
+import {
+  fetchDocumentFile,
+  previewDocumentFile,
+  saveDocumentFile,
+} from "../features/documents/download-client";
 import { reviewAnnualReturnEvidenceAction } from "../features/annual-return/evidence-server-fns";
 import { annualReturnQueryKeys } from "../features/annual-return/query-keys";
 import { CHECKLIST_EVIDENCE_FILE_TYPES } from "../features/annual-return/evidence-file-types";
@@ -266,24 +271,14 @@ function DocumentsSession() {
     }
   }
 
-  async function handlePreview(documentId: string, fileName: string, expectedVersionId?: string) {
+  async function handlePreview(documentId: string, _fileName: string, expectedVersionId?: string) {
     try {
       if (!expectedVersionId) throw new Error("文件版本未核實，請重新載入後再預覽或下載。");
-      const response = await downloadDocument({ data: { documentId, expectedVersionId } });
-      if (!response.ok) throw new Error(`預覽失敗（${response.status}）。`);
-      const href = URL.createObjectURL(await response.blob());
       // Opened rather than saved: a reviewer needs to look at the file to decide,
       // and forcing a download to disk for every pending document is how "review"
-      // became "approve without looking".
-      const opened = window.open(href, "_blank", "noopener,noreferrer");
-      if (!opened) {
-        const anchor = document.createElement("a");
-        anchor.href = href;
-        anchor.download = fileName;
-        anchor.click();
-      }
-      // Revoked late so the new tab has time to load it.
-      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+      // became "approve without looking". The tab opens inside the click; only a
+      // genuinely blocked tab falls back to saving the file.
+      await previewDocumentFile(() => fetchDocumentFile({ documentId, expectedVersionId }));
     } catch (error) {
       setWarning(userErrorMessage(error, "未能開啟文件。"));
     }
@@ -292,14 +287,7 @@ function DocumentsSession() {
   async function handleDownload(documentId: string, expectedVersionId?: string) {
     try {
       if (!expectedVersionId) throw new Error("文件版本未核實，請重新載入後再預覽或下載。");
-      const response = await downloadDocument({ data: { documentId, expectedVersionId } });
-      if (!response.ok) throw new Error(`下載失敗（${response.status}）。`);
-      const href = URL.createObjectURL(await response.blob());
-      const anchor = document.createElement("a");
-      anchor.href = href;
-      anchor.download = "document";
-      anchor.click();
-      URL.revokeObjectURL(href);
+      saveDocumentFile(await fetchDocumentFile({ documentId, expectedVersionId }));
     } catch (error) {
       setWarning(userErrorMessage(error, "未能下載文件。"));
     }

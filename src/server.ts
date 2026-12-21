@@ -201,11 +201,18 @@ export default {
       // Secret-free runtime health: app up + maintenance tick alive. A 503 here
       // is what the scheduled smoke job alerts on.
       if (pathname === "/api/health") {
-        const [{ createHealthHttpHandler }, { createMaintenanceRunRepository }] = await Promise.all(
-          [import("./features/operations/health-http"), import("./features/operations/repository")],
-        );
+        const [
+          { createHealthHttpHandler },
+          { createMaintenanceRunRepository },
+          { currentOperatingProfile },
+        ] = await Promise.all([
+          import("./features/operations/health-http"),
+          import("./features/operations/repository"),
+          import("./features/runtime/operating-profile"),
+        ]);
         return createHealthHttpHandler({
           now: () => new Date(),
+          operatingProfileId: () => currentOperatingProfile().id,
           readMaintenance: async () => {
             const repository = createMaintenanceRunRepository();
             try {

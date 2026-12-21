@@ -23,7 +23,7 @@ const serverFns = vi.hoisted(() => ({
 vi.mock("../company-work-server-fns", () => ({ listCompanyWorkPage: serverFns.companyWork }));
 vi.mock("@/features/documents/server-fns", () => ({
   listDocumentPage: serverFns.documents,
-  downloadDocument: serverFns.download,
+  downloadDocumentSlice: serverFns.download,
 }));
 // This child section has its own server read; keep the parent component test
 // entirely local rather than invoking an unbound server/DB context.
@@ -491,23 +491,30 @@ describe("production client detail", () => {
       nextCursor: null,
     });
     serverFns.download
-      .mockResolvedValueOnce(
-        new Response("synthetic", { headers: { "content-type": "application/pdf" } }),
-      )
-      .mockResolvedValueOnce(new Response(null, { status: 409 }));
+      .mockResolvedValueOnce({
+        versionId: "version-a",
+        fileName: "proof.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 4,
+        checksum: "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",
+        sliceIndex: 0,
+        sliceCount: 1,
+        bodyBase64: "AQIDBA==",
+      })
+      .mockRejectedValueOnce(new Error("Document version changed; reload the current proof."));
     renderDetail();
     await screen.findByText("Acme Company Limited");
     fireEvent.click(screen.getByRole("tab", { name: "文件" }));
     fireEvent.click(await screen.findByRole("button", { name: "預覽 safe-proof.pdf" }));
     expect(await screen.findByTitle("文件預覽 safe-proof.pdf")).toBeTruthy();
     expect(serverFns.download).toHaveBeenCalledWith({
-      data: { documentId: "safe-document", expectedVersionId: "version-a" },
+      data: { documentId: "safe-document", sliceIndex: 0, expectedVersionId: "version-a" },
     });
     expect(screen.getByRole("link", { name: "開啟文件所屬案件" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "下載 safe-proof.pdf" }));
     expect(await screen.findByText("下載未能完成或版本已更新，請重新載入文件。")).toBeTruthy();
     expect(serverFns.download).toHaveBeenLastCalledWith({
-      data: { documentId: "safe-document", expectedVersionId: "version-a" },
+      data: { documentId: "safe-document", sliceIndex: 0, expectedVersionId: "version-a" },
     });
   });
 

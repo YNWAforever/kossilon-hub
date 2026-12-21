@@ -1,7 +1,18 @@
-import { defaultToleranceSeconds, maintenanceHealthOf, type MaintenanceRunRecord } from "./health";
+import {
+  defaultToleranceSeconds,
+  maintenanceHealthOf,
+  scheduledMaintenanceIntervalSeconds,
+  schedulerCadenceForProfile,
+  type MaintenanceRunRecord,
+} from "./health";
 
 export type HealthHttpDependencies = {
   now: () => Date;
+  /**
+   * The operating profile in force. Required, not defaulted: the cadence check
+   * is what stops `standard` from silently running on the pilot's hourly tick.
+   */
+  operatingProfileId: () => string;
   readMaintenance: () => Promise<{
     runs: readonly MaintenanceRunRecord[];
     candidateRuns: readonly MaintenanceRunRecord[];
@@ -84,6 +95,8 @@ function json(status: number, body: unknown): Response {
  * A scheduler that never ran, went stale or failed returns `503` so a scheduled
  * smoke job alerts instead of the failure being discovered on a monthly screen
  * review. `degraded` stays `200`: some pass failed but the schedule is alive.
+ * A declared schedule slower than the operating profile allows (`cadence`)
+ * also returns `503`, so `standard` cannot run on the paused pilot's hourly tick.
  */
 export type HealthFailureReason =
   | "database-quota-exceeded"
@@ -131,7 +144,13 @@ export function createHealthHttpHandler(dependencies: HealthHttpDependencies) {
         nowIso: now.toISOString(),
         toleranceSeconds: defaultToleranceSeconds(),
       });
-      const ok = scheduler.state === "fresh" && !scheduler.failing;
+      const cadence = schedulerCadenceForProfile({
+        profileId: dependencies.operatingProfileId(),
+        intervalSeconds: scheduledMaintenanceIntervalSeconds(),
+      });
+      // A schedule too slow for the profile is unhealthy even while it fires:
+      // live reminders, dispatch and SLA escalation would all run an hour late.
+      const ok = scheduler.state === "fresh" && !scheduler.failing && cadence.state === "ok";
 
       return json(ok ? 200 : 503, {
         ok,
@@ -145,6 +164,7 @@ export function createHealthHttpHandler(dependencies: HealthHttpDependencies) {
           toleranceSeconds: scheduler.toleranceSeconds,
           evidence: scheduler.unverified ? "http-candidate" : "platform-verified",
         },
+        cadence,
         // Kept for parity with `/operations`: this is the strict
         // platform-verified view, which may still say stale while the schedule
         // is alive.

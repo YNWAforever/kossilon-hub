@@ -146,6 +146,10 @@ export type DispatchSummary = {
    * shape; a run that cancelled anything sets it.
    */
   cancelledNoLongerApplicable?: number;
+  /** Queued email rows cancelled because the recipient bounced, complained or is provider-suppressed. */
+  suppressedRecipient?: number;
+  /** Client-facing rows claimed outside 09:00–20:00 HKT and released, unsent, for the next window. */
+  deferredForSendWindow?: number;
 };
 
 /** How old a queued notification may be before it is no longer worth sending. */
@@ -172,7 +176,15 @@ export type NotificationOutboxRepository = {
   claimDue(
     now: string,
     limit: number,
-    options?: { channels?: readonly NotificationChannel[] },
+    options?: {
+      channels?: readonly NotificationChannel[];
+      /**
+       * False outside the client send window (09:00–20:00 HKT): only
+       * staff-internal SLA alerts are claimed, and client-facing rows stay
+       * pending with their attempt budget untouched.
+       */
+      clientFacing?: boolean;
+    },
   ): Promise<NotificationOutboxRecord[]>;
   /**
    * Records that a transport call is about to be made, BEFORE it is made.
@@ -214,6 +226,22 @@ export type NotificationOutboxRepository = {
    * when a recheck refused the send, and only a real repository can settle rows.
    */
   cancel?(id: string, input: { attemptCount: number; reason: string }): Promise<boolean>;
+  /**
+   * Cancels queued email rows whose recipient hard-bounced, complained or was
+   * suppressed by the provider. Optional so existing fakes keep compiling.
+   */
+  cancelSuppressedRecipients?(now: string): Promise<{ cancelled: number }>;
+  /**
+   * Returns a claimed row to 'pending' with its attempt refunded, due again at
+   * `notBefore`. Used only when a client-facing row was claimed outside the
+   * send window; nothing was attempted, so nothing is spent. Fenced like the
+   * terminal writes.
+   */
+  releaseForSendWindow?(
+    id: string,
+    input: { attemptCount: number; notBefore: string },
+  ): Promise<boolean>;
+
   markFailed(
     id: string,
     input: {

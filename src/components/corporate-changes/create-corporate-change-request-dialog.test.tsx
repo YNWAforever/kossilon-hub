@@ -211,6 +211,47 @@ describe("CreateCorporateChangeRequestDialog — share_transfer and officer_chan
     expect(onCreated).toHaveBeenCalledWith("new-request-id");
   });
 
+  it("M12: shows an invalid HKID at its field and sends the normalised number once corrected", async () => {
+    serverFns.createCorporateChangeRequest.mockResolvedValue({ id: "new-request-id" });
+    render(
+      <CreateCorporateChangeRequestDialog
+        open
+        onOpenChange={() => {}}
+        companies={companies}
+        isLoading={false}
+        hasError={false}
+        onCreated={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("公司"), {
+      target: { value: "f7337fb9-0166-4166-8166-000000000001" },
+    });
+    fireEvent.change(screen.getByLabelText("變更類別"), { target: { value: "officer_change" } });
+    await waitFor(() => expect(clientServerFns.getClient).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("報價（HKD）"), { target: { value: "1200" } });
+    fireEvent.change(screen.getByLabelText("新高級人員姓名"), {
+      target: { value: "Chan Tai Man" },
+    });
+    fireEvent.change(screen.getByLabelText("身份證明類別"), { target: { value: "hkid" } });
+    fireEvent.change(screen.getByLabelText("身份證明號碼"), { target: { value: "A123456(4)" } });
+    fireEvent.change(screen.getByLabelText("生效日期"), { target: { value: "2026-09-01" } });
+    fireEvent.click(screen.getByRole("button", { name: "建立申請" }));
+    expect(await screen.findByText(/香港身份證號碼無效/)).toBeTruthy();
+    expect(serverFns.createCorporateChangeRequest).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("身份證明號碼"), { target: { value: "a123456(3)" } });
+    fireEvent.click(screen.getByRole("button", { name: "建立申請" }));
+    await waitFor(() =>
+      expect(serverFns.createCorporateChangeRequest).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          officerAction: "appoint",
+          newOfficerIdentificationType: "hkid",
+          newOfficerIdentificationNumber: "A1234563",
+        }),
+      }),
+    );
+  });
+
   it("clears the previously selected transferor shareholding when the company is switched", async () => {
     const onCreated = vi.fn();
     const twoCompanies = [

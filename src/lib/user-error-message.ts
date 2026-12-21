@@ -42,10 +42,32 @@ const KNOWN_SENTENCES: ReadonlyArray<
   // Billing.
   [/^Invoice is void\.?$/, "此發票已作廢。"],
   [/^Payment exceeds available invoice balance\.?$/, "付款金額超過發票尚欠餘額。"],
+  [/^Credit exceeds available invoice balance\.?$/, "貸項金額超過發票尚欠餘額。"],
+  [/^Invoice balance unavailable\.?$/, "發票餘額已改變或已付清，請重新載入後再試。"],
+  [/^Invoice has active payments or credit notes\.?$/, "發票已有付款或貸項紀錄，不能作廢。"],
+  [/^Payment already reviewed\.?$/, "此付款已覆核，請重新載入。"],
+  [/^A different Admin must review the payment\.?$/, "付款須由另一位管理員覆核。"],
+  [/^Payment reference already used\.?$/, "此付款參考編號已被使用。"],
+  [/^Received date cannot be in the future\.?$/, "收款日期不能遲於今日。"],
+  [
+    /^Stripe checkout (\S+) was created for a superseded reservation .+$/,
+    (match) => `Stripe 付款連結 ${match[1]} 已過時但未能失效，請在 Stripe 後台手動作廢。`,
+  ],
+  // Corporate changes.
+  [
+    /^Officer has already ceased; the recorded cessation date is kept\.?$/,
+    "此人員已離任，系統會保留原有離任日期。",
+  ],
   // Uploads.
   [/^Upload intent expired\.?$/, "上載已逾時，請重新選擇檔案。"],
   [/^Upload is missing chunks; resend the file\.?$/, "上載未完整，請重新上載檔案。"],
   [/^Uploaded size does not match intent\.?$/, "上載的檔案大小不符，請重新上載。"],
+  [/^Uploaded checksum does not match intent\.?$/, "上載的檔案內容不完整，請重新上載。"],
+  [/^Unsupported extension for .+ documents\.?$/, "此文件類別不支援這種檔案格式。"],
+  [/^Content type does not match the file extension\.?$/, "檔案內容與副檔名的格式不符。"],
+  [/^Document size must be .+$/, "檔案不能是空白，亦不能超過 10 MB。"],
+  [/^Case does not belong to the company\.?$/, "所選案件不屬於此公司，請重新選擇。"],
+  [/^Checklist item does not belong to the case\.?$/, "所選清單項目不屬於此案件，請重新選擇。"],
   [/^Workbook too large\.?$/, "工作簿太大，未能匯入。"],
   [/^The uploaded workbook is empty\.?$/, "上載的工作簿沒有內容。"],
   [/^Operating profile does not allow document uploads\.?$/, "目前的營運設定不容許上載文件。"],
@@ -71,6 +93,27 @@ function rawMessage(error: unknown): string {
     if (typeof message === "string") return message;
   }
   return "";
+}
+
+/**
+ * A server function's validator rejects with the Zod issue list serialised as
+ * the message. Our own validation messages are 繁中; Zod's defaults are English.
+ * Returns the 繁中 ones ("" when there are none), or null if this is not a list.
+ */
+function validationText(message: string): string | null {
+  if (!message.startsWith("[")) return null;
+  let issues: unknown;
+  try {
+    issues = JSON.parse(message);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(issues)) return null;
+  const texts = issues
+    .map(rawMessage)
+    .map((text) => text.trim())
+    .filter((text) => CJK.test(text));
+  return [...new Set(texts)].join("");
 }
 
 function statusOf(error: unknown): number | undefined {
@@ -99,6 +142,8 @@ export function userErrorMessage(error: unknown, fallback: string = GENERIC_ERRO
     return "你沒有權限進行此操作。如有需要，請聯絡管理員。";
   }
   if (!message) return fallback;
+  const validation = validationText(message);
+  if (validation !== null) return validation || fallback;
   if (CJK.test(message)) return message;
   if (NETWORK_FAILURE.test(message)) return "網絡連線中斷，請檢查連線後再試。";
 

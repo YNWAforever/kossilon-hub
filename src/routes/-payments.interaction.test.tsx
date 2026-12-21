@@ -33,7 +33,7 @@ vi.mock("../features/documents/server-fns", () => ({
     documents: await serverFns.listDocuments(input),
     nextCursor: null,
   }),
-  downloadDocument: serverFns.download,
+  downloadDocumentSlice: serverFns.download,
 }));
 
 vi.mock("../features/annual-return/evidence-server-fns", () => ({
@@ -116,9 +116,16 @@ describe("production payments route", () => {
         currentVersionId: proofVersionId,
       },
     ]);
-    serverFns.download.mockResolvedValue(
-      new Response("pdf", { headers: { "content-type": "application/pdf" } }),
-    );
+    serverFns.download.mockResolvedValue({
+      versionId: proofVersionId,
+      fileName: "proof.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 4,
+      checksum: "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",
+      sliceIndex: 0,
+      sliceCount: 1,
+      bodyBase64: "AQIDBA==",
+    });
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
       value: vi.fn(() => "blob:synthetic-preview"),
@@ -132,7 +139,7 @@ describe("production payments route", () => {
     fireEvent.click(screen.getByText("預覽當前付款憑證"));
     await waitFor(() =>
       expect(serverFns.download).toHaveBeenCalledWith({
-        data: { documentId, expectedVersionId: proofVersionId },
+        data: { documentId, sliceIndex: 0, expectedVersionId: proofVersionId },
       }),
     );
     expect(await screen.findByTitle("付款憑證預覽")).toBeTruthy();

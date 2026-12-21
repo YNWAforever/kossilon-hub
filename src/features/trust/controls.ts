@@ -1,4 +1,8 @@
-import type { MaintenanceHealth, MaintenanceHealthState } from "@/features/operations/health";
+import {
+  scheduledMaintenanceIntervalSeconds,
+  type MaintenanceHealth,
+  type MaintenanceHealthState,
+} from "@/features/operations/health";
 import type { JobQueueDepth, QueueDepths } from "@/features/operations/repository";
 import type { SchemaHealth } from "@/features/operations/schema-health";
 
@@ -8,7 +12,21 @@ import type { SchemaHealth } from "@/features/operations/schema-health";
  * the next action so an operator can act without interpreting several panels.
  */
 
-export const TRUST_DUE_AGE_WARNING_SECONDS = 15 * 60;
+/**
+ * How long due work may wait before it is an alert: one declared maintenance
+ * interval (the most a healthy queue waits for the next tick) plus a margin.
+ * Derived from the schedule, so changing the cron cannot turn this into an
+ * alert that fires on every healthy tick.
+ */
+export const TRUST_DUE_AGE_MARGIN_SECONDS = 15 * 60;
+
+export function trustDueAgeWarningSeconds(intervalSeconds: number): number {
+  return intervalSeconds + TRUST_DUE_AGE_MARGIN_SECONDS;
+}
+
+export const TRUST_DUE_AGE_WARNING_SECONDS = trustDueAgeWarningSeconds(
+  scheduledMaintenanceIntervalSeconds(),
+);
 export const TRUST_BACKLOG_AGE_WARNING_SECONDS = 2 * 60 * 60;
 
 export type TrustLevel = "healthy" | "warning" | "critical" | "unknown";

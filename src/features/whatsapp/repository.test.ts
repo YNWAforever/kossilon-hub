@@ -9,6 +9,7 @@ import {
   planContactIdentityMerge,
   resolveWhatsAppReplayMessageId,
 } from "./repository";
+import { TEMPLATE_DEFINITION_PLACEHOLDER } from "./approved-templates";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -411,6 +412,55 @@ describe.skipIf(!databaseUrl)("WhatsApp repository", () => {
           { count: number }[]
         >`select count(*)::int count from whatsapp_messages where case_id=${TEST_CASE_ID} and direction='outbound'`;
         expect(count.count).toBe(0);
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+  });
+  it("never rewrites a shared template definition from a send's body", async () => {
+    const rollback = new Error("owned template definition rollback");
+    await expect(
+      sqlForTests().begin(async (tx) => {
+        const [definition] = await tx<{ id: string; updated_at: string }[]>`
+          insert into whatsapp_templates(provider,template_name,language_code,category,status,body,created_by)
+          values('woztell','phase2_test_shared_definition','en','general','paused','Approved definition',${TEST_USER_ID})
+          returning id, updated_at::text`;
+        const repository = createWhatsAppRepository({ sql: tx });
+        const message = await repository.queueOutboundTemplateMessage({
+          actorId: TEST_USER_ID,
+          caseId: TEST_CASE_ID,
+          toPhone: "+85269990110",
+          templateName: "phase2_test_shared_definition",
+          category: "annual_return",
+          body: "Phase 2 test case-specific reminder body",
+        });
+        const [after] = await tx<
+          { body: string; status: string; category: string; updated_at: string }[]
+        >`select body,status,category,updated_at::text from whatsapp_templates where id=${definition.id}`;
+        expect(after).toEqual({
+          body: "Approved definition",
+          status: "paused",
+          category: "general",
+          updated_at: definition.updated_at,
+        });
+        const [sent] = await tx<{ template_id: string; body: string }[]>`
+          select template_id,body from whatsapp_messages where id=${message.id}`;
+        expect(sent).toEqual({
+          template_id: definition.id,
+          body: "Phase 2 test case-specific reminder body",
+        });
+        // A missing definition is created with generic text, never the first
+        // client's message.
+        await repository.queueOutboundTemplateMessage({
+          actorId: TEST_USER_ID,
+          caseId: TEST_CASE_ID,
+          toPhone: "+85269990111",
+          templateName: "phase2_test_new_definition",
+          category: "annual_return",
+          body: "Phase 2 test private client body",
+        });
+        const [created] = await tx<{ body: string }[]>`
+          select body from whatsapp_templates where template_name='phase2_test_new_definition'`;
+        expect(created.body).toBe(TEMPLATE_DEFINITION_PLACEHOLDER);
         throw rollback;
       }),
     ).rejects.toBe(rollback);

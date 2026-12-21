@@ -8,6 +8,7 @@ import {
 } from "@/features/clients/identifiers";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { calendarDateSchema } from "@/lib/calendar-date";
 import type { AuthDependencies } from "@/features/auth/neon-auth-server";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import { assertClientCompanyCreatable, assertClientCompanyWritable } from "./authorization";
@@ -93,8 +94,8 @@ export const createClientSchema = z.object({
   companyName: z.string().trim().min(1, "請輸入公司名稱。"),
   crNumber: z.string().transform(normalizeCrNumber).refine(isValidCrNumber, CR_NUMBER_MESSAGE),
   brNumber: z.string().transform(normalizeBrNumber).refine(isValidBrNumber, BR_NUMBER_MESSAGE),
-  incorporationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  annualReturnBasisDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  incorporationDate: calendarDateSchema,
+  annualReturnBasisDate: calendarDateSchema,
   registeredOffice: z.string().trim().min(1, "請輸入註冊辦事處。"),
   companySecretary: z.string().trim().min(1, "請輸入公司秘書。"),
   ownerId: z.string().guid(),
@@ -130,7 +131,7 @@ const appointOfficerSchema = z
     identificationType: z.enum(["hkid", "passport", "br_number"]).nullable(),
     identificationNumber: z.string().nullable(),
     address: z.string().nullable(),
-    appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    appointmentDate: calendarDateSchema,
   })
   .refine(
     (officer) => (officer.identificationType === null) === (officer.identificationNumber === null),
@@ -143,7 +144,7 @@ const appointOfficerSchema = z
 const ceaseOfficerSchema = z.object({
   companyId: z.string().guid(),
   officerId: z.string().guid(),
-  cessationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  cessationDate: calendarDateSchema,
 });
 
 const recordShareholdingSchema = z.object({
@@ -152,13 +153,13 @@ const recordShareholdingSchema = z.object({
   shareholderAddress: z.string().nullable(),
   shareClass: z.string().min(1),
   numberOfShares: z.number().int().positive(),
-  allotmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  allotmentDate: calendarDateSchema,
 });
 
 const ceaseShareholdingSchema = z.object({
   companyId: z.string().guid(),
   shareholdingId: z.string().guid(),
-  cessationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  cessationDate: calendarDateSchema,
 });
 
 const controlBasisSchema = z.enum([
@@ -176,11 +177,8 @@ const recordControllerSchema = z
     identificationNumber: z.string().nullable(),
     address: z.string().nullable(),
     controlBases: z.array(controlBasisSchema).min(1),
-    registeredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    registerUpdateDueDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .nullable(),
+    registeredDate: calendarDateSchema,
+    registerUpdateDueDate: calendarDateSchema.nullable(),
   })
   .refine(
     (controller) =>
@@ -205,23 +203,20 @@ const updateControllerParticularsSchema = z.object({
   controllerId: z.string().guid(),
   address: z.string().nullable(),
   controlBases: z.array(controlBasisSchema).min(1),
-  registerUpdateDueDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .nullable(),
+  registerUpdateDueDate: calendarDateSchema.nullable(),
 });
 
 const ceaseControllerSchema = z.object({
   companyId: z.string().guid(),
   controllerId: z.string().guid(),
-  cessationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  cessationDate: calendarDateSchema,
 });
 
 const recordInspectionRequestSchema = z.object({
   companyId: z.string().guid(),
   requesterName: z.string().min(1),
   requesterAuthority: z.string().min(1),
-  requestDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  requestDate: calendarDateSchema,
 });
 
 const resolveInspectionRequestSchema = z.object({

@@ -33,7 +33,7 @@ const serverFns = vi.hoisted(() => ({
 // existing assertion keeps exercising the same commands.
 const documentServerFns = vi.hoisted(() => ({
   listDocuments: vi.fn(),
-  downloadDocument: vi.fn(),
+  downloadDocumentSlice: vi.fn(),
 }));
 
 vi.mock("../server-fns", () => serverFns);

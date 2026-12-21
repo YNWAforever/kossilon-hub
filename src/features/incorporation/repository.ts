@@ -1,7 +1,11 @@
 import type postgres from "postgres";
 import { rethrowClientWriteError } from "@/features/clients/errors";
 import { lockStaffLifecycleShared } from "@/features/auth/staff-lifecycle";
-import { lockActiveStaffUser, StaffStateUnavailableError } from "@/features/auth/staff-state";
+import {
+  lockActiveStaffUser,
+  readActiveStaffUser,
+  StaffStateUnavailableError,
+} from "@/features/auth/staff-state";
 import {
   createSqlClient,
   getSqlClient,
@@ -46,6 +50,8 @@ export type IncorporationRepository = {
   ): Promise<IncorporationCaseSummary[]>;
   getCase(id: string, scope: IncorporationReadScope): Promise<IncorporationCase | null>;
   getCaseTeamId(caseId: string): Promise<string | null>;
+  /** The active staff owner's role and team, or null when not active staff. */
+  getOwnerAssignment(userId: string): Promise<{ role: string; teamId: string | null } | null>;
   createCase(input: CreateIncorporationCaseInput): Promise<IncorporationCase>;
   updateChecklistItem(input: UpdateIncorporationChecklistItemInput): Promise<IncorporationCase>;
   updateCaseStatus(input: UpdateIncorporationCaseStatusInput): Promise<IncorporationCase>;
@@ -278,6 +284,18 @@ export function createIncorporationRepository(
     return rows[0]?.team_id ?? null;
   }
 
+  async function getOwnerAssignment(
+    userId: string,
+  ): Promise<{ role: string; teamId: string | null } | null> {
+    try {
+      const user = await readActiveStaffUser(sql, userId);
+      return { role: user.role, teamId: user.team_id };
+    } catch (error) {
+      if (error instanceof StaffStateUnavailableError) return null;
+      throw error;
+    }
+  }
+
   async function hydrateOrThrow(
     tx: TransactionSqlClient,
     caseId: string,
@@ -450,6 +468,7 @@ export function createIncorporationRepository(
     listCases,
     getCase,
     getCaseTeamId,
+    getOwnerAssignment,
     createCase,
     updateChecklistItem,
     updateCaseStatus,

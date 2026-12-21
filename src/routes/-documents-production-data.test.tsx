@@ -45,7 +45,7 @@ vi.mock("@/features/auth/auth-context-neon", async (importOriginal) => {
 vi.mock("../features/documents/server-fns", () => ({
   listDocuments: () => Promise.resolve([]),
   listDocumentPage: () => Promise.resolve({ documents: [], nextCursor: null }),
-  downloadDocument: () => Promise.resolve(new Response()),
+  downloadDocumentSlice: () => Promise.resolve(new Response()),
 }));
 vi.mock("../features/annual-return/server-fns", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../features/annual-return/server-fns")>();
