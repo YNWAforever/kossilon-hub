@@ -115,8 +115,8 @@ async function reminderSafety(db: Query): Promise<ReminderSafetySnapshot> {
 }
 
 export function createTrustRepository(sql?: Query) {
+  // Borrowed either way: this is the pool every request shares, so there is no close().
   const db = sql ?? getSqlClient();
-  const owns = !sql;
 
   return {
     reminderSafety: () => reminderSafety(db),
@@ -200,10 +200,6 @@ export function createTrustRepository(sql?: Query) {
       return (
         "begin" in db ? db.begin("isolation level read committed", run) : (db as Tx).savepoint(run)
       ) as Promise<PauseAllCompanyRemindersResult>;
-    },
-
-    async close() {
-      if (owns && "end" in db) await db.end();
     },
   };
 }

@@ -10,7 +10,7 @@ describe("trust server boundary", () => {
     expect(source).toContain(".validator(pauseAllInput)");
   });
 
-  it("derives the actor from the request, requires a live-production Admin and closes the repository", () => {
+  it("derives the actor from the request, requires a live-production Admin and leaves the shared pool open", () => {
     const gate = source.indexOf("requireStaffActor(getRequest())");
     const repository = source.indexOf("createTrustRepository()");
     expect(gate).toBeGreaterThan(-1);
@@ -19,7 +19,7 @@ describe("trust server boundary", () => {
     expect(source).toContain('actor.role !== "Admin"');
     expect(source).toContain('currentDataMode() !== "production"');
     expect(source).toContain('currentProviderMode() !== "live"');
-    expect(source).toContain("await repo.close()");
+    expect(source).not.toContain("close()");
   });
 
   it("does not return raw caught errors to the browser", () => {

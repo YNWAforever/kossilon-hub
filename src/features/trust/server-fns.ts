@@ -34,11 +34,7 @@ export const pauseAllCompanyReminders = createServerFn({ method: "POST" })
   .handler(async () => {
     try {
       const { actor, repo } = await operateContext();
-      try {
-        return await repo.pauseAllCompanyReminders(actor);
-      } finally {
-        await repo.close();
-      }
+      return await repo.pauseAllCompanyReminders(actor);
     } catch {
       // Never return SQL errors, contact details or provider internals.
       throw new Error("暫停操作未能確認。請重新載入，核對公司提醒狀態及人工跟進。");
