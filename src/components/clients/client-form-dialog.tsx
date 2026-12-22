@@ -4,7 +4,7 @@ import {
   isValidBrNumber,
   isValidCrNumber,
 } from "@/features/clients/identifiers";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
@@ -141,7 +141,9 @@ export function ClientFormDialog({ open, onOpenChange, options, client, onSaved 
     previousSession.current = { open, clientId: client?.id };
   }, [open, client, options]);
 
-  useEffect(() => {
+  // With the error itself, not a moment after it: a passive effect can run once
+  // the message is already on screen and the form is editable again.
+  useLayoutEffect(() => {
     if (fieldError) {
       formRef.current?.querySelector<HTMLElement>(`#${FIELD_IDS[fieldError.field]}`)?.focus();
     }
