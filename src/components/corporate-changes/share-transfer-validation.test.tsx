@@ -58,6 +58,40 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe("UC166 share transfer dialog rejection", () => {
+  it("reports a register that failed to load instead of calling it empty", async () => {
+    rpc.get.mockRejectedValue(new Error("offline"));
+    render(
+      <CreateCorporateChangeRequestDialog
+        open
+        onOpenChange={open}
+        companies={[{ id: companyId, companyName: "QA UC166" }]}
+        isLoading={false}
+        hasError={false}
+        onCreated={created}
+      />,
+    );
+    change("公司", companyId);
+    change("變更類別", "share_transfer");
+    expect((await screen.findByRole("alert")).textContent).toContain("未能載入公司登記冊");
+    expect(screen.queryByText(/未有現任股東紀錄/)).toBeNull();
+  });
+  it("explains that a client without holdings cannot transfer shares", async () => {
+    rpc.get.mockResolvedValue({ officers: [], shareholdings: [] });
+    render(
+      <CreateCorporateChangeRequestDialog
+        open
+        onOpenChange={open}
+        companies={[{ id: companyId, companyName: "QA UC166" }]}
+        isLoading={false}
+        hasError={false}
+        onCreated={created}
+      />,
+    );
+    change("公司", companyId);
+    change("變更類別", "share_transfer");
+    expect(await screen.findByText(/此公司未有現任股東紀錄/)).toBeTruthy();
+    expect(screen.getByText("填妥所有必填欄位後，便可建立申請。")).toBeTruthy();
+  });
   it("explains a blank new holder on blur while numeric fields are still empty", async () => {
     render(
       <CreateCorporateChangeRequestDialog

@@ -12,6 +12,7 @@ function request(
 ): CorporateChangeRequestDetail {
   return {
     id: "request-1",
+    companyName: "Test Co Ltd",
     companyId: "company-1",
     changeType: "address_change",
     status: "Requested",

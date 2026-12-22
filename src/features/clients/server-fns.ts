@@ -86,7 +86,7 @@ const contactSchema = z
     isPrimary: z.boolean(),
   })
   .refine((contact) => contact.email !== null || contact.phone !== null, {
-    message: "Provide an email or a phone number.",
+    message: "請最少填寫電郵或電話其中一項。",
     path: ["email"],
   });
 
@@ -136,7 +136,7 @@ const appointOfficerSchema = z
   .refine(
     (officer) => (officer.identificationType === null) === (officer.identificationNumber === null),
     {
-      message: "Provide both an identification type and number, or neither.",
+      message: "請同時提供身份證明文件類別及號碼，或兩者皆留空。",
       path: ["identificationNumber"],
     },
   );
@@ -184,7 +184,7 @@ const recordControllerSchema = z
     (controller) =>
       (controller.identificationType === null) === (controller.identificationNumber === null),
     {
-      message: "Provide both an identification type and number, or neither.",
+      message: "請同時提供身份證明文件類別及號碼，或兩者皆留空。",
       path: ["identificationNumber"],
     },
   )
@@ -193,7 +193,7 @@ const recordControllerSchema = z
       controller.registerUpdateDueDate === null ||
       controller.registerUpdateDueDate >= controller.registeredDate,
     {
-      message: "Register update due date cannot be before the registered date.",
+      message: "登記冊更新到期日不能早於登記日期。",
       path: ["registerUpdateDueDate"],
     },
   );

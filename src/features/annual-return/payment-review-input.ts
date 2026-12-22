@@ -44,6 +44,6 @@ export const paymentReviewSchema = z
   .strict()
   .superRefine((value, ctx) => {
     if (value.decision === "rejected" && (!value.reasonCode || !value.reasonText))
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Concrete return reason is required" });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "請填寫具體的退回原因。" });
   });
 export type PaymentReviewInput = z.infer<typeof paymentReviewSchema>;

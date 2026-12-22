@@ -30,6 +30,7 @@ export function incorporationRouteFixture(id: string): IncorporationCase {
 export function changeRouteFixture(id: string): CorporateChangeRequestDetail {
   return {
     id,
+    companyName: "Fixture Co Ltd",
     companyId: "e4b761c9-0160-4160-8160-000000000030",
     changeType: "address_change",
     status: "Requested",

@@ -358,7 +358,7 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
       key={requestId}
       eyebrow="工作"
       title="公司變更申請"
-      subtitle={CORPORATE_CHANGE_TYPE_LABELS[request.changeType] ?? request.changeType}
+      subtitle={`${request.companyName} · ${CORPORATE_CHANGE_TYPE_LABELS[request.changeType] ?? request.changeType}`}
       backHref={backHref}
       headerActions={
         <ConfirmAction

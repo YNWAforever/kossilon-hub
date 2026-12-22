@@ -30,6 +30,7 @@ const requestId = "11111111-1111-4111-8111-111111111111";
 const baseRequest: CorporateChangeRequestDetail = {
   id: requestId,
   companyId: "company-1",
+  companyName: "Harbour Trading Ltd",
   changeType: "address_change",
   status: "Filed with Registrar",
   ownerId: "owner-1",
@@ -106,6 +107,11 @@ describe("ProductionCorporateChangeDetail", () => {
 
     vi.mocked(toast.success).mockReset();
     vi.mocked(toast.error).mockReset();
+  });
+
+  it("says which client the change belongs to", async () => {
+    renderDetail();
+    expect(await screen.findByText("Harbour Trading Ltd · 更改註冊辦事處地址")).toBeTruthy();
   });
 
   afterEach(() => {
@@ -264,7 +270,7 @@ describe("ProductionCorporateChangeDetail", () => {
 
     await screen.findByRole("button", { name: "完成" });
 
-    expect(screen.getByText("更改註冊辦事處地址")).toBeTruthy();
+    expect(screen.getByText("Harbour Trading Ltd · 更改註冊辦事處地址")).toBeTruthy();
     expect(screen.getByText("已遞交公司註冊處")).toBeTruthy();
     expect(screen.getByText("HK$2,800")).toBeTruthy();
     expect(screen.getByText("NR1 form")).toBeTruthy();

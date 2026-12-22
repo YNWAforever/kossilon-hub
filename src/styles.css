@@ -198,4 +198,15 @@
     margin-block: 0.25rem;
     margin-inline-end: 1rem;
   }
+
+  /* The same for a styled label that is not itself a flex or grid row. */
+  label[class]:not([class*="flex"]):not([class*="grid"]):not(.relative)
+    > :is(input:not([type="checkbox"]):not([type="radio"]), select):not(.w-full) {
+    margin-inline-start: 0.5rem;
+  }
+
+  label[class]:not([class*="flex"]):not([class*="grid"])
+    > :is(input[type="checkbox"], input[type="radio"]) {
+    margin-inline-end: 0.5rem;
+  }
 }
