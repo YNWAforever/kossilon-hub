@@ -34,7 +34,7 @@ vi.mock("../features/documents/server-fns", () => ({
   createDocumentUploadIntent: f.intent,
   finalizeDocumentUpload: f.finalize,
   uploadDocumentChunk: f.chunk,
-  downloadDocument: vi.fn(),
+  downloadDocumentSlice: vi.fn(),
 }));
 import { Route } from "./portal";
 import { UPLOAD_CHUNK_BASE64_LENGTH, UPLOAD_CHUNK_BYTES } from "@/lib/chunked-upload";
@@ -381,4 +381,36 @@ it("cancels resume selection without erasing the uncertain request or issuing wr
   );
   expect(f.intent).toHaveBeenCalledTimes(calls);
   expect(saved).toHaveLength(1);
+});
+it("M10: a permanent server rejection does not trap the file as uncertain", async () => {
+  f.intent.mockRejectedValueOnce(new Error("Forbidden: company access denied."));
+  await view();
+  await choose();
+  fireEvent.click(screen.getByRole("button", { name: "安全上載" }));
+  await screen.findByText(/伺服器拒絕了此檔案/);
+  expect(screen.queryByLabelText("未完成上載")).toBeNull();
+  // Same file again: not blocked as "unconfirmed", and a fresh request identity.
+  fireEvent.click(screen.getByRole("button", { name: "重試" }));
+  await screen.findByText(/已收到，等待掃描/);
+  expect(f.intent).toHaveBeenCalledTimes(2);
+  expect(f.intent.mock.calls[1][0].data.uploadRequestId).not.toBe(
+    f.intent.mock.calls[0][0].data.uploadRequestId,
+  );
+  expect(saved).toHaveLength(1);
+});
+it("M10: lets the client discard an unresolved upload after confirming, then upload the same file", async () => {
+  await submitAndLose();
+  cleanup();
+  clients.splice(0).forEach((c) => c.clear());
+  await view();
+  const pending = await screen.findByLabelText("未完成上載");
+  fireEvent.click(within(pending).getByRole("button", { name: "捨棄此紀錄" }));
+  expect(screen.getByLabelText("未完成上載")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "確認捨棄" }));
+  await waitFor(() => expect(screen.queryByLabelText("未完成上載")).toBeNull());
+  const calls = f.intent.mock.calls.length;
+  await choose(36, 151);
+  fireEvent.click(screen.getByRole("button", { name: "安全上載" }));
+  await screen.findByText(/已收到，等待掃描/);
+  expect(f.intent).toHaveBeenCalledTimes(calls + 1);
 });

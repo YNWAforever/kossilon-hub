@@ -11,10 +11,12 @@ import {
   applyCheckout,
   checkoutInstalled,
   expireStripeCheckout,
+  listStripeExpiryTargets,
   loadStripeResumeTarget,
   providerCheckoutInstalled,
   readCheckout,
   readInvoiceLedger,
+  recordStripeExpiryOutcome,
   recordVerifiedCheckout,
   recordVerifiedStripeEvent,
   reserveStripeCheckout,
@@ -29,6 +31,7 @@ import {
   stripeWebhook,
   type StripeCheckoutAdapter,
   type StripeRuntimeOptions,
+  type StripeSessionSnapshot,
 } from "./provider-checkout";
 import {
   checkoutCommand,
@@ -574,10 +577,144 @@ function invoiceNumber(now: Date): string {
   return `INV-${date}-${randomBytes(4).toString("hex").toUpperCase()}`;
 }
 
+function paidLookupEvent(
+  snapshot: StripeSessionSnapshot,
+  internalSessionId: string,
+  binding: { workspaceId: string; invoiceId: string },
+  current: Date,
+): StripeFinancialEvent {
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "stripe_test_status_lookup",
+        snapshot.providerSessionId,
+        snapshot.providerPaymentId,
+        snapshot.amountCents,
+        snapshot.currency,
+        "paid",
+      ]),
+    )
+    .digest("hex");
+  return {
+    kind: "payment.succeeded",
+    eventId:
+      `lookup:${snapshot.providerSessionId}:paid`.length <= 100
+        ? `lookup:${snapshot.providerSessionId}:paid`
+        : `lookup:${digest.slice(0, 64)}`,
+    eventType: "status.lookup",
+    providerSessionId: snapshot.providerSessionId,
+    providerPaymentId: snapshot.providerPaymentId,
+    internalSessionId,
+    workspaceId: binding.workspaceId,
+    invoiceId: binding.invoiceId,
+    account: snapshot.account,
+    amountCents: snapshot.amountCents,
+    currency: snapshot.currency,
+    occurredAt: current.toISOString(),
+    signedAt: current.getTime(),
+    digest,
+    livemode: false,
+  };
+}
+
 export function createCommercialRepository(options: RepositoryOptions = {}) {
   const database = options.sql ?? getSqlClient();
   const now = options.now ?? (() => new Date());
   const runtimeEnv = options.env ?? process.env;
+
+  /**
+   * Expires, at Stripe, every superseded hosted session the local ledger has
+   * retired (M6). Runs after the transaction that superseded them commits.
+   *
+   * Never silent: each outcome is written to the session row, and a failure
+   * stays 'failed' (shown on the billing panel) and is retried on the next
+   * commercial action. If Stripe says the session was paid in the meantime,
+   * the payment is recorded through the status-lookup path, which files it
+   * for review against the superseded quote instead of letting it vanish.
+   */
+  async function expireSupersededStripeSessions(
+    actor: AuthenticatedActor,
+    adapter: StripeCheckoutAdapter,
+  ): Promise<{ expired: number; failed: number }> {
+    const targets = await withCommercialAdmin(database, actor, false, ({ tx, workspaceId }) =>
+      listStripeExpiryTargets(tx, workspaceId),
+    );
+    let expired = 0;
+    let failed = 0;
+    for (const target of targets) {
+      let outcome: "expired" | "failed" | "paid" = "failed";
+      let error: string | null = null;
+      try {
+        await adapter.expireHostedCheckout({
+          providerSessionId: target.providerSessionId,
+          expected: target.binding,
+        });
+        outcome = "expired";
+      } catch (expireError) {
+        error = expireError instanceof Error ? expireError.message : "Stripe expiry failed";
+        try {
+          const snapshot = await adapter.retrieveHostedCheckout({
+            providerSessionId: target.providerSessionId,
+            expected: target.binding,
+          });
+          if (snapshot.state === "expired") {
+            outcome = "expired";
+          } else if (snapshot.state === "paid" && snapshot.providerPaymentId) {
+            const current = now();
+            const disposition = await withCommercialAdmin(
+              database,
+              actor,
+              true,
+              ({ tx, workspaceId }) =>
+                recordVerifiedStripeEvent(
+                  { tx, workspaceId, account: adapter.account, now: current },
+                  paidLookupEvent(snapshot, target.id, target.binding, current),
+                  "provider_status_lookup",
+                ),
+            );
+            // Terminal only once the payment is on file (a review receipt, or a
+            // replay of one). Nothing is left to expire, so it is never retried.
+            if (disposition !== "conflict") {
+              outcome = "paid";
+              error = null;
+            } else {
+              error = "Paid at Stripe before it could be expired; the receipt conflicts.";
+            }
+          }
+        } catch {
+          // The expiry error above is the one worth keeping.
+        }
+      }
+      if (outcome === "failed")
+        console.error("stripe checkout expiry failed", { sessionId: target.id, error });
+      await withCommercialAdmin(database, actor, true, ({ tx, workspaceId }) =>
+        recordStripeExpiryOutcome(tx, { workspaceId, id: target.id, outcome, error, now: now() }),
+      );
+      if (outcome === "expired") expired += 1;
+      else if (outcome === "failed") failed += 1;
+    }
+    return { expired, failed };
+  }
+
+  async function withStripeExpirySweep<T>(
+    actor: AuthenticatedActor,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const result = await run();
+    const billing = billingRuntime(runtimeEnv, options.stripe);
+    if (billing.mode === "stripe_test") {
+      // The command above has committed; a sweep failure must not report it
+      // as failed. Rows stay 'pending' (shown on the panel) and are retried.
+      try {
+        await expireSupersededStripeSessions(actor, billing.adapter);
+      } catch (sweepError) {
+        console.error("stripe checkout expiry sweep failed", {
+          message: sweepError instanceof Error ? sweepError.message : "unknown",
+        });
+      }
+    }
+    return result;
+  }
 
   async function finishStripeReservation(
     actor: AuthenticatedActor,
@@ -594,15 +731,32 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
         invoiceNumber: reservation.invoiceNumber,
         amountCents: reservation.binding.amountCents,
       });
-      const activated = await withCommercialAdmin(database, actor, true, ({ tx, workspaceId }) =>
-        activateStripeCheckout(tx, {
-          workspaceId,
-          id: reservation.id,
-          providerSessionId: created.providerSessionId,
-          expiresAt: created.expiresAt,
-          now: now(),
-        }),
-      );
+      let activated: Awaited<ReturnType<typeof activateStripeCheckout>>;
+      try {
+        activated = await withCommercialAdmin(database, actor, true, ({ tx, workspaceId }) =>
+          activateStripeCheckout(tx, {
+            workspaceId,
+            id: reservation.id,
+            providerSessionId: created.providerSessionId,
+            expiresAt: created.expiresAt,
+            now: now(),
+          }),
+        );
+      } catch (activationError) {
+        // The reservation was superseded while Stripe was creating the session,
+        // so nothing local points at it. Expire it now or it stays payable.
+        try {
+          await adapter.expireHostedCheckout({
+            providerSessionId: created.providerSessionId,
+            expected: reservation.binding,
+          });
+        } catch {
+          throw new Error(
+            `Stripe checkout ${created.providerSessionId} was created for a superseded reservation and could not be expired; expire it in the Stripe dashboard.`,
+          );
+        }
+        throw activationError;
+      }
       return activated.status === "open"
         ? {
             ok: true,
@@ -619,38 +773,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
     if (snapshot.state === "paid") {
       if (!snapshot.providerPaymentId) throw new Error("Stripe payment reference missing");
       const current = now();
-      const digest = createHash("sha256")
-        .update(
-          JSON.stringify([
-            "stripe_test_status_lookup",
-            snapshot.providerSessionId,
-            snapshot.providerPaymentId,
-            snapshot.amountCents,
-            snapshot.currency,
-            "paid",
-          ]),
-        )
-        .digest("hex");
-      const event: StripeFinancialEvent = {
-        kind: "payment.succeeded",
-        eventId:
-          `lookup:${snapshot.providerSessionId}:paid`.length <= 100
-            ? `lookup:${snapshot.providerSessionId}:paid`
-            : `lookup:${digest.slice(0, 64)}`,
-        eventType: "status.lookup",
-        providerSessionId: snapshot.providerSessionId,
-        providerPaymentId: snapshot.providerPaymentId,
-        internalSessionId: reservation.id,
-        workspaceId: reservation.binding.workspaceId,
-        invoiceId: reservation.binding.invoiceId,
-        account: snapshot.account,
-        amountCents: snapshot.amountCents,
-        currency: snapshot.currency,
-        occurredAt: current.toISOString(),
-        signedAt: current.getTime(),
-        digest,
-        livemode: false,
-      };
+      const event = paidLookupEvent(snapshot, reservation.id, reservation.binding, current);
       const outcome = await withCommercialAdmin(
         database,
         actor,
@@ -721,7 +844,8 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
       const command = checkoutCommand.parse(raw);
       const billing = billingRuntime(runtimeEnv, options.stripe);
       if (billing.mode === "disabled") throw new Error("Checkout unavailable");
-      if (billing.mode === "stripe_test") return stripeCheckout(actor, billing.adapter, command);
+      if (billing.mode === "stripe_test")
+        return withStripeExpirySweep(actor, () => stripeCheckout(actor, billing.adapter, command));
       return withCommercialAdmin(
         database,
         actor,
@@ -762,16 +886,24 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
         `;
         const invoiceIds = invoiceRows.map((row) => row.id);
         const checkout = await readCheckout(tx, workspaceId, invoiceIds, billing.mode, current);
-        const settled = new Map(
-          checkout?.sessions
-            .filter((session) => session.status === "settled" && session.provider === "mock")
-            .map((session) => [session.invoiceId, session.amountCents]),
-        );
-        const providerTestSettled = new Map(
-          checkout?.sessions
-            .filter((session) => session.status === "settled" && session.provider === "stripe")
-            .map((session) => [session.invoiceId, session.amountCents]),
-        );
+        // Added up: an invoice reopened by a refund can have settled more than once.
+        const settled = new Map<string, number>();
+        const providerTestSettled = new Map<string, number>();
+        for (const session of checkout?.sessions ?? []) {
+          if (session.status !== "settled") continue;
+          const totals = session.provider === "stripe" ? providerTestSettled : settled;
+          totals.set(session.invoiceId, (totals.get(session.invoiceId) ?? 0) + session.amountCents);
+        }
+        // Refunds and chargebacks, capped per session at what it settled.
+        const reversedSettled = new Map<string, number>();
+        for (const session of checkout?.sessions ?? []) {
+          if (session.status !== "settled" || session.reversedCents <= 0) continue;
+          reversedSettled.set(
+            session.invoiceId,
+            (reversedSettled.get(session.invoiceId) ?? 0) +
+              Math.min(session.reversedCents, session.amountCents),
+          );
+        }
         const paymentRows = invoiceIds.length
           ? await tx<PaymentRow[]>`
               select p.id,p.invoice_id,p.amount_cents,p.method,p.reference,
@@ -824,6 +956,7 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
             today,
             settled.get(row.id) ?? 0,
             providerTestSettled.get(row.id) ?? 0,
+            reversedSettled.get(row.id) ?? 0,
           );
           return {
             id: row.id,
@@ -1024,19 +1157,20 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
       raw: CollectionCommand,
     ): Promise<CommercialActionResult> {
       const command = collectionCommand.parse(raw);
-      return withCommercialAdmin(database, actor, true, async ({ tx, workspaceId, adminId }) => {
-        const current = now();
-        const today = hongKongDate(current);
-        if (command.action === "create-invoice") {
-          const [existing] = await tx<{ id: string; invoice_number: string }[]>`
+      return withStripeExpirySweep(actor, () =>
+        withCommercialAdmin(database, actor, true, async ({ tx, workspaceId, adminId }) => {
+          const current = now();
+          const today = hongKongDate(current);
+          if (command.action === "create-invoice") {
+            const [existing] = await tx<{ id: string; invoice_number: string }[]>`
             select id,invoice_number from commercial_invoices where workspace_id=${workspaceId} and idempotency_key=${command.idempotencyKey}
           `;
-          if (existing)
-            return { ok: true, outcome: "invoice-created", id: existing.id, idempotent: true };
-          const subscription = await readSubscription(tx, workspaceId);
-          if (!subscription) throw new Error("Subscription required");
-          const number = invoiceNumber(current);
-          const [row] = await tx<{ id: string }[]>`
+            if (existing)
+              return { ok: true, outcome: "invoice-created", id: existing.id, idempotent: true };
+            const subscription = await readSubscription(tx, workspaceId);
+            if (!subscription) throw new Error("Subscription required");
+            const number = invoiceNumber(current);
+            const [row] = await tx<{ id: string }[]>`
             insert into commercial_invoices(
               workspace_id,idempotency_key,invoice_number,plan_key,currency,amount_cents,
               description,due_date,period_start,period_end,created_by
@@ -1046,43 +1180,193 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
               ${command.dueDate},${command.periodStart ?? null},${command.periodEnd ?? null},${adminId}
             ) returning id
           `;
-          await insertCollectionEvent(tx, workspaceId, row.id, "invoice-created", adminId, {
-            invoiceNumber: number,
-            amountCents: command.amountCents,
-          });
-          return { ok: true, outcome: "invoice-created", id: row.id, idempotent: false };
-        }
-        if (command.action === "review-payment") {
-          const [payment] = await tx<
-            {
-              id: string;
-              invoice_id: string;
-              amount_cents: string;
-              method: PaymentMethod;
-              reference: string;
-              status: PaymentStatus;
-              submitted_by: string;
-              voided_at: Date | string | null;
-            }[]
-          >`
+            await insertCollectionEvent(tx, workspaceId, row.id, "invoice-created", adminId, {
+              invoiceNumber: number,
+              amountCents: command.amountCents,
+            });
+            return { ok: true, outcome: "invoice-created", id: row.id, idempotent: false };
+          }
+          if (command.action === "review-payment") {
+            const [payment] = await tx<
+              {
+                id: string;
+                invoice_id: string;
+                amount_cents: string;
+                method: PaymentMethod;
+                reference: string;
+                status: PaymentStatus;
+                submitted_by: string;
+                voided_at: Date | string | null;
+              }[]
+            >`
             select p.id,p.invoice_id,p.amount_cents,p.method,p.reference,p.status,p.submitted_by,i.voided_at
             from commercial_payment_records p join commercial_invoices i on i.id=p.invoice_id
             where p.id=${command.paymentId} and p.workspace_id=${workspaceId} and i.workspace_id=p.workspace_id
             for update of p,i
           `;
-          if (!payment) return { ok: false, outcome: "not-found" };
-          if (payment.status !== "pending") throw new Error("Payment already reviewed");
-          if (payment.submitted_by === adminId)
-            throw new Error("A different Admin must review the payment");
-          if (command.decision === "approved") {
-            if (payment.voided_at !== null) throw new Error("Invoice is void");
-            const [invoice] = await tx<
-              { amount_cents: string; due_date: string; voided_at: Date | string | null }[]
-            >`
+            if (!payment) return { ok: false, outcome: "not-found" };
+            if (payment.status !== "pending") throw new Error("Payment already reviewed");
+            if (payment.submitted_by === adminId)
+              throw new Error("A different Admin must review the payment");
+            if (command.decision === "approved") {
+              if (payment.voided_at !== null) throw new Error("Invoice is void");
+              const [invoice] = await tx<
+                { amount_cents: string; due_date: string; voided_at: Date | string | null }[]
+              >`
               select amount_cents,to_char(due_date,'YYYY-MM-DD') due_date,voided_at
               from commercial_invoices where id=${payment.invoice_id} and workspace_id=${workspaceId}
             `;
-            const ledger = await readInvoiceLedger(tx, workspaceId, payment.invoice_id);
+              const ledger = await readInvoiceLedger(tx, workspaceId, payment.invoice_id);
+              const summary = summarizeInvoice(
+                {
+                  amountCents: num(invoice.amount_cents),
+                  dueDate: invoice.due_date,
+                  voidedAt: iso(invoice.voided_at),
+                },
+                ledger.payments,
+                ledger.credits,
+                today,
+                ledger.simulatedCents,
+                ledger.providerTestCents,
+                ledger.reversedCents,
+              );
+              if (num(payment.amount_cents) > summary.outstandingCents)
+                throw new Error("Payment exceeds available invoice balance");
+            }
+            await tx`
+            update commercial_payment_records set
+              status=${command.decision},reviewed_by=${adminId},reviewed_at=clock_timestamp(),review_reason=${command.reason}
+            where id=${payment.id} and status='pending'
+          `;
+            await insertCollectionEvent(
+              tx,
+              workspaceId,
+              payment.invoice_id,
+              command.decision === "approved" ? "payment-approved" : "payment-rejected",
+              adminId,
+              {
+                amountCents: num(payment.amount_cents),
+                reference: payment.reference,
+                reason: command.reason,
+              },
+              payment.id,
+            );
+            return { ok: true, outcome: "payment-reviewed", id: payment.id };
+          }
+          if (command.action === "void-invoice") {
+            const [invoice] = await tx<{ id: string; voided_at: Date | string | null }[]>`
+            select i.id,i.voided_at
+            from commercial_invoices i where i.id=${command.invoiceId} and i.workspace_id=${workspaceId}
+            for update of i
+          `;
+            if (!invoice) return { ok: false, outcome: "not-found" };
+            if (invoice.voided_at !== null)
+              return { ok: true, outcome: "invoice-voided", id: invoice.id, idempotent: true };
+            const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
+            if (
+              ledger.simulatedCents ||
+              ledger.providerTestCents ||
+              ledger.credits.length ||
+              ledger.payments.some((item) => item.status !== "rejected")
+            )
+              throw new Error("Invoice has active payments or credit notes");
+            await tx`
+            update commercial_invoices set voided_at=clock_timestamp(),voided_by=${adminId},void_reason=${command.reason}
+            where id=${invoice.id}
+          `;
+            await supersedeCheckout(tx, workspaceId, invoice.id, current);
+            await insertCollectionEvent(tx, workspaceId, invoice.id, "invoice-voided", adminId, {
+              reason: command.reason,
+            });
+            return { ok: true, outcome: "invoice-voided", id: invoice.id };
+          }
+          if (command.action === "issue-credit") {
+            const [existing] = await tx<{ id: string }[]>`
+            select id from commercial_credit_notes where workspace_id=${workspaceId} and idempotency_key=${command.idempotencyKey}
+          `;
+            if (existing)
+              return { ok: true, outcome: "credit-note-issued", id: existing.id, idempotent: true };
+            const [invoice] = await tx<
+              {
+                id: string;
+                amount_cents: string;
+                due_date: string;
+                voided_at: Date | string | null;
+              }[]
+            >`
+            select id,amount_cents,to_char(due_date,'YYYY-MM-DD') due_date,voided_at
+            from commercial_invoices where id=${command.invoiceId} and workspace_id=${workspaceId}
+            for update
+          `;
+            if (!invoice) return { ok: false, outcome: "not-found" };
+            if (invoice.voided_at !== null) throw new Error("Invoice is void");
+            const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
+            const summary = summarizeInvoice(
+              { amountCents: num(invoice.amount_cents), dueDate: invoice.due_date, voidedAt: null },
+              ledger.payments,
+              ledger.credits,
+              today,
+              ledger.simulatedCents,
+              ledger.providerTestCents,
+              ledger.reversedCents,
+            );
+            if (command.amountCents > summary.availableToRecordCents)
+              throw new Error("Credit exceeds available invoice balance");
+            const [credit] = await tx<{ id: string }[]>`
+            insert into commercial_credit_notes(
+              workspace_id,invoice_id,idempotency_key,amount_cents,currency,reason,issued_by
+            ) values(
+              ${workspaceId},${invoice.id},${command.idempotencyKey},${command.amountCents},
+              ${ALLOWED_CURRENCY},${command.reason},${adminId}
+            ) returning id
+          `;
+            await supersedeCheckout(tx, workspaceId, invoice.id, current);
+            await insertCollectionEvent(
+              tx,
+              workspaceId,
+              invoice.id,
+              "credit-note-issued",
+              adminId,
+              { amountCents: command.amountCents, reason: command.reason },
+              null,
+              credit.id,
+            );
+            return {
+              ok: true,
+              outcome: "credit-note-issued",
+              id: credit.id,
+              idempotent: false,
+            };
+          }
+          if (command.action === "record-payment") {
+            if (command.receivedOn > today)
+              throw new Error("Received date cannot be in the future");
+            const [existing] = await tx<{ id: string; invoice_id: string; amount_cents: string }[]>`
+            select id,invoice_id,amount_cents from commercial_payment_records
+            where workspace_id=${workspaceId} and method=${command.method} and reference=${command.reference}
+          `;
+            if (existing) {
+              if (
+                existing.invoice_id === command.invoiceId &&
+                num(existing.amount_cents) === command.amountCents
+              )
+                return { ok: true, outcome: "payment-recorded", id: existing.id, idempotent: true };
+              throw new Error("Payment reference already used");
+            }
+            const [invoice] = await tx<
+              {
+                id: string;
+                amount_cents: string;
+                due_date: string;
+                voided_at: Date | string | null;
+              }[]
+            >`
+            select id,amount_cents,to_char(due_date,'YYYY-MM-DD') due_date,voided_at
+            from commercial_invoices where id=${command.invoiceId} and workspace_id=${workspaceId}
+            for update
+          `;
+            if (!invoice) return { ok: false, outcome: "not-found" };
+            const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
             const summary = summarizeInvoice(
               {
                 amountCents: num(invoice.amount_cents),
@@ -1094,158 +1378,12 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
               today,
               ledger.simulatedCents,
               ledger.providerTestCents,
+              ledger.reversedCents,
             );
-            if (num(payment.amount_cents) > summary.outstandingCents)
+            if (invoice.voided_at !== null) throw new Error("Invoice is void");
+            if (command.amountCents > summary.availableToRecordCents)
               throw new Error("Payment exceeds available invoice balance");
-          }
-          await tx`
-            update commercial_payment_records set
-              status=${command.decision},reviewed_by=${adminId},reviewed_at=clock_timestamp(),review_reason=${command.reason}
-            where id=${payment.id} and status='pending'
-          `;
-          await insertCollectionEvent(
-            tx,
-            workspaceId,
-            payment.invoice_id,
-            command.decision === "approved" ? "payment-approved" : "payment-rejected",
-            adminId,
-            {
-              amountCents: num(payment.amount_cents),
-              reference: payment.reference,
-              reason: command.reason,
-            },
-            payment.id,
-          );
-          return { ok: true, outcome: "payment-reviewed", id: payment.id };
-        }
-        if (command.action === "void-invoice") {
-          const [invoice] = await tx<{ id: string; voided_at: Date | string | null }[]>`
-            select i.id,i.voided_at
-            from commercial_invoices i where i.id=${command.invoiceId} and i.workspace_id=${workspaceId}
-            for update of i
-          `;
-          if (!invoice) return { ok: false, outcome: "not-found" };
-          if (invoice.voided_at !== null)
-            return { ok: true, outcome: "invoice-voided", id: invoice.id, idempotent: true };
-          const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
-          if (
-            ledger.simulatedCents ||
-            ledger.providerTestCents ||
-            ledger.credits.length ||
-            ledger.payments.some((item) => item.status !== "rejected")
-          )
-            throw new Error("Invoice has active payments or credit notes");
-          await tx`
-            update commercial_invoices set voided_at=clock_timestamp(),voided_by=${adminId},void_reason=${command.reason}
-            where id=${invoice.id}
-          `;
-          await supersedeCheckout(tx, workspaceId, invoice.id, current);
-          await insertCollectionEvent(tx, workspaceId, invoice.id, "invoice-voided", adminId, {
-            reason: command.reason,
-          });
-          return { ok: true, outcome: "invoice-voided", id: invoice.id };
-        }
-        if (command.action === "issue-credit") {
-          const [existing] = await tx<{ id: string }[]>`
-            select id from commercial_credit_notes where workspace_id=${workspaceId} and idempotency_key=${command.idempotencyKey}
-          `;
-          if (existing)
-            return { ok: true, outcome: "credit-note-issued", id: existing.id, idempotent: true };
-          const [invoice] = await tx<
-            {
-              id: string;
-              amount_cents: string;
-              due_date: string;
-              voided_at: Date | string | null;
-            }[]
-          >`
-            select id,amount_cents,to_char(due_date,'YYYY-MM-DD') due_date,voided_at
-            from commercial_invoices where id=${command.invoiceId} and workspace_id=${workspaceId}
-            for update
-          `;
-          if (!invoice) return { ok: false, outcome: "not-found" };
-          if (invoice.voided_at !== null) throw new Error("Invoice is void");
-          const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
-          const summary = summarizeInvoice(
-            { amountCents: num(invoice.amount_cents), dueDate: invoice.due_date, voidedAt: null },
-            ledger.payments,
-            ledger.credits,
-            today,
-            ledger.simulatedCents,
-            ledger.providerTestCents,
-          );
-          if (command.amountCents > summary.availableToRecordCents)
-            throw new Error("Credit exceeds available invoice balance");
-          const [credit] = await tx<{ id: string }[]>`
-            insert into commercial_credit_notes(
-              workspace_id,invoice_id,idempotency_key,amount_cents,currency,reason,issued_by
-            ) values(
-              ${workspaceId},${invoice.id},${command.idempotencyKey},${command.amountCents},
-              ${ALLOWED_CURRENCY},${command.reason},${adminId}
-            ) returning id
-          `;
-          await supersedeCheckout(tx, workspaceId, invoice.id, current);
-          await insertCollectionEvent(
-            tx,
-            workspaceId,
-            invoice.id,
-            "credit-note-issued",
-            adminId,
-            { amountCents: command.amountCents, reason: command.reason },
-            null,
-            credit.id,
-          );
-          return {
-            ok: true,
-            outcome: "credit-note-issued",
-            id: credit.id,
-            idempotent: false,
-          };
-        }
-        if (command.action === "record-payment") {
-          if (command.receivedOn > today) throw new Error("Received date cannot be in the future");
-          const [existing] = await tx<{ id: string; invoice_id: string; amount_cents: string }[]>`
-            select id,invoice_id,amount_cents from commercial_payment_records
-            where workspace_id=${workspaceId} and method=${command.method} and reference=${command.reference}
-          `;
-          if (existing) {
-            if (
-              existing.invoice_id === command.invoiceId &&
-              num(existing.amount_cents) === command.amountCents
-            )
-              return { ok: true, outcome: "payment-recorded", id: existing.id, idempotent: true };
-            throw new Error("Payment reference already used");
-          }
-          const [invoice] = await tx<
-            {
-              id: string;
-              amount_cents: string;
-              due_date: string;
-              voided_at: Date | string | null;
-            }[]
-          >`
-            select id,amount_cents,to_char(due_date,'YYYY-MM-DD') due_date,voided_at
-            from commercial_invoices where id=${command.invoiceId} and workspace_id=${workspaceId}
-            for update
-          `;
-          if (!invoice) return { ok: false, outcome: "not-found" };
-          const ledger = await readInvoiceLedger(tx, workspaceId, invoice.id);
-          const summary = summarizeInvoice(
-            {
-              amountCents: num(invoice.amount_cents),
-              dueDate: invoice.due_date,
-              voidedAt: iso(invoice.voided_at),
-            },
-            ledger.payments,
-            ledger.credits,
-            today,
-            ledger.simulatedCents,
-            ledger.providerTestCents,
-          );
-          if (invoice.voided_at !== null) throw new Error("Invoice is void");
-          if (command.amountCents > summary.availableToRecordCents)
-            throw new Error("Payment exceeds available invoice balance");
-          const [payment] = await tx<{ id: string }[]>`
+            const [payment] = await tx<{ id: string }[]>`
             insert into commercial_payment_records(
               workspace_id,invoice_id,amount_cents,currency,method,reference,received_on,submitted_by
             ) values(
@@ -1253,24 +1391,32 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
               ${command.method},${command.reference},${command.receivedOn},${adminId}
             ) returning id
           `;
-          await supersedeCheckout(tx, workspaceId, invoice.id, current);
-          await insertCollectionEvent(
-            tx,
-            workspaceId,
-            invoice.id,
-            "payment-recorded",
-            adminId,
-            {
-              amountCents: command.amountCents,
-              method: command.method,
-              reference: command.reference,
-            },
-            payment.id,
-          );
-          return { ok: true, outcome: "payment-recorded", id: payment.id, idempotent: false };
-        }
-        throw new Error("Unsupported collection command");
-      });
+            await supersedeCheckout(tx, workspaceId, invoice.id, current);
+            await insertCollectionEvent(
+              tx,
+              workspaceId,
+              invoice.id,
+              "payment-recorded",
+              adminId,
+              {
+                amountCents: command.amountCents,
+                method: command.method,
+                reference: command.reference,
+              },
+              payment.id,
+            );
+            return { ok: true, outcome: "payment-recorded", id: payment.id, idempotent: false };
+          }
+          throw new Error("Unsupported collection command");
+        }),
+      );
+    },
+
+    /** Retries provider expiry for superseded Stripe sessions (M6). */
+    async expireSupersededCheckouts(actor: AuthenticatedActor) {
+      const billing = billingRuntime(runtimeEnv, options.stripe);
+      if (billing.mode !== "stripe_test") return { expired: 0, failed: 0 };
+      return expireSupersededStripeSessions(actor, billing.adapter);
     },
 
     async recordUsageSnapshot(actor: AuthenticatedActor): Promise<CommercialActionResult> {

@@ -155,7 +155,8 @@ vi.mock("@/features/documents/server-fns", () => ({
   }),
 }));
 
-import { runRuntimeMaintenanceTick } from "./maintenance-trigger-runtime";
+import { documentScanBatchLimit, runRuntimeMaintenanceTick } from "./maintenance-trigger-runtime";
+import { scheduledMaintenanceIntervalSeconds } from "@/features/operations/health";
 
 const slot = "2026-12-01T00:00:00.000Z";
 const job: MaintenanceJobKind = "runDocumentPipeline";
@@ -256,14 +257,26 @@ describe("document pipeline job on the safe runtime", () => {
     expect(fixture.statements.strandedAt).toEqual([slot]);
   });
 
-  it("drains exactly one bounded claim when a scanner is configured", async () => {
+  it("scales the scan batch with the declared interval so daily throughput stays at 288", () => {
+    expect(documentScanBatchLimit(5 * 60)).toBe(1);
+    expect(documentScanBatchLimit(60 * 60)).toBe(12);
+    expect(documentScanBatchLimit(60)).toBe(1);
+    expect(
+      documentScanBatchLimit(scheduledMaintenanceIntervalSeconds()) *
+        (86_400 / scheduledMaintenanceIntervalSeconds()),
+    ).toBe(288);
+  });
+
+  it("drains one bounded claim per scheduled tick when a scanner is configured", async () => {
     scannerFixture.config = { endpoint: "https://scanner.invalid", apiKey: "unit-only" };
 
     const result = await tick("pipeline-send");
 
     const entry = result.jobs.find((candidate) => candidate.job === job);
     expect(entry?.state).toBe("succeeded");
-    expect(fixture.statements.drainInput?.limit).toBe(1);
+    expect(fixture.statements.drainInput?.limit).toBe(
+      documentScanBatchLimit(scheduledMaintenanceIntervalSeconds()),
+    );
     expect(entry?.result).toMatchObject({
       strandedFailed: 1,
       storageConfigured: 1,

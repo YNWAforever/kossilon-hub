@@ -269,6 +269,44 @@ describe("H4B.1 offline Stripe test-mode runtime", () => {
     ).rejects.toThrow(/Stripe/);
   });
 
+  it("expires a superseded hosted session at Stripe with a bound, idempotent request", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return Response.json(checkoutSession({ status: "expired", url: null }));
+    }) as unknown as typeof fetch;
+    const adapter = adapterWith(fetchImpl);
+    const expected = { sessionId, workspaceId, invoiceId, amountCents: 50000, account };
+
+    await expect(adapter.expireHostedCheckout({ providerSessionId, expected })).resolves.toEqual({
+      state: "expired",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(
+      `https://api.stripe.test/v1/checkout/sessions/${providerSessionId}/expire`,
+    );
+    expect(calls[0].init?.method).toBe("POST");
+    const headers = new Headers(calls[0].init?.headers);
+    expect(headers.get("idempotency-key")).toBe(`kossilon-expire-${sessionId}`);
+    expect(headers.get("authorization")).toBe(`Bearer ${secretKey}`);
+  });
+
+  it("refuses to treat a failed or mismatched expiry as done", async () => {
+    const expected = { sessionId, workspaceId, invoiceId, amountCents: 50000, account };
+    const rejected = adapterWith(
+      vi.fn(async () => new Response("{}", { status: 400 })) as unknown as typeof fetch,
+    );
+    await expect(rejected.expireHostedCheckout({ providerSessionId, expected })).rejects.toThrow(
+      /HTTP 400/,
+    );
+    const stillOpen = adapterWith(
+      vi.fn(async () => Response.json(checkoutSession())) as unknown as typeof fetch,
+    );
+    await expect(stillOpen.expireHostedCheckout({ providerSessionId, expected })).rejects.toThrow(
+      /did not expire/,
+    );
+  });
+
   it("verifies the exact signed bytes and normalizes paid checkout success", () => {
     const adapter = adapterWith(vi.fn() as unknown as typeof fetch);
     const object = {
@@ -406,6 +444,36 @@ describe("H4B.1 offline Stripe test-mode runtime", () => {
         amountCents: 50000,
       },
     });
+    const closedDispute = (overrides: Record<string, unknown>) =>
+      verify(
+        stripeEvent("charge.dispute.closed", {
+          id: "dp_test_offline_1234",
+          object: "dispute",
+          payment_intent: providerPaymentId,
+          amount: 50000,
+          currency: "hkd",
+          status: "won",
+          ...overrides,
+        }),
+      );
+    expect(closedDispute({})).toMatchObject({
+      verified: {
+        kind: "chargeback.won",
+        eventType: "charge.dispute.closed",
+        providerPaymentId,
+        providerObjectId: "dp_test_offline_1234",
+        amountCents: 50000,
+        currency: "HKD",
+        account,
+      },
+    });
+    // Only a win gives the money back. Every other ending changes nothing here.
+    for (const status of ["lost", "warning_closed", "charge_refunded", "WON", null, undefined])
+      expect(closedDispute({ status })).toMatchObject({ verified: { kind: "ignored" } });
+    // Without the dispute id there is no telling which chargeback to restore.
+    for (const id of [undefined, "", "dp bad id"])
+      expect(closedDispute({ id })).toEqual({ error: 400 });
+    expect(closedDispute({ amount: "50000" })).toEqual({ error: 400 });
     const ignored = verify(stripeEvent("payment_intent.succeeded", { id: providerPaymentId }));
     expect(ignored).toMatchObject({
       verified: { kind: "ignored", eventId: "evt_offline_0123456789" },

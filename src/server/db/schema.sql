@@ -3141,3 +3141,134 @@ create table if not exists nar_import_upload_chunks (
 
 revoke all on document_upload_chunks, nar_import_upload_sessions, nar_import_upload_chunks
   from public;
+
+-- from 0100_checkout_expiry_and_reversals.sql
+-- M6/M7: Stripe test-mode checkout follow-through.
+--
+-- M6. Superseding a Stripe Checkout Session locally (a manual FPS payment, a
+-- credit note, a void or a changed balance) left the hosted session payable at
+-- Stripe, so a client could pay twice. A superseded Stripe session is now marked
+-- for provider expiry; the application calls Stripe's expire endpoint after the
+-- local transaction commits and records the outcome here. 'failed' stays
+-- visible to Admins until a later attempt succeeds. 'paid' is terminal: Stripe
+-- took the payment before the expiry landed, and that payment has been recorded
+-- for review, so there is nothing left to expire.
+alter table commercial_checkout_sessions
+  add column provider_expiry_state text,
+  add column provider_expiry_error text,
+  add column provider_expiry_attempted_at timestamptz;
+
+alter table commercial_checkout_sessions
+  add constraint commercial_checkout_sessions_provider_expiry_check check (
+    (provider_expiry_state is null and provider_expiry_error is null)
+    or (
+      provider = 'stripe'
+      and provider_expiry_state in ('pending','expired','failed','paid')
+      and (provider_expiry_error is null or char_length(provider_expiry_error) between 1 and 200)
+      and (provider_expiry_state = 'failed' or provider_expiry_error is null)
+    )
+  );
+
+create index commercial_checkout_provider_expiry_idx
+  on commercial_checkout_sessions (workspace_id, provider_expiry_state)
+  where provider_expiry_state in ('pending','failed');
+
+-- M7. Refunds and chargebacks used to raise a review exception only, and the
+-- invoice kept reading as settled. The ledger now subtracts reversed money.
+-- Stripe's charge.refunded carries the CUMULATIVE amount_refunded, so a row per
+-- provider object (charge or dispute) keeps the largest amount seen; replays and
+-- later partial refunds never double count. Integer cents only.
+create table commercial_checkout_reversals (
+  workspace_id uuid not null references trust_workspace(id) on delete restrict,
+  session_id uuid not null,
+  foreign key (workspace_id, session_id) references commercial_checkout_sessions(workspace_id, id) on delete restrict,
+  kind text not null check (kind in ('refund','chargeback')),
+  provider_reference text not null check (char_length(provider_reference) between 1 and 200),
+  reversed_cents bigint not null check (reversed_cents between 1 and 1000000000000),
+  first_receipt_id uuid not null,
+  foreign key (workspace_id, first_receipt_id) references commercial_checkout_receipts(workspace_id, id) on delete restrict,
+  created_at timestamptz not null,
+  updated_at timestamptz not null,
+  primary key (workspace_id, session_id, kind, provider_reference)
+);
+
+revoke all on commercial_checkout_reversals from public;
+
+-- from 0101_notification_email_suppressions.sql
+-- Addresses the email provider told us not to write to again: a permanent
+-- bounce, a spam complaint, or Resend's own suppression list. Written by the
+-- Resend webhook (/api/webhooks/resend) for mail this application sent, and read
+-- by the notification outbox before every claim. The pilot live-email ledger
+-- (0094) keeps its own, separate suppressions; the outbox honours both.
+--
+-- `email` always comes from our own outbox row, never from the webhook payload.
+-- It is stored trimmed and lower-cased so one address is one row. 0094's
+-- '.invalid' refusal is left out on purpose: refusing the row would only make
+-- the provider redeliver the same event until it gives up.
+create table notification_email_suppressions (
+  email text primary key check (
+    email = lower(btrim(email))
+    and char_length(email) <= 254
+    and email ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
+  ),
+  reason text not null check (reason in ('bounce', 'complaint', 'provider_suppressed')),
+  provider_event_id text not null check (char_length(provider_event_id) between 1 and 200),
+  provider_message_id text not null check (char_length(provider_message_id) between 1 and 200),
+  created_at timestamptz not null default clock_timestamp(),
+  updated_at timestamptz not null default clock_timestamp()
+);
+
+revoke all on notification_email_suppressions from public;
+
+-- Every event is matched to the outbox by provider message id, and a Resend
+-- account shared with other products sends many ids that are not ours.
+create index notification_outbox_email_message_idx
+  on notification_outbox (provider_message_id)
+  where channel = 'email' and provider_message_id is not null;
+
+-- from 0102_dispute_won_restores_balance.sql
+-- A dispute the firm wins gives the money back. 0100 subtracts a chargeback from
+-- the invoice when `charge.dispute.created` arrives, and nothing ever added it
+-- back, so a won dispute left a paid invoice reading as unpaid.
+--
+-- `restored_at` marks the chargeback as undone. The row is kept as the record
+-- that the dispute happened, and every balance ignores it from then on. It is
+-- set once and never cleared. Refunds are never restored.
+alter table commercial_checkout_reversals add column restored_at timestamptz;
+
+alter table commercial_checkout_reversals
+  add constraint commercial_checkout_reversals_restored_check check (
+    restored_at is null or kind = 'chargeback'
+  );
+
+alter table commercial_checkout_receipts
+  drop constraint commercial_checkout_receipts_event_kind_check;
+alter table commercial_checkout_receipts
+  add constraint commercial_checkout_receipts_event_kind_check check (
+    event_kind in (
+      'payment.succeeded','payment.failed','refund.succeeded','chargeback','chargeback.won'
+    )
+  );
+
+alter table commercial_checkout_exceptions
+  drop constraint commercial_checkout_exceptions_reason_check;
+alter table commercial_checkout_exceptions
+  add constraint commercial_checkout_exceptions_reason_check check (
+    reason in (
+      'workspace','account','session','invoice','currency','amount','chronology','stale',
+      'ordering','balance','failed','refund','chargeback','conflict','chargeback_won'
+    )
+  );
+
+-- from 0103_checkout_after_reversal.sql
+-- A refund or chargeback makes part of a paid invoice payable again, but the
+-- settled session kept the invoice's only checkout slot, so that balance could
+-- never be collected through checkout.
+--
+-- Only an unfinished session holds the slot now. A paid invoice still cannot
+-- start another one: the start command locks the invoice and refuses a zero
+-- balance. Settled sessions stay as they are, as the payment history.
+drop index commercial_checkout_active_uidx;
+create unique index commercial_checkout_active_uidx
+  on commercial_checkout_sessions (workspace_id, invoice_id)
+  where status in ('creating','open');

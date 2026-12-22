@@ -1,10 +1,9 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 
-import { createMemoryRateLimiter } from "@/features/auth/rate-limit";
 import type { AuthenticatedActor } from "@/features/auth/types";
 
+import { submitRequestAccess } from "./submission";
 import {
-  normalizeRequestAccess,
   requestAccessDecisionSchema,
   requestAccessIdSchema,
   requestAccessQueueInputSchema,
@@ -12,11 +11,6 @@ import {
   type RequestAccessQueuePage,
   type RequestAccessResult,
 } from "./types";
-
-// Per-instance speed bump keyed by the submitted address. Serverless instances
-// do not share memory; the unique pending index and manual review are the real
-// guards. Five submissions per address per hour is far above human use.
-const submissionLimiter = createMemoryRateLimiter({ limit: 5, windowMs: 60 * 60_000 });
 
 async function requestAccessRepository() {
   // Dynamic, and from a `.server.ts` module: the client graph must never see the
@@ -50,26 +44,9 @@ export const getRequestAccessAvailability = createServerFn({ method: "GET" }).ha
 
 export const submitRequestAccessRequest = createServerFn({ method: "POST" })
   .validator(requestAccessSubmissionSchema)
-  .handler(async ({ data }): Promise<RequestAccessResult> => {
-    const normalized = normalizeRequestAccess(data);
-    // Silently accept honeypot hits: a bot learns nothing from a generic success.
-    if (normalized.honeypot) return { ok: true, duplicate: false };
-
-    const decision = submissionLimiter.consume(normalized.email);
-    if (!decision.allowed) return { ok: false, code: "rate-limited" };
-
-    let instance: RequestAccessRepositoryInstance | null = null;
-    try {
-      instance = await requestAccessRepository();
-      if (!(await instance.tableExists())) return { ok: false, code: "unavailable" };
-      const created = await instance.create(normalized);
-      return { ok: true, duplicate: created.duplicate };
-    } catch {
-      return { ok: false, code: "error" };
-    } finally {
-      await instance?.close().catch(() => undefined);
-    }
-  });
+  .handler(
+    ({ data }): Promise<RequestAccessResult> => submitRequestAccess(data, requestAccessRepository),
+  );
 
 /** Reviewing access requests is an Admin action; Managers/Staff may not. */
 export function assertRequestAccessReviewer(actor: Pick<AuthenticatedActor, "role">): void {

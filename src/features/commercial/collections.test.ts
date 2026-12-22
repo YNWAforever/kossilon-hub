@@ -20,6 +20,7 @@ describe("invoice ledger projection", () => {
       approvedCents: 80_000,
       simulatedCents: 0,
       providerTestCents: 0,
+      reversedCents: 0,
       pendingCents: 50_000,
       creditedCents: 10_000,
       outstandingCents: 90_000,
@@ -42,6 +43,7 @@ describe("invoice ledger projection", () => {
       approvedCents: 10_000,
       simulatedCents: 25_000,
       providerTestCents: 100_000,
+      reversedCents: 0,
       pendingCents: 0,
       creditedCents: 5_000,
       outstandingCents: 40_000,
@@ -62,6 +64,47 @@ describe("invoice ledger projection", () => {
     expect(
       summarizeInvoice({ ...invoice, voidedAt: "2026-12-16T00:00:00.000Z" }, [], [], "2027-01-01"),
     ).toMatchObject({ outstandingCents: 0, availableToRecordCents: 0, status: "void" });
+  });
+});
+
+describe("refunds and chargebacks in the invoice ledger", () => {
+  it("re-opens the refunded part of a checkout settlement and says it was refunded", () => {
+    expect(summarizeInvoice(invoice, [], [], "2026-12-16", 0, 180_000, 30_000)).toMatchObject({
+      providerTestCents: 180_000,
+      reversedCents: 30_000,
+      outstandingCents: 30_000,
+      availableToRecordCents: 30_000,
+      status: "partially_refunded",
+    });
+  });
+
+  it("reads a fully reversed settlement as refunded, never as paid", () => {
+    expect(summarizeInvoice(invoice, [], [], "2026-12-16", 180_000, 0, 180_000)).toMatchObject({
+      outstandingCents: 180_000,
+      status: "refunded",
+    });
+  });
+
+  it("never reverses more than the checkout settled", () => {
+    expect(summarizeInvoice(invoice, [], [], "2026-12-16", 0, 100_000, 250_000)).toMatchObject({
+      reversedCents: 100_000,
+      outstandingCents: 180_000,
+      status: "refunded",
+    });
+  });
+
+  it("returns to paid once the refunded balance is collected another way", () => {
+    expect(
+      summarizeInvoice(
+        invoice,
+        [{ amountCents: 30_000, status: "approved" }],
+        [],
+        "2026-12-16",
+        0,
+        180_000,
+        30_000,
+      ),
+    ).toMatchObject({ outstandingCents: 0, status: "paid" });
   });
 });
 

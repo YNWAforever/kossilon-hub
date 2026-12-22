@@ -27,7 +27,9 @@ test("a pilot enquiry reaches the review queue once, without granting access", a
   try {
     expect(await rows()).toHaveLength(0);
     await submit("documents");
-    await expect(page.getByRole("status")).toContainText("separate invitation");
+    const confirmation = page.getByRole("status");
+    await expect(confirmation).toContainText("separate invitation");
+    const firstConfirmation = await confirmation.innerText();
     const pending = await rows();
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({
@@ -36,7 +38,9 @@ test("a pilot enquiry reaches the review queue once, without granting access", a
       reviewed_at: null,
     });
     await submit("review");
-    await expect(page.getByRole("status")).toContainText("already a pending request");
+    // The page is public, so a repeat must read exactly like the first request.
+    await expect(confirmation).toContainText("separate invitation");
+    expect(await confirmation.innerText()).toBe(firstConfirmation);
     expect(await rows()).toEqual(pending);
   } finally {
     await sql`delete from request_access_requests where email = ${email} and firm = 'Sample Pilot Ltd'`;
@@ -80,6 +84,7 @@ test("persists a public request and can be reviewed", async ({ page }, info) => 
     await page.getByRole("button", { name: "送出申請" }).click();
 
     await expect(page.getByText("已收到申請")).toBeVisible();
+    const firstConfirmation = await page.getByRole("status").innerText();
 
     const rows = await sql<
       { name: string; email: string; firm: string; team: string | null; status: string }[]
@@ -94,7 +99,7 @@ test("persists a public request and can be reviewed", async ({ page }, info) => 
     });
 
     // A second submission for the same pending address is a duplicate, not a
-    // second row: the partial unique index and the UI both say so.
+    // second row. The public page must not say so: it reads the same both times.
     await page.reload({ waitUntil: "networkidle" });
     await page.waitForTimeout(500);
     await page.locator("#request-access-name").fill("E2E Request Duplicate");
@@ -102,7 +107,8 @@ test("persists a public request and can be reviewed", async ({ page }, info) => 
     await page.locator("#request-access-firm").fill("E2E Firm Limited");
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "送出申請" }).click();
-    await expect(page.getByText(/已有待處理的申請/)).toBeVisible();
+    await expect(page.getByText("已收到申請")).toBeVisible();
+    expect(await page.getByRole("status").innerText()).toBe(firstConfirmation);
     const [count] = await sql<{ n: number }[]>`
       select count(*)::int n from request_access_requests where email = ${email}
     `;

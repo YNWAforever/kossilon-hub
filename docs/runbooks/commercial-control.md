@@ -115,7 +115,13 @@ Stripe remains off unless `BILLING_CHECKOUT_MODE=stripe_test` and all of the fol
 
 `POST /api/billing/providers/stripe/webhook` exists only for active preview `stripe_test`. The raw request body is capped at 256 KiB. `Stripe-Signature` is verified over the exact bytes with the timestamp tolerance and rejects invalid, stale or future signatures before persistence. Signed `livemode: true` events are refused.
 
-Supported financial events normalize to payment succeeded or failed, partial refund review and chargeback review. Checkout expiry, duplicate events and conflicting event IDs do not consume a second balance. Refunds and disputes remain review exceptions and never reverse the invoice automatically. Non-financial events such as `payment_intent.succeeded` are acknowledged and ignored to avoid double settlement with the canonical Checkout Session event.
+Supported financial events normalize to payment succeeded or failed, refund, chargeback and won dispute. Subscribe the endpoint to `charge.refunded`, `charge.dispute.created` and `charge.dispute.closed` as well as the payment events. Checkout expiry, duplicate events and conflicting event IDs do not consume a second balance.
+
+A refund or a dispute subtracts its amount from what the invoice counts as received (migration 0100) and opens a review exception. `charge.dispute.closed` with status `won` adds that dispute's amount back (migration 0102) and opens an exception for a person to check, because the client may have paid again in the meantime. It works in either arrival order and never changes the checkout status or a refund. `lost`, `warning_closed` and other outcomes are acknowledged and change nothing. Until 0102 is applied a win is answered 503, so Stripe resends it.
+
+The balance a refund or dispute reopens can be collected with a new checkout (migration 0103). The settled session stays as history and both payments count. Before 0103 the start is refused by the database.
+
+Non-financial events such as `payment_intent.succeeded` are acknowledged and ignored to avoid double settlement with the canonical Checkout Session event.
 
 Stripe keeps a hosted Checkout open when a card attempt is declined. A valid `payment_intent.payment_failed` event for an open Checkout is therefore recorded as a failed receipt without closing the local session or opening an exception. The customer can retry the same Checkout, and a later `checkout.session.completed` can settle it. Only a terminal `checkout.session.async_payment_failed` (or a failed authoritative lookup) closes the local session as failed.
 
@@ -123,7 +129,7 @@ The mock route `/api/billing/mock` remains disabled whenever checkout mode is no
 
 ### Verification
 
-The unit suite injects a fake HTTP transport and signed test fixtures. The PostgreSQL suite runs only against a disposable database with `TEST_DATABASE_URL` and a fake Stripe transport. It proves the provider call can see the committed `creating` row, a failed provider call can be retried once, exact signed events settle once, conflicting or forged events never settle, partial refunds and disputes stay review-only, authoritative retrieval reconciles a missed webhook, and contacts, outbox rows and active reminders remain untouched.
+The unit suite injects a fake HTTP transport and signed test fixtures. The PostgreSQL suite runs only against a disposable database with `TEST_DATABASE_URL` and a fake Stripe transport. It proves the provider call can see the committed `creating` row, a failed provider call can be retried once, exact signed events settle once, conflicting or forged events never settle, refunds and disputes reduce the received amount and open a review exception, a won dispute restores it in either arrival order, authoritative retrieval reconciles a missed webhook, and contacts, outbox rows and active reminders remain untouched.
 
 ```powershell
 npm.cmd run test -- --project unit src/features/commercial

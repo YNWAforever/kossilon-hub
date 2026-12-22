@@ -70,3 +70,23 @@ export function toHongKongBusinessDate(value: string | Date): string {
 
   return hongKongBusinessDate(instant);
 }
+
+/**
+ * Minutes since Hong Kong midnight for an instant (0–1439).
+ *
+ * Read through the time zone database rather than by adding eight hours, so the
+ * rule stays right without assuming anything about the server's own clock.
+ */
+export function hongKongMinuteOfDay(value: string | Date): number {
+  const instant = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(instant.getTime())) {
+    throw new Error(`Unable to derive a Hong Kong time of day from "${String(value)}".`);
+  }
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: HONG_KONG_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(instant);
+  return Number(datePart(parts, "hour")) * 60 + Number(datePart(parts, "minute"));
+}

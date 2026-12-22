@@ -12,7 +12,8 @@ describe("production route authorization contract", () => {
     const portal = readFileSync(new URL("./portal.tsx", import.meta.url), "utf8");
     expect(documents).toContain("listDocumentPage");
     expect(portal).toContain("listDocumentPage");
-    expect(documents).toContain("downloadDocument");
+    expect(documents).toContain("fetchDocumentFile");
+    expect(portal).toContain("fetchDocumentFile");
     expect(portal).toContain("createDocumentUploadIntent");
     expect(portal).toContain("finalizeDocumentUpload");
     expect(portal).toContain("uploadDocumentChunk");

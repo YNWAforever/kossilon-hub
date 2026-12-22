@@ -9,6 +9,7 @@ import {
   rateLimitKey,
   rateLimitResponse,
 } from "./features/auth/rate-limit";
+import type { HealthHttpDependencies } from "./features/operations/health-http";
 import { applySecurityHeaders, resolveSecurityHeaderMode } from "./server/security-headers";
 
 // Per-instance speed bump for auth POSTs (see rate-limit.ts for the limits of
@@ -20,6 +21,11 @@ const authRateLimiter = createMemoryRateLimiter({ limit: 30, windowMs: 5 * 60_00
 // client in, and importing the constant would pull the module. The pairing is
 // pinned by a test.
 const WHATSAPP_WEBHOOK_PATH = "/api/webhooks/whatsapp";
+const RESEND_WEBHOOK_PATH = "/api/webhooks/resend";
+
+// One per instance, so anonymous /api/health requests share a database read.
+// Created on first use: a cold start must not pull the database client in.
+let readHealthMaintenance: HealthHttpDependencies["readMaintenance"] | undefined;
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -201,25 +207,33 @@ export default {
       // Secret-free runtime health: app up + maintenance tick alive. A 503 here
       // is what the scheduled smoke job alerts on.
       if (pathname === "/api/health") {
-        const [{ createHealthHttpHandler }, { createMaintenanceRunRepository }] = await Promise.all(
-          [import("./features/operations/health-http"), import("./features/operations/repository")],
-        );
+        const [
+          { createHealthHttpHandler, createSharedRead },
+          { createMaintenanceRunRepository },
+          { currentOperatingProfile },
+        ] = await Promise.all([
+          import("./features/operations/health-http"),
+          import("./features/operations/repository"),
+          import("./features/runtime/operating-profile"),
+        ]);
+        readHealthMaintenance ??= createSharedRead(async () => {
+          const repository = createMaintenanceRunRepository();
+          try {
+            const [runs, candidateRuns, lastScheduledSuccessAt, database] = await Promise.all([
+              repository.listRecentScheduledRuns(),
+              repository.listRecentScheduledCandidates(),
+              repository.lastScheduledSuccessAt(),
+              repository.databaseIdentity(),
+            ]);
+            return { runs, candidateRuns, lastScheduledSuccessAt, database };
+          } finally {
+            await repository.close();
+          }
+        });
         return createHealthHttpHandler({
           now: () => new Date(),
-          readMaintenance: async () => {
-            const repository = createMaintenanceRunRepository();
-            try {
-              const [runs, candidateRuns, lastScheduledSuccessAt, database] = await Promise.all([
-                repository.listRecentScheduledRuns(),
-                repository.listRecentScheduledCandidates(),
-                repository.lastScheduledSuccessAt(),
-                repository.databaseIdentity(),
-              ]);
-              return { runs, candidateRuns, lastScheduledSuccessAt, database };
-            } finally {
-              await repository.close();
-            }
-          },
+          operatingProfileId: () => currentOperatingProfile().id,
+          readMaintenance: readHealthMaintenance,
         })(request);
       }
 
@@ -367,6 +381,29 @@ export default {
         return createWhatsAppWebhookHandler({
           webhookSecret,
           createRepository: () => createWhatsAppRepository(),
+        })(request);
+      }
+
+      if (pathname === RESEND_WEBHOOK_PATH) {
+        const [
+          { createResendWebhookHandler },
+          { createResendWebhookRepository },
+          { getResendWebhookSecret },
+        ] = await Promise.all([
+          import("./features/notifications/resend-webhook"),
+          import("./features/notifications/resend-webhook-repository"),
+          import("./server/runtime-env"),
+        ]);
+        const runtimeEnv = env && typeof env === "object" ? (env as Record<string, unknown>) : {};
+
+        return createResendWebhookHandler({
+          webhookSecret: getResendWebhookSecret({
+            ...process.env,
+            ...Object.fromEntries(
+              Object.entries(runtimeEnv).filter(([, value]) => typeof value === "string"),
+            ),
+          }),
+          createRepository: () => createResendWebhookRepository(),
         })(request);
       }
 

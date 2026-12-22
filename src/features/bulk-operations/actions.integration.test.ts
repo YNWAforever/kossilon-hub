@@ -236,6 +236,12 @@ describe.skipIf(!url)("actual PostgreSQL daily maintenance actions", () => {
           selection: { mode: "explicit_ids", ids: [f.ids[0]] },
           action: { kind: "follow_up_draft" },
         });
+        // An old template row can hold a real message to a client. The version only
+        // has to notice a change, so it must not carry a copy of the text.
+        const [stored] =
+          await sql!`select items::text from bulk_operation_previews where id=${p.previewId}`;
+        expect(stored.items).toContain("version");
+        expect(stored.items).not.toContain(original?.body ?? "Synthetic local template A");
         await sql!`update whatsapp_templates set body='Synthetic local changed template',updated_at=clock_timestamp() where id=${id}`;
         const j = await repo.execute(f.actor, {
           previewId: p.previewId,

@@ -1,5 +1,6 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { calendarDateSchema } from "@/lib/calendar-date";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import { assertServiceSubscriptionWritable } from "./authorization";
 import type { ServiceSubscriptionRepository } from "./repository";
@@ -62,7 +63,7 @@ const addSubscriptionSchema = z.object({
   companyId: z.string().guid(),
   serviceType: z.enum(SERVICE_TYPES),
   fee: z.number().int().positive(),
-  renewalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  renewalDate: calendarDateSchema,
 });
 
 const renewSubscriptionSchema = z.object({

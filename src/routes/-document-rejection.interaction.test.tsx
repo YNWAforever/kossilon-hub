@@ -40,7 +40,7 @@ vi.mock("../features/documents/server-fns", () => ({
   createDocumentUploadIntent: f.intent,
   finalizeDocumentUpload: f.finalize,
   uploadDocumentChunk: f.chunk,
-  downloadDocument: vi.fn(),
+  downloadDocumentSlice: vi.fn(),
 }));
 import { Route } from "./portal";
 const companyId = "4e52ac19-0149-4149-8149-000000000003",

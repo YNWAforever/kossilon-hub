@@ -5,8 +5,11 @@ import {
   cronIntervalSeconds,
   defaultToleranceSeconds,
   dispatchCountLabel,
+  LIVE_AUTOMATION_MAX_INTERVAL_SECONDS,
   maintenanceHealthOf,
   SCHEDULED_MAINTENANCE_CRON,
+  schedulerCadenceForProfile,
+  scheduledMaintenanceIntervalSeconds,
   staleAfterSeconds,
   type MaintenanceRunRecord,
 } from "./health";
@@ -100,6 +103,39 @@ describe("cronIntervalSeconds", () => {
     );
 
     expect(workflow).toContain('cron: "30 */2 * * *"');
+  });
+});
+
+describe("schedulerCadenceForProfile", () => {
+  it("refuses the hourly pilot cadence under the standard profile", () => {
+    const cadence = schedulerCadenceForProfile({ profileId: "standard", intervalSeconds: 3600 });
+    expect(cadence.state).toBe("too-slow-for-profile");
+    expect(cadence.maxIntervalSeconds).toBe(LIVE_AUTOMATION_MAX_INTERVAL_SECONDS);
+    expect(cadence.summary).toContain("standard");
+  });
+
+  it("accepts the five-minute cadence under standard", () => {
+    expect(schedulerCadenceForProfile({ profileId: "standard", intervalSeconds: 300 }).state).toBe(
+      "ok",
+    );
+  });
+
+  it("keeps the hourly compute saving for the paused pilot and the locked profile", () => {
+    for (const profileId of ["email-first-pilot", "locked"]) {
+      expect(schedulerCadenceForProfile({ profileId, intervalSeconds: 3600 })).toMatchObject({
+        state: "ok",
+        maxIntervalSeconds: null,
+      });
+    }
+  });
+
+  it("flags today's declared schedule as unfit for standard, so leaving the pilot needs a cron change", () => {
+    expect(
+      schedulerCadenceForProfile({
+        profileId: "standard",
+        intervalSeconds: scheduledMaintenanceIntervalSeconds(),
+      }).state,
+    ).toBe("too-slow-for-profile");
   });
 });
 

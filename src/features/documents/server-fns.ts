@@ -35,8 +35,10 @@ import {
   assembleUploadChunks,
   assertUploadChunkPlacement,
   base64ToBytes,
+  bytesToBase64,
   uploadChunkCount,
 } from "@/lib/chunked-upload";
+import { DOWNLOAD_SLICE_BYTES, documentSliceCount } from "@/lib/chunked-download";
 
 export function createDocumentStorageForProviderMode(
   providerMode: ProviderMode,
@@ -663,6 +665,49 @@ export async function downloadDocumentForActor(
   return { document, body: stored.body };
 }
 
+/**
+ * One ~2 MiB slice of a document (large downloads). Vercel Functions also cap a
+ * response at 4.5 MB, so a 10 MB upload could be stored but never downloaded in
+ * one response. Each slice request runs the whole of downloadDocumentForActor:
+ * authorization, scan/version binding, a full SHA-256 of the stored object
+ * against the verified checksum, and the post-read re-authorization. Reading the
+ * whole object server-side per slice costs a few extra R2 reads (outbound size
+ * is not limited) but means a slice is never served from bytes that were not
+ * verified on that same request. Slices after the first must name the version
+ * the first slice returned, so a replacement mid-download is a version conflict
+ * rather than a file stitched from two versions.
+ */
+export async function downloadDocumentSliceForActor(
+  actor: AuthenticatedActor,
+  input: { documentId: string; sliceIndex: number; expectedVersionId?: string },
+  dependencies: DocumentOperationDependencies,
+) {
+  if (input.sliceIndex > 0 && !input.expectedVersionId)
+    throw new Error("A later download slice must name the version of the first slice.");
+  const { document, body } = await downloadDocumentForActor(
+    actor,
+    input.documentId,
+    dependencies,
+    input.expectedVersionId,
+  );
+  const bytes = new Uint8Array(body);
+  const sliceCount = documentSliceCount(bytes.byteLength);
+  if (input.sliceIndex >= sliceCount)
+    throw new Error("Download slice index is outside the document.");
+  const start = input.sliceIndex * DOWNLOAD_SLICE_BYTES;
+  return {
+    documentId: document.id,
+    versionId: document.currentVersionId!,
+    fileName: document.fileName,
+    contentType: document.contentType,
+    sizeBytes: bytes.byteLength,
+    checksum: document.verifiedChecksum!,
+    sliceIndex: input.sliceIndex,
+    sliceCount,
+    bodyBase64: bytesToBase64(bytes.subarray(start, start + DOWNLOAD_SLICE_BYTES)),
+  };
+}
+
 export type DocumentScope = StaffDocumentScope;
 
 export function documentFiltersForActor(actor: AuthenticatedActor): DocumentScope {
@@ -834,29 +879,30 @@ export const scanQuarantinedDocument = createServerFn({ method: "POST" })
     ),
   );
 
-export const downloadDocument = createServerFn({ method: "GET" })
-  .validator(
-    z
-      .object({ documentId: z.string().guid(), expectedVersionId: z.string().guid().optional() })
-      .strict(),
-  )
-  .handler(({ data }) =>
-    withDefaultDocumentContext(async (actor, dependencies) => {
-      const { document, body } = await downloadDocumentForActor(
-        actor,
-        data.documentId,
-        dependencies,
-        data.expectedVersionId,
-      );
-      return new Response(body, {
-        headers: {
-          "content-type": document.contentType,
-          "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(document.fileName)}`,
-          "cache-control": "private, no-store",
-        },
-      });
-    }),
-  );
+/**
+ * Serves a document as base64 slices (see downloadDocumentSliceForActor). The
+ * old single-response download failed on Vercel for anything over 4.5 MB.
+ * Browser callers use fetchDocumentFile in ./download-client.
+ */
+export const downloadDocumentSliceSchema = z
+  .object({
+    documentId: z.string().guid(),
+    expectedVersionId: z.string().guid().optional(),
+    sliceIndex: z.number().int().min(0).max(63),
+  })
+  .strict()
+  .refine((input) => input.sliceIndex === 0 || input.expectedVersionId, {
+    message: "A later download slice must name the version of the first slice.",
+  });
+export const downloadDocumentSlice = createServerFn({ method: "GET" })
+  .validator(downloadDocumentSliceSchema)
+  .handler(async ({ data }) => {
+    const { setResponseHeader } = await import("@tanstack/react-start/server");
+    setResponseHeader("Cache-Control", "private, no-store");
+    return withDefaultDocumentContext((actor, dependencies) =>
+      downloadDocumentSliceForActor(actor, data, dependencies),
+    );
+  });
 
 export const listDocuments = createServerFn({ method: "GET" })
   .validator(
@@ -924,16 +970,26 @@ export const reviewDocument = createServerFn({ method: "POST" })
     }),
   );
 
+/**
+ * Expiry is judged by server time only. This used to take `now` from the
+ * caller, so an Admin request carrying a far-future date expired every
+ * in-flight upload and deleted its stored bytes.
+ */
+export async function cleanupExpiredUploadsForActor(
+  actor: AuthenticatedActor,
+  dependencies: Pick<DocumentOperationDependencies, "repository" | "storage">,
+) {
+  const staff = assertStaffAccess(actor);
+  if (staff.role !== "Admin") throw new Error("Forbidden: Admin access is required.");
+  const expired = await dependencies.repository.expireUploads(new Date().toISOString());
+  await Promise.all(expired.map((candidate) => dependencies.storage.delete(candidate.objectKey)));
+  return { expired: expired.length };
+}
+export const cleanupExpiredUploadsSchema = z.object({}).strict().optional();
 export const cleanupExpiredUploads = createServerFn({ method: "POST" })
-  .validator(z.object({ now: z.string().datetime() }).strict())
-  .handler(({ data }) =>
-    withDefaultDocumentContext(async (actor, dependencies) => {
-      const staff = assertStaffAccess(actor);
-      if (staff.role !== "Admin") throw new Error("Forbidden: Admin access is required.");
-      const expired = await dependencies.repository.expireUploads(data.now);
-      await Promise.all(
-        expired.map((candidate) => dependencies.storage.delete(candidate.objectKey)),
-      );
-      return { expired: expired.length };
-    }),
+  .validator(cleanupExpiredUploadsSchema)
+  .handler(() =>
+    withDefaultDocumentContext((actor, dependencies) =>
+      cleanupExpiredUploadsForActor(actor, dependencies),
+    ),
   );

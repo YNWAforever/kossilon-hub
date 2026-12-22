@@ -28,7 +28,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 vi.mock("../features/documents/server-fns", () => ({
   listDocumentPage: rpc.page,
-  downloadDocument: rpc.download,
+  downloadDocumentSlice: rpc.download,
   previewDocumentRecovery: rpc.preview,
   createDocumentUploadIntent: rpc.intent,
   finalizeDocumentUpload: rpc.finalize,
@@ -591,4 +591,77 @@ it("keeps review recovery blocked when the final staged page points back to its 
   expect(screen.queryByRole("button", { name: "核對" })).toBeNull();
   expect(rpc.review).toHaveBeenCalledTimes(1);
   client.clear();
+});
+
+function sliceOf(body: number[]) {
+  const bytes = new Uint8Array(body);
+  return {
+    documentId: staffDocument.id,
+    versionId: staffDocument.currentVersionId,
+    fileName: staffDocument.fileName,
+    contentType: "application/pdf",
+    sizeBytes: bytes.byteLength,
+    // sha256 of [1, 2, 3, 4]
+    checksum: "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",
+    sliceIndex: 0,
+    sliceCount: 1,
+    bodyBase64: btoa(String.fromCharCode(...bytes)),
+  };
+}
+
+it("M8: opens a preview once without also downloading it", async () => {
+  rpc.download.mockResolvedValue(sliceOf([1, 2, 3, 4]));
+  const tab = { opener: {}, closed: false, close: vi.fn(), location: { href: "" } };
+  const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const createObjectURL = vi.fn(() => "blob:preview");
+  vi.stubGlobal(
+    "URL",
+    Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL: vi.fn() }),
+  );
+  try {
+    const client = await archive();
+    fireEvent.click(await screen.findByRole("button", { name: /開啟原件/ }));
+    await waitFor(() => expect(tab.location.href).toBe("blob:preview"));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(tab.opener).toBeNull();
+    expect(click).not.toHaveBeenCalled();
+    client.clear();
+  } finally {
+    open.mockRestore();
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("M9: saves a download under its real file name and does not revoke it at click time", async () => {
+  rpc.download.mockResolvedValue(sliceOf([1, 2, 3, 4]));
+  const names: string[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    names.push(this.download);
+  });
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    Object.assign(class extends URL {}, { createObjectURL: () => "blob:file", revokeObjectURL }),
+  );
+  try {
+    const client = await archive();
+    fireEvent.click(await screen.findByRole("button", { name: /下載/ }));
+    await waitFor(() => expect(names).toEqual(["staff-proof.pdf"]));
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    expect(rpc.download).toHaveBeenCalledWith({
+      data: {
+        documentId: staffDocument.id,
+        sliceIndex: 0,
+        expectedVersionId: staffDocument.currentVersionId,
+      },
+    });
+    client.clear();
+  } finally {
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });

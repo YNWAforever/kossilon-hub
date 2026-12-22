@@ -16,6 +16,7 @@ import {
   currentOperatingProfile,
   isAutomaticReminderNotification,
 } from "@/features/runtime/operating-profile";
+import { CLIENT_SEND_WINDOW_EXEMPT_LIKE } from "./send-window";
 
 type QueryClient = SqlClient | postgres.TransactionSql;
 
@@ -40,6 +41,52 @@ function dispatchAllowed(sql: QueryClient) {
     return sql`false`;
   if (profile.allows.automaticReminderSweeps) return sql`true`;
   return sql`(notification_type !~ '^(annual_return|service_subscription)_reminder_' or notification_type ~ '_manual$')`;
+}
+/**
+ * Bounce, complaint and provider suppressions, firm-wide.
+ *
+ * Two stores. `notification_email_suppressions` (0101) is written by the Resend
+ * webhook (`resend-webhook.ts`) for mail this outbox sent. The pilot live-email
+ * ledger (0094) records what the internal readiness lane learned. The address is
+ * the firm's problem whichever of them learned it, so the outbox honours every
+ * row of both, regardless of workspace. Without a configured webhook only the
+ * pilot ledger is ever written, and bounces of production mail go unnoticed.
+ */
+type SuppressionStores = { pilot: boolean; webhook: boolean };
+async function suppressionStores(sql: QueryClient): Promise<SuppressionStores> {
+  // Both migrations are rollout-optional, and either can be missing alone: a
+  // database without them must keep dispatching rather than fail every claim on
+  // a missing relation.
+  const [row] = await sql<SuppressionStores[]>`
+    select to_regclass('pilot_live_email_suppressions') is not null as pilot,
+      to_regclass('notification_email_suppressions') is not null as webhook`;
+  return { pilot: row?.pilot === true, webhook: row?.webhook === true };
+}
+function recipientNotSuppressed(sql: QueryClient, stores: SuppressionStores) {
+  if (!stores.pilot && !stores.webhook) return sql`true`;
+  return sql`(notification_outbox.channel <> 'email' or notification_outbox.recipient is null or not (
+    ${
+      stores.pilot
+        ? sql`exists (
+            select 1 from pilot_live_email_suppressions suppression
+            where lower(suppression.email) = lower(btrim(notification_outbox.recipient))
+          )`
+        : sql`false`
+    } or ${
+      stores.webhook
+        ? sql`exists (
+            select 1 from notification_email_suppressions suppression
+            where suppression.email = lower(btrim(notification_outbox.recipient))
+          )`
+        : sql`false`
+    }
+  ))`;
+}
+// Outside the client send window only staff-internal SLA alerts may be claimed.
+function sendWindowAllows(sql: QueryClient, clientFacing: boolean | undefined) {
+  return clientFacing === false
+    ? sql`notification_outbox.notification_type like ${CLIENT_SEND_WINDOW_EXEMPT_LIKE}`
+    : sql`true`;
 }
 type NotificationSqlOptions = CreateSqlClientOptions & { sql?: QueryClient };
 type NotificationRow = {
@@ -200,7 +247,11 @@ export type NotificationOutboxRepository = {
   claimDue(
     now: string,
     limit: number,
-    options?: { channels?: readonly NotificationOutboxRecord["channel"][] },
+    options?: {
+      channels?: readonly NotificationOutboxRecord["channel"][];
+      /** See types.ts: false restricts the claim to staff-internal SLA alerts. */
+      clientFacing?: boolean;
+    },
   ): Promise<NotificationOutboxRecord[]>;
   /**
    * Cancels queued notifications belonging to fixture-origin companies, so a
@@ -283,6 +334,11 @@ export type NotificationOutboxRepository = {
    * attempt_count, exactly like the other terminal writes.
    */
   cancel(id: string, input: { attemptCount: number; reason: string }): Promise<boolean>;
+  cancelSuppressedRecipients(now: string): Promise<{ cancelled: number }>;
+  releaseForSendWindow(
+    id: string,
+    input: { attemptCount: number; notBefore: string },
+  ): Promise<boolean>;
   close(): Promise<void>;
 };
 
@@ -313,6 +369,7 @@ export function createNotificationOutboxRepository(
       const channels = options?.channels ? [...options.channels] : null;
       if (channels?.length === 0) return [];
       return withTransaction(sql, async (tx) => {
+        const suppressions = await suppressionStores(tx);
         const rows = await tx<NotificationRow[]>`
           select * from notification_outbox
           where attempt_count < max_attempts
@@ -333,6 +390,8 @@ export function createNotificationOutboxRepository(
             and company_id not in (select id from companies where data_origin <> 'client')
             and (${channels}::text[] is null or channel = any(${channels}::text[]))
           and ${dispatchAllowed(tx)} and ${reminderAllowed(tx)}
+            and ${recipientNotSuppressed(tx, suppressions)}
+            and ${sendWindowAllows(tx, options?.clientFacing)}
             and not exists(select 1 from annual_return_cases h where h.company_id=notification_outbox.company_id and h.import_origin='historical' and (h.id::text=notification_outbox.payload->>'caseId' or exists(select 1 from work_items hw where hw.id=notification_outbox.work_item_id and hw.annual_return_case_id=h.id)))
             -- A marker means a transport call was BEGUN for this row and no
             -- outcome was ever recorded, so the provider may already have the
@@ -577,6 +636,37 @@ export function createNotificationOutboxRepository(
             last_error_message = ${input.reason},
             dispatch_started_attempt = null
         where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}
+        returning id
+      `;
+      return rows.length === 1;
+    },
+    async cancelSuppressedRecipients(now) {
+      const suppressions = await suppressionStores(sql);
+      if (!suppressions.pilot && !suppressions.webhook) return { cancelled: 0 };
+      const rows = await sql<{ id: string }[]>`
+        update notification_outbox
+        set status = 'cancelled', updated_at = now(),
+          last_error_code = 'recipient_suppressed',
+          last_error_message = 'The address bounced, complained or is suppressed by the email provider.'
+        where status in ('pending', 'failed')
+          -- Same reason as the fixture-origin sweep: a redacted row must keep
+          -- last_error_code null or the retention constraint throws.
+          and redacted_at is null
+          and attempt_count < max_attempts
+          and next_attempt_at <= ${now}
+          and not ${recipientNotSuppressed(sql, suppressions)}
+        returning id
+      `;
+      return { cancelled: rows.length };
+    },
+    async releaseForSendWindow(id, input) {
+      const rows = await sql<{ id: string }[]>`
+        update notification_outbox
+        set status = 'pending', attempt_count = attempt_count - 1,
+          next_attempt_at = ${input.notBefore}, updated_at = now(),
+          dispatch_started_attempt = null
+        where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}
+          and attempt_count > 0
         returning id
       `;
       return rows.length === 1;

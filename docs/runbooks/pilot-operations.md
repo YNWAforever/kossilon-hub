@@ -96,6 +96,22 @@ maintenance cron plus a fifteen-minute health monitor therefore prevents scale-t
 maintenance runs hourly (`0 * * * *`) and the scheduled smoke checks every two hours (`30 */2 * * *`). Before resuming
 automated reminders or SLA dispatch, restore the five-minute cadence and confirm the revised compute budget first.
 
+**The hourly cadence is pilot-only, and `/api/health` enforces it.** Only `KOSSILON_OPERATING_PROFILE=email-first-pilot`
+(and the locked profile) may run on the hourly tick. Under `standard` (including an unset profile) the tick queues and
+sends reminders, dispatches the outbox, escalates SLA work and releases scanned documents, so `/api/health` returns
+`503` with `cadence.state: "too-slow-for-profile"` whenever the declared schedule is slower than five minutes
+(`LIVE_AUTOMATION_MAX_INTERVAL_SECONDS`). The scheduled smoke then opens the `ops-alert` issue. Switch the profile and the
+cron in the same release: change the cron first (step 4 below), deploy, then set the profile. The document-scan batch
+and the trust "due work" threshold both derive from the declared interval, so they follow the cron automatically.
+
+**Accepted risk: slow dead-scheduler detection while paused.** With an hourly tick, staleness tolerance is two
+intervals (2 hours, because Vercel may fire an hourly cron late within its hour) and the scheduled smoke runs every two
+hours, so a dead scheduler can take up to about 4 hours to raise `ops-alert` (it was about 25 minutes on the five-minute
+cadence). There is no cheap fix that keeps Neon compute suspended: a more frequent health probe wakes compute, which is
+the cost the hourly cadence exists to avoid. This is acceptable only because the pilot sends no automatic reminders and
+dispatches nothing on a schedule; it ends when the five-minute cadence is restored for `standard`. While paused, check
+`/operations` at the start of each working day.
+
 **Actions, fastest first.**
 
 1. Move the project to a Launch organisation or upgrade its organisation out of the free tier. Service resumes without
@@ -109,6 +125,41 @@ automated reminders or SLA dispatch, restore the five-minute cadence and confirm
 **Monitoring gap to know about.** A 503 is what opens the `ops-alert` issue, and that alert runs in GitHub Actions. If
 Actions is refusing to start jobs for billing reasons, no alert fires for a database outage. Check `/api/health` by hand
 whenever Actions has been failing, and do not read silence as health.
+
+## Outbound send window and suppressions
+
+- **Send window.** Client-facing outbox messages leave only between 09:00 and 20:00 Asia/Hong_Kong
+  (`src/features/notifications/send-window.ts`). A row due outside the window is not claimed, keeps its attempt
+  budget, and goes out on the first tick at or after the next 09:00 HKT. Staff-internal SLA alerts
+  (`work_item_sla_*`, sent to staff email only) are exempt. A run that held rows reports `deferredForSendWindow`.
+- **Suppressions.** Before each claim, queued email rows to a suppressed address are cancelled with
+  `recipient_suppressed` and counted as `suppressedRecipient`. Two lists count: `notification_email_suppressions`
+  (migration 0101, fed by the Resend webhook below) and `pilot_live_email_suppressions` (the internal readiness lane).
+  Without the webhook, a bounce on a production reminder is not learned.
+
+### Resend webhook setup
+
+Optional. Email sends without it; the endpoint answers 404 until its secret is set. Setting a production binding needs
+the usual approval.
+
+1. Apply migration 0101. Until then the endpoint answers 503 and Resend retries, so no event is lost, only delayed.
+2. In Resend, add a webhook for `https://<production host>/api/webhooks/resend` and subscribe it to exactly three
+   event types: `email.bounced`, `email.complained`, `email.suppressed`.
+3. Store the signing secret Resend shows (it starts with `whsec_`) as `RESEND_WEBHOOK_SECRET`, marked Sensitive, and
+   redeploy. Never paste the value into a ticket, log or this repository.
+4. Send Resend's test event and expect 200. A 401 means the secret does not match; the log line
+   `resend webhook rejected` says whether the configured secret is usable, without printing it.
+
+What it records:
+
+- Only mail this application sent. The event is matched to our outbox by message ID and the address is taken from our
+  own row. Events for other products on the same Resend account are acknowledged and nothing is stored.
+- `Transient` bounces (full mailbox, temporary failure) do not suppress. A complaint outranks a bounce.
+
+**Releasing an address.** Correct the email on the client's contact. The new address is not on the list, so the next
+message goes out normally. Messages already cancelled are not sent again. There is no screen to remove an address that
+was right after all (for example a mailbox that has been repaired); that is an approved, recorded database operation.
+Do not remove an address that complained.
 
 ## Pausing a capability
 

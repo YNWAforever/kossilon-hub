@@ -1099,3 +1099,179 @@ describe.skipIf(!databaseUrl)("notification outbox staleness", () => {
     INTEGRATION_TEST_TIMEOUT_MS,
   );
 });
+
+describe.skipIf(!databaseUrl)("notification outbox send window and suppression", () => {
+  // The first suite closes the module-level client in its afterAll.
+  let ownSql: SqlClient | undefined;
+  afterAll(async () => {
+    await ownSql?.end();
+  });
+  it(
+    "keeps dispatching when both rollout-optional suppression stores (0094, 0101) are absent",
+    async () => {
+      const rollback = new Error("owned absent-ledger rollback");
+      const schema = `outbox_no_ledger_${crypto.randomUUID().replaceAll("-", "")}`;
+      await expect(
+        (ownSql ??= createSqlClient(databaseUrl!, { max: 1 })).begin(async (tx) => {
+          // A private schema without pilot_live_email_suppressions; nothing shared is dropped.
+          await tx.unsafe(
+            `create schema ${schema}; set local search_path to ${schema}, pg_catalog`,
+          );
+          await tx.unsafe(`create table companies (id uuid primary key, data_origin text not null);
+            create table annual_return_cases (id uuid primary key, company_id uuid, import_origin text);
+            create table work_items (id uuid primary key, annual_return_case_id uuid);
+            create table notification_outbox (like public.notification_outbox including all);`);
+          const company = crypto.randomUUID();
+          await tx`insert into companies values (${company}, 'client')`;
+          const repository = createNotificationOutboxRepository({ sql: tx });
+          const row = await repository.enqueue({
+            companyId: company,
+            channel: "email",
+            notificationType: "work_item_sla_breach",
+            idempotencyKey: TEST_KEY_PREFIX + "no-ledger-" + crypto.randomUUID(),
+            recipient: "staff@example.com",
+            payload: { subject: "s", body: "b" },
+          });
+          await tx`update notification_outbox set next_attempt_at='2026-01-01'::timestamptz where id=${row.id}`;
+          const now = new Date().toISOString();
+          expect(await repository.cancelSuppressedRecipients(now)).toEqual({ cancelled: 0 });
+          const claimed = await repository.claimDue(now, 50, { clientFacing: false });
+          expect(claimed.map((claim) => claim.id)).toEqual([row.id]);
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+  // Either migration may be missing on its own, so each store has to work alone.
+  it.each([
+    ["the pilot ledger only", ["pilot_live_email_suppressions"], ["pilot@example.com"]],
+    ["the webhook store only", ["notification_email_suppressions"], ["webhook@example.com"]],
+    [
+      "both stores",
+      ["pilot_live_email_suppressions", "notification_email_suppressions"],
+      ["pilot@example.com", "webhook@example.com"],
+    ],
+  ] as const)(
+    "honours %s",
+    async (_name, stores, suppressed) => {
+      const rollback = new Error("owned suppression-store rollback");
+      const schema = `outbox_stores_${crypto.randomUUID().replaceAll("-", "")}`;
+      await expect(
+        (ownSql ??= createSqlClient(databaseUrl!, { max: 1 })).begin(async (tx) => {
+          await tx.unsafe(
+            `create schema ${schema}; set local search_path to ${schema}, pg_catalog`,
+          );
+          await tx.unsafe(`create table companies (id uuid primary key, data_origin text not null);
+            create table annual_return_cases (id uuid primary key, company_id uuid, import_origin text);
+            create table work_items (id uuid primary key, annual_return_case_id uuid);
+            create table notification_outbox (like public.notification_outbox including all);`);
+          for (const store of stores)
+            await tx.unsafe(`create table ${store} (like public.${store} including all)`);
+          if ((stores as readonly string[]).includes("pilot_live_email_suppressions"))
+            await tx`insert into pilot_live_email_suppressions(workspace_id,scope_sha256,email,reason,provider_event_id)
+              values (gen_random_uuid(), repeat('a',64), 'Pilot@example.com', 'bounce', 'evt-pilot')`;
+          if ((stores as readonly string[]).includes("notification_email_suppressions"))
+            await tx`insert into notification_email_suppressions(email,reason,provider_event_id,provider_message_id)
+              values ('webhook@example.com', 'complaint', 'evt-webhook', 're_webhook')`;
+          const company = crypto.randomUUID();
+          await tx`insert into companies values (${company}, 'client')`;
+          const repository = createNotificationOutboxRepository({ sql: tx });
+          const recipients = ["pilot@example.com", "Webhook@Example.com ", "staff@example.com"];
+          for (const recipient of recipients) {
+            const row = await repository.enqueue({
+              companyId: company,
+              channel: "email",
+              notificationType: "work_item_sla_breach",
+              idempotencyKey: TEST_KEY_PREFIX + "stores-" + crypto.randomUUID(),
+              recipient,
+              payload: { subject: "s", body: "b" },
+            });
+            await tx`update notification_outbox set next_attempt_at='2026-01-01'::timestamptz where id=${row.id}`;
+          }
+          const now = new Date().toISOString();
+          expect(await repository.cancelSuppressedRecipients(now)).toEqual({
+            cancelled: suppressed.length,
+          });
+          const cancelled = await tx<{ recipient: string }[]>`
+            select lower(btrim(recipient)) recipient from notification_outbox
+            where last_error_code='recipient_suppressed' order by 1`;
+          expect(cancelled.map((row) => row.recipient)).toEqual([...suppressed]);
+          const claimed = await repository.claimDue(now, 50, { clientFacing: false });
+          expect(claimed.map((row) => row.recipient?.trim().toLowerCase()).sort()).toEqual(
+            recipients
+              .map((value) => value.trim().toLowerCase())
+              .filter((value) => !(suppressed as readonly string[]).includes(value))
+              .sort(),
+          );
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+  it(
+    "claims only staff SLA alerts outside the window and never a suppressed email recipient",
+    async () => {
+      const rollback = new Error("owned send-window rollback");
+      await expect(
+        (ownSql ??= createSqlClient(databaseUrl!, { max: 1 })).begin(async (tx) => {
+          const [company] = await tx<{ id: string }[]>`
+            select id from companies order by created_at asc limit 1`;
+          await tx`update companies set data_origin='client' where id=${company.id}`;
+          await tx`update notification_outbox set next_attempt_at=now()+interval '1 day' where status in ('pending','processing','failed')`;
+          await tx`insert into trust_workspace(id,scope_sha256,capture_hours,restore_hours)
+            values (gen_random_uuid(), repeat('a',64), 24, 24) on conflict do nothing`;
+          const [workspace] = await tx<{ id: string; scope_sha256: string }[]>`
+            select id, scope_sha256 from trust_workspace`;
+          await tx`insert into pilot_live_email_suppressions(workspace_id,scope_sha256,email,reason,provider_event_id)
+            values (${workspace.id}, ${workspace.scope_sha256}, 'bounced@example.com', 'bounce', 'resend:test')
+            on conflict do nothing`;
+          const repository = createNotificationOutboxRepository({ sql: tx });
+          const enqueue = (notificationType: string, recipient: string) =>
+            repository.enqueue({
+              companyId: company.id,
+              channel: "email",
+              notificationType,
+              recipient,
+              payload: { subject: "s", body: "b" },
+              idempotencyKey: TEST_KEY_PREFIX + "window-" + crypto.randomUUID(),
+            });
+          const reminder = await enqueue("follow_up", "client@example.com");
+          const sla = await enqueue("work_item_sla_breach", "staff@example.com");
+          const bounced = await enqueue("follow_up", "Bounced@Example.com ");
+          const ids = [reminder.id, sla.id, bounced.id];
+          await tx`update notification_outbox set next_attempt_at='2026-01-01'::timestamptz where id=any(${ids}::uuid[])`;
+          const now = new Date().toISOString();
+
+          const night = await repository.claimDue(now, 50, { clientFacing: false });
+          expect(night.map((row) => row.id)).toEqual([sla.id]);
+
+          const day = await repository.claimDue(now, 50);
+          expect(day.map((row) => row.id)).toEqual([reminder.id]);
+
+          // Released, not spent: the deferred row is pending again with its attempt refunded.
+          expect(
+            await repository.releaseForSendWindow(reminder.id, {
+              attemptCount: 1,
+              notBefore: "2026-12-23T01:00:00.000Z",
+            }),
+          ).toBe(true);
+
+          expect(await repository.cancelSuppressedRecipients(now)).toEqual({ cancelled: 1 });
+          const rows = await tx<
+            { id: string; status: string; attempt_count: number; last_error_code: string | null }[]
+          >`select id,status,attempt_count,last_error_code from notification_outbox where id=any(${ids}::uuid[])`;
+          const byId = new Map(rows.map((row) => [row.id, row]));
+          expect(byId.get(reminder.id)).toMatchObject({ status: "pending", attempt_count: 0 });
+          expect(byId.get(bounced.id)).toMatchObject({
+            status: "cancelled",
+            last_error_code: "recipient_suppressed",
+          });
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+});

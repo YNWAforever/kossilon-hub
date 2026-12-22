@@ -13,6 +13,7 @@ import {
   type AnnualReturnActorRole,
 } from "@/features/annual-return/permissions";
 import { classifyWoztellWebhookEvent } from "./woztell";
+import { TEMPLATE_DEFINITION_PLACEHOLDER } from "./approved-templates";
 // Both caps are bounded because a WhatsApp history has no natural end: an
 // unbounded thread query would grow as the provider keeps delivering.
 import {
@@ -628,7 +629,8 @@ export function createWhatsAppRepository(
     return mapContact(insertedRows[0]);
   }
 
-  async function upsertTemplate(
+  /** Returns the template row for a send, creating it only if it does not exist. */
+  async function ensureTemplate(
     client: QueryClient,
     input: {
       templateName: string;
@@ -654,14 +656,17 @@ export function createWhatsAppRepository(
         ${input.languageCode},
         ${input.category},
         'active',
-        ${input.body},
+        ${TEMPLATE_DEFINITION_PLACEHOLDER},
         ${input.actorId}
       )
+      -- Insert-if-missing only, with generic text. Every governed send passes
+      -- its own case-specific body; storing it here made one client's message
+      -- the shared definition that follow-up drafts read (and overwriting also
+      -- resurrected paused or archived rows). The send's text is kept on its
+      -- whatsapp_messages row. The self-assignment touches nothing but lets
+      -- RETURNING yield the existing id.
       on conflict (provider, template_name, language_code)
-      do update set category = excluded.category,
-                    status = excluded.status,
-                    body = excluded.body,
-                    updated_at = now()
+      do update set template_name = whatsapp_templates.template_name
       returning id
     `;
 
@@ -1030,7 +1035,7 @@ export function createWhatsAppRepository(
         displayName: input.contactName ?? null,
         companyId: caseRow.company_id,
       });
-      const templateId = await upsertTemplate(tx, {
+      const templateId = await ensureTemplate(tx, {
         templateName: input.templateName,
         languageCode: input.languageCode ?? "en",
         category: input.category,

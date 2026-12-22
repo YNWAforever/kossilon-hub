@@ -52,7 +52,11 @@ notes. Set the note (receipt, smoke run, rollback drill) for the new deployment 
   is derived from the newest scheduled run (regardless of platform verification), and a failed
   newest run turns it `503`. The body also carries `scheduler.evidence`
   (`http-candidate` vs `platform-verified`), the strict `maintenance` view used by `/operations`,
-  and the runtime's database identity (`database`, `branchId`). Never raw rows or secrets.
+  and `database.fingerprint`, which identifies the connected database without naming it. Never raw rows or secrets.
+  To check the branch, compute the expected value from the approved branch ID and compare:
+  `printf '%s' 'neondb:<branch id>' | sha256sum | cut -c1-16`.
+- One database read answers every `/api/health` request to an instance for 15 seconds (5 seconds after a failure), so
+  a recovery can take that long to show. Freshness is still judged at the time of each request.
 - The scheduled smoke workflow is the alerting loop. A red scheduled workflow is the signal; make
   sure GitHub notifications for failed workflows reach the operator.
 - After rollbacks or deploys, check `/operations` during the next working day (daily pilot check).

@@ -129,6 +129,9 @@ export async function dispatchDueNotificationsWithDependencies(
           ? (phoneDigits) => whatsAppRepository.lastInboundAtForPhoneDigits(phoneDigits)
           : undefined,
       recheckChase: recheck,
+      // 09:00–20:00 HKT for anything client-facing (owner decision); staff SLA
+      // alerts are exempt. Always on here: this is the only production path.
+      enforceClientSendWindow: true,
     }).dispatchDue(data.now, data.limit);
   } finally {
     await repository.close();

@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import type { Mutator } from "./commercial-control-panel";
+import type { MockEvent } from "./mock-checkout";
 import type { CommercialInvoiceView, CommercialStatus } from "./repository";
 import { changeCommercialCheckout } from "./server-fns";
 
@@ -12,6 +13,8 @@ type Props = {
 type Attempt = Props["checkout"]["sessions"][number];
 type Receipt = Props["checkout"]["receipts"][number];
 type Exception = Props["checkout"]["exceptions"][number];
+/** What the simulator can produce. A won dispute only ever comes from Stripe. */
+type SimulatedKind = MockEvent["kind"];
 const mockLabels: Record<Attempt["status"], string> = {
   creating: "正在建立付款",
   open: "待模擬付款",
@@ -33,6 +36,7 @@ const kinds: Record<Receipt["kind"], string> = {
   "payment.failed": "付款失敗",
   "refund.succeeded": "退款",
   chargeback: "拒付",
+  "chargeback.won": "拒付爭議勝訴",
 };
 const results: Record<Receipt["disposition"], string> = {
   settled: "模擬入賬",
@@ -54,6 +58,7 @@ const reasons: Record<Exception["reason"], string> = {
   failed: "付款失敗",
   refund: "退款待核對",
   chargeback: "拒付待核對",
+  chargeback_won: "拒付爭議勝訴，款項已恢復，請核對",
   conflict: "同一事件編號的內容不符",
 };
 const date = new Intl.DateTimeFormat("zh-HK", {
@@ -87,6 +92,8 @@ export function InvoiceCheckout({
   );
   const settled = currentHistory.find((item) => item.status === "settled");
   const active = open ?? settled;
+  // A refund or chargeback can leave a settled invoice payable again.
+  const canStart = checkout.enabled && payable > 0 && !open;
   if (!history.length && (!checkout.enabled || !payable)) return null;
 
   async function start() {
@@ -115,14 +122,14 @@ export function InvoiceCheckout({
     );
     if (result?.redirectUrl) window.location.assign(result.redirectUrl);
   }
-  function simulate(session: Attempt, kind: Receipt["kind"]) {
+  function simulate(session: Attempt, kind: SimulatedKind) {
     const data = { action: "simulate" as const, sessionId: session.id, kind };
     return mutate(() => changeCommercialCheckout({ data }), "模擬付款已入賬，沒有實際扣款。");
   }
-  const actions: Receipt["kind"][] = open
+  const actions: SimulatedKind[] = open
     ? ["payment.succeeded", "payment.failed"]
     : ["refund.succeeded", "chargeback"];
-  const showStripeStart = stripeMode && checkout.enabled && payable > 0 && !active;
+  const showStripeStart = stripeMode && canStart;
   const showStripeResume =
     stripeMode &&
     checkout.enabled &&
@@ -154,7 +161,7 @@ export function InvoiceCheckout({
             繼續 Stripe 測試付款
           </Button>
         ) : null}
-        {!stripeMode && checkout.enabled && payable > 0 && !active ? (
+        {!stripeMode && canStart ? (
           <Button size="sm" disabled={pending} onClick={() => void start()}>
             開始模擬付款
           </Button>
@@ -182,6 +189,18 @@ export function InvoiceCheckout({
           </div>
         ) : null}
       </div>
+      {history
+        .filter((session) => session.providerExpiryState === "failed")
+        .map((session) => (
+          <p
+            key={`expiry-${session.id}`}
+            role="alert"
+            className="rounded-md bg-status-yellow-soft px-2 py-1 text-xs text-status-yellow-text"
+          >
+            Stripe 付款連結未能自動失效，客戶仍可能用舊連結付款。系統會在下次操作時重試；
+            如持續失敗，請在 Stripe 測試後台手動作廢 {session.providerSessionId ?? session.id}。
+          </p>
+        ))}
       {history.length ? (
         <details>
           <summary className="cursor-pointer font-medium">
@@ -200,6 +219,15 @@ export function InvoiceCheckout({
                   <span className="block break-all text-muted-foreground">
                     {session.provider === "stripe" ? "Stripe 測試模式" : "模擬付款"} ·{" "}
                     {session.providerSessionId ?? session.id}
+                    {session.providerExpiryState === "expired"
+                      ? " · Stripe 連結已失效"
+                      : session.providerExpiryState === "pending"
+                        ? " · Stripe 連結待失效"
+                        : session.providerExpiryState === "failed"
+                          ? " · Stripe 連結未能失效"
+                          : session.providerExpiryState === "paid"
+                            ? " · 客戶已用舊連結付款，已轉交覆核"
+                            : ""}
                   </span>
                 </li>
               );

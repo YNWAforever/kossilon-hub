@@ -23,8 +23,9 @@ export type NormalizedRequestAccess = {
   honeypot: boolean;
 };
 
+/** Public: must not say whether the address already had a pending request. */
 export type RequestAccessResult =
-  | { ok: true; duplicate: boolean }
+  | { ok: true }
   | { ok: false; code: "rate-limited" | "unavailable" | "error" };
 
 export type RequestAccessStatus = "pending" | "approved" | "rejected";

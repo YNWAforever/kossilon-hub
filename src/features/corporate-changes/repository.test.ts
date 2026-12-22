@@ -264,6 +264,108 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
   );
 
   it(
+    "M11: cancelling through transitionStatus also cancels the SLA work item",
+    async () => {
+      const companyId = await seedTestCompany();
+      const repository = createCorporateChangeRequestRepository(databaseUrl!);
+      const created = await repository.createRequest({
+        changeType: "address_change",
+        companyId,
+        quotedFee: 2800,
+        newRegisteredOffice: "88 New Road, Central, Hong Kong",
+        actorId: USER_AMY_ID,
+      });
+      const cancelled = await repository.transitionStatus({
+        requestId: created.id,
+        toStatus: "Cancelled",
+        actorId: USER_AMY_ID,
+      });
+      expect(cancelled.status).toBe("Cancelled");
+      const workItems = await sqlForTests()`
+        select status from work_items where corporate_change_request_id = ${created.id}
+      `;
+      expect(workItems.map((row) => row.status)).toEqual(["cancelled"]);
+      await repository.close();
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "M11: refuses Completed through transitionStatus with a clear error, leaving the request Filed",
+    async () => {
+      const companyId = await seedTestCompany();
+      const repository = createCorporateChangeRequestRepository(databaseUrl!);
+      const created = await repository.createRequest({
+        changeType: "address_change",
+        companyId,
+        quotedFee: 2800,
+        newRegisteredOffice: "88 New Road, Central, Hong Kong",
+        actorId: USER_AMY_ID,
+      });
+      await advanceToFiled(repository, created.id);
+      await expect(
+        repository.transitionStatus({
+          requestId: created.id,
+          toStatus: "Completed",
+          actorId: USER_AMY_ID,
+        }),
+      ).rejects.toThrow(/completeRequest/);
+      const [row] = await sqlForTests()`
+        select status from corporate_change_requests where id = ${created.id}
+      `;
+      expect(row.status).toBe("Filed with Registrar");
+      await repository.close();
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses checklist edits once the request is Completed or Cancelled",
+    async () => {
+      const companyId = await seedTestCompany();
+      const repository = createCorporateChangeRequestRepository(databaseUrl!);
+      const cancelled = await repository.createRequest({
+        changeType: "address_change",
+        companyId,
+        quotedFee: 2800,
+        newRegisteredOffice: "88 New Road, Central, Hong Kong",
+        actorId: USER_AMY_ID,
+      });
+      await repository.cancelRequest({ requestId: cancelled.id, actorId: USER_AMY_ID });
+      await expect(
+        repository.updateChecklistItemStatus({
+          requestId: cancelled.id,
+          itemId: cancelled.checklistItems[0].id,
+          status: "Verified",
+          note: null,
+          actorId: USER_AMY_ID,
+        }),
+      ).rejects.toThrow(/Completed or Cancelled/);
+
+      const completed = await repository.createRequest({
+        changeType: "address_change",
+        companyId,
+        quotedFee: 2800,
+        newRegisteredOffice: "99 Other Road, Central, Hong Kong",
+        actorId: USER_AMY_ID,
+      });
+      await advanceToFiled(repository, completed.id);
+      await repository.completeRequest({ requestId: completed.id, actorId: USER_AMY_ID });
+      await expect(
+        repository.updateChecklistItemStatus({
+          requestId: completed.id,
+          itemId: completed.checklistItems[0].id,
+          status: "Missing",
+          note: null,
+          actorId: USER_AMY_ID,
+        }),
+      ).rejects.toThrow(/Completed or Cancelled/);
+      await repository.close();
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "cancels a request and marks its linked work item cancelled",
     async () => {
       const companyId = await seedTestCompany();

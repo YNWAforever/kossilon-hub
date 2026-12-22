@@ -310,6 +310,7 @@ describe.skipIf(!database)("H4A commercial checkout", () => {
     } finally {
       await database!.begin(async (tx) => {
         for (const table of [
+          "commercial_checkout_reversals",
           "commercial_checkout_exceptions",
           "commercial_checkout_receipts",
           "commercial_checkout_sessions",
@@ -514,7 +515,7 @@ describe.skipIf(!database)("H4A commercial checkout", () => {
       });
     });
   });
-  it("keeps failures terminal and flags refunds and chargebacks without reversing settlement", async () => {
+  it("keeps failures terminal, flags refunds and chargebacks and reverses them in the ledger", async () => {
     await withFixture(async ({ tx, admin }) => {
       const { repository, start, event, send } = await checkoutFixture(tx, admin);
       const failure = await repository.checkout(admin, start);
@@ -529,9 +530,12 @@ describe.skipIf(!database)("H4A commercial checkout", () => {
         await repository.checkout(admin, { action: "simulate", kind, sessionId: success.id! });
       }
       const state = await repository.status(admin);
+      // Refund and chargeback both reverse the one 8000 settlement: capped, not doubled.
       expect(state.invoices[0].summary).toMatchObject({
-        outstandingCents: 0,
+        outstandingCents: 8000,
         simulatedCents: 8000,
+        reversedCents: 8000,
+        status: "refunded",
       });
       expect(state.checkout?.exceptions.map((item) => item.reason).sort()).toEqual([
         "chargeback",
@@ -540,6 +544,20 @@ describe.skipIf(!database)("H4A commercial checkout", () => {
         "refund",
       ]);
       expect(state.entitlement.blocksWrites).toBe(false);
+
+      // The reversed balance can be collected again, and both settlements count.
+      const again = await repository.checkout(admin, { ...start, idempotencyKey: randomUUID() });
+      await repository.checkout(admin, {
+        action: "simulate",
+        kind: "payment.succeeded",
+        sessionId: again.id!,
+      });
+      expect((await repository.status(admin)).invoices[0].summary).toMatchObject({
+        outstandingCents: 0,
+        simulatedCents: 16000,
+        reversedCents: 8000,
+        status: "paid",
+      });
     });
   });
 });

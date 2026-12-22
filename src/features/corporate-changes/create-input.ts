@@ -1,4 +1,18 @@
 import { z } from "zod";
+import {
+  identificationNumberError,
+  normalizeBrNumber,
+  normalizeHkid,
+} from "@/features/clients/identifiers";
+import { calendarDateSchema } from "@/lib/calendar-date";
+
+/** Trimmed; whitespace-only is not a value. */
+const requiredText = (message: string) => z.string().trim().min(1, message);
+const optionalText = z
+  .string()
+  .trim()
+  .nullable()
+  .transform((value) => value || null);
 const baseCreateSchema = z.object({
   companyId: z.string().guid(),
   quotedFee: z.number().nonnegative(),
@@ -6,8 +20,8 @@ const baseCreateSchema = z.object({
 
 const createNameChangeSchema = baseCreateSchema.extend({
   changeType: z.literal("name_change"),
-  newNameEn: z.string().min(1),
-  newNameZh: z.string().nullable(),
+  newNameEn: requiredText("請輸入新英文公司名稱。"),
+  newNameZh: optionalText,
 });
 
 const transfereeFields = {
@@ -47,7 +61,7 @@ const createShareTransferSchema = baseCreateSchema.extend({
   consideration: z.number().finite().nonnegative(),
   stampDutyAmount: z.number().finite().nonnegative(),
   ...transfereeFields,
-  transfereeNewShareholderAddress: z.string().nullable(),
+  transfereeNewShareholderAddress: optionalText,
 });
 
 const createOfficerChangeSchema = baseCreateSchema.extend({
@@ -55,16 +69,16 @@ const createOfficerChangeSchema = baseCreateSchema.extend({
   officerAction: z.enum(["appoint", "resign", "detail_change"]),
   officerId: z.string().guid().nullable(),
   newOfficerType: z.enum(["director", "secretary"]).nullable(),
-  newOfficerName: z.string().nullable(),
+  newOfficerName: optionalText,
   newOfficerIdentificationType: z.enum(["hkid", "passport", "br_number"]).nullable(),
-  newOfficerIdentificationNumber: z.string().nullable(),
-  newOfficerAddress: z.string().nullable(),
-  effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  newOfficerIdentificationNumber: optionalText,
+  newOfficerAddress: optionalText,
+  effectiveDate: calendarDateSchema,
 });
 
 const createAddressChangeSchema = baseCreateSchema.extend({
   changeType: z.literal("address_change"),
-  newRegisteredOffice: z.string().min(1),
+  newRegisteredOffice: requiredText("請輸入新註冊辦事處地址。"),
 });
 
 // Keep the discriminated union members as plain objects and apply the transferee
@@ -81,4 +95,66 @@ export const createCorporateChangeRequestSchema = z
       const result = shareTransferTransfereeSchema.safeParse(input);
       if (!result.success) for (const issue of result.error.issues) ctx.addIssue({ ...issue });
     }
-  });
+    if (input.changeType === "officer_change") officerIdentityIssues(input, ctx);
+  })
+  .transform((input) =>
+    input.changeType === "officer_change" &&
+    input.newOfficerIdentificationType &&
+    input.newOfficerIdentificationNumber
+      ? {
+          ...input,
+          newOfficerIdentificationNumber: normalizeIdentificationNumber(
+            input.newOfficerIdentificationType,
+            input.newOfficerIdentificationNumber,
+          ),
+        }
+      : input,
+  );
+
+function normalizeIdentificationNumber(
+  type: "hkid" | "passport" | "br_number",
+  value: string,
+): string {
+  if (type === "hkid") return normalizeHkid(value);
+  if (type === "br_number") return normalizeBrNumber(value);
+  return value.replace(/\s+/g, "").toUpperCase();
+}
+
+/**
+ * An appointee is entered on the register of directors/secretaries, which
+ * records an identification (HKID or passport for a person, BR number for a
+ * corporate secretary), so an appointment requires one. Any number given is
+ * checked against its declared type (HKID check digit, 8-digit BR number).
+ */
+function officerIdentityIssues(
+  input: z.infer<typeof createOfficerChangeSchema>,
+  ctx: z.RefinementCtx,
+) {
+  const appoint = input.officerAction === "appoint";
+  if (appoint && !input.newOfficerName) {
+    ctx.addIssue({ code: "custom", message: "請輸入獲委任人士的姓名。", path: ["newOfficerName"] });
+  }
+  const type = input.newOfficerIdentificationType;
+  const number = input.newOfficerIdentificationNumber;
+  if (appoint && !type && !number) {
+    ctx.addIssue({
+      code: "custom",
+      message: "委任須提供身份證明文件類別及號碼。",
+      path: ["newOfficerIdentificationNumber"],
+    });
+    return;
+  }
+  if (Boolean(type) !== Boolean(number)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "請同時提供身份證明文件類別及號碼，或兩者皆留空。",
+      path: [type ? "newOfficerIdentificationNumber" : "newOfficerIdentificationType"],
+    });
+    return;
+  }
+  if (type && number) {
+    const message = identificationNumberError(type, number);
+    if (message)
+      ctx.addIssue({ code: "custom", message, path: ["newOfficerIdentificationNumber"] });
+  }
+}
