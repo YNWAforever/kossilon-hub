@@ -411,6 +411,8 @@ describe("UC130/UC131 assignment recovery", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: /Amy Chan · Team A/ })).toBeNull(),
     );
+    // An empty list says why, and who can change it.
+    expect(screen.getByText(/沒有可分配的同事/).textContent).toContain("可處理周年申報工作");
     expect(confirmAssignment().disabled).toBe(true);
     mocks.recommend.mockResolvedValue(assignmentCandidates);
     await act(async () => {

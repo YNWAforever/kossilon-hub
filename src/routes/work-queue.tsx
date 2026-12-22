@@ -864,6 +864,11 @@ function AssignmentDialog({
           {recommendations.isLoading ? (
             <p className="text-sm text-muted-foreground">建議人選載入中…</p>
           ) : null}
+          {recommendations.isSuccess && options.length === 0 ? (
+            <p className="text-sm">
+              沒有可分配的同事。人選須為同一團隊的「同事」，並已由管理員在「管理」頁勾選「可處理周年申報工作」。
+            </p>
+          ) : null}
           {options.map((option) => (
             <RecommendationOption
               key={option.userId}

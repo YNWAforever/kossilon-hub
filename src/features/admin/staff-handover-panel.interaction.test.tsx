@@ -30,6 +30,8 @@ vi.mock("@tanstack/react-router", () => ({
     children: React.ReactNode;
   }) => <a href={to.replace("$id", params.id)}>{children}</a>,
 }));
+const toast = vi.hoisted(() => ({ success: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
 import { StaffHandoverPanel } from "./staff-handover-panel";
 const uuid = (n: number) => `a30e04f1-0186-4186-8186-${String(n).padStart(12, "0")}`;
 const member: StaffMember = {
@@ -45,6 +47,7 @@ const member: StaffMember = {
   openWorkItems: 0,
   lastLogin: null,
   stateMismatch: false,
+  annualReturnTasks: false,
 };
 const owner = { ...member, userId: uuid(2), displayName: "Owner" },
   reviewer = { ...member, userId: uuid(3), displayName: "Reviewer" };
@@ -123,6 +126,31 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+it("confirms a finished handover outside the row, and shows task titles in Chinese", async () => {
+  api.preview.mockResolvedValue({
+    ...page,
+    entries: [
+      {
+        kind: "work_item",
+        id: "work",
+        title: "Review annual return status: Signature pending",
+        status: "open",
+        owner: true,
+        reviewer: false,
+      },
+    ],
+    nextCursor: null,
+  });
+  mount();
+  await select();
+  fireEvent.click(screen.getByText("預覽責任交接"));
+  expect(await screen.findByText(/待簽署 · 負責/)).toBeTruthy();
+  fireEvent.click(screen.getByText("確認交接全部責任"));
+  // The roster row, and this panel with it, is replaced once the version moves on.
+  await waitFor(() =>
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining(member.displayName)),
+  );
+});
 describe("UC186 explicit handover confirmation (mock RPC only)", () => {
   it("UC186 preserves a newer pending operation when a superseded instance receives its old response", async () => {
     let resolveA!: (v: ReturnType<typeof receipt>) => void,

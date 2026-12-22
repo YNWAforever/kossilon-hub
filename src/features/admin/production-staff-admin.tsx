@@ -4,6 +4,7 @@ import { LoadingRows } from "@/components/ui/skeleton";
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
@@ -156,6 +157,11 @@ export function ProductionStaffAdmin({
     </main>
   );
 }
+const STAFF_EVENT_LABELS: Record<string, string> = {
+  linked: "已連結帳戶",
+  access_changed: "已更改帳戶",
+  disabled: "已停用帳戶",
+};
 function StaffRow({
   member,
   teams,
@@ -168,7 +174,8 @@ function StaffRow({
   const [open, setOpen] = useState(false),
     [role, setRole] = useState(member.role),
     [teamId, setTeamId] = useState(member.teamId ?? ""),
-    [active, setActive] = useState(member.active);
+    [active, setActive] = useState(member.active),
+    [annualReturnTasks, setAnnualReturnTasks] = useState(member.annualReturnTasks);
   const client = useQueryClient();
   const preview = useQuery({
     queryKey: ["staff-admin", actorScope, "handover", member.userId, member.expectedVersion],
@@ -194,16 +201,27 @@ function StaffRow({
           role,
           teamId: teamId || null,
           active,
+          annualReturnTasks,
         },
       }),
     retry: false,
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["staff-admin"] });
+      toast.success(`已更新 ${member.displayName} 的帳戶。`);
+      // This row's preview names the version just replaced; re-reading it is refused.
+      void client.invalidateQueries({
+        queryKey: ["staff-admin"],
+        predicate: ({ queryKey: key }) => !(key[2] === "handover" && key[3] === member.userId),
+      });
       void client.invalidateQueries({ queryKey: ["work-queue"] });
       void client.invalidateQueries({ queryKey: ["annual-return"] });
       void client.invalidateQueries({ queryKey: ["clients"] });
     },
   });
+  const unchanged =
+    role === member.role &&
+    teamId === (member.teamId ?? "") &&
+    active === member.active &&
+    annualReturnTasks === member.annualReturnTasks;
   const handoverNeeded = !active || teamId !== (member.teamId ?? "") || role === "Client";
   const blocked =
     handoverNeeded && (preview.data?.openCases ?? 0) + (preview.data?.openWorkItems ?? 0) > 0;
@@ -261,6 +279,18 @@ function StaffRow({
             />
             帳戶有效
           </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              aria-label={`${member.displayName} 可處理周年申報工作`}
+              checked={annualReturnTasks}
+              onChange={(e) => setAnnualReturnTasks(e.target.checked)}
+            />
+            可處理周年申報工作
+          </label>
+          <p className="text-sm text-muted-foreground">
+            工作隊列的周年申報工作只可分配或交接給已勾選此項、同一團隊的「同事」。
+          </p>
           {preview.isPending ? (
             <p>核對未交工作…</p>
           ) : preview.isError ? (
@@ -333,6 +363,7 @@ function StaffRow({
             variant="primary"
             disabled={
               mutation.isPending ||
+              unchanged ||
               member.stateMismatch ||
               !preview.data ||
               preview.isError ||
@@ -357,7 +388,7 @@ function StaffRow({
                   ? `責任交接 · 操作 ${event.id}`
                   : event.command === "staff_handover_cancelled"
                     ? `取消交接 · 操作 ${event.id}`
-                    : event.event_type}{" "}
+                    : (STAFF_EVENT_LABELS[event.event_type] ?? event.event_type)}{" "}
                 · {event.actor_name} · {formatDateTime(event.created_at)}
               </p>
             ))

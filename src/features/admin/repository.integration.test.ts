@@ -60,6 +60,32 @@ describe.skipIf(!url)("actual PostgreSQL staff administration", () => {
       }),
     ).rejects.toBe(rollback);
   });
+  it("lets an Admin allow and withdraw annual-return tasks for a colleague", async () => {
+    await expect(
+      sql!.begin(async (tx) => {
+        const actor = await fixture(tx),
+          staff = await fixture(tx, "Staff");
+        const repo = createAdminRepository({ sql: tx });
+        const read = async () =>
+          (await repo.listStaff(actor, { q: staff.userId!, limit: 1 })).staff[0];
+        const base = { userId: staff.userId!, role: "Staff" as const, teamId, active: true };
+        // An invited colleague starts without the skill, so no task can be given to them.
+        expect((await read()).annualReturnTasks).toBe(false);
+
+        await repo.updateStaff(actor, { ...base, expectedVersion: 1, annualReturnTasks: true });
+        expect(await read()).toMatchObject({ annualReturnTasks: true, expectedVersion: 2 });
+        // Leaving it out keeps the setting.
+        await repo.updateStaff(actor, { ...base, expectedVersion: 2 });
+        expect(await read()).toMatchObject({ annualReturnTasks: true, expectedVersion: 2 });
+        await repo.updateStaff(actor, { ...base, expectedVersion: 2, annualReturnTasks: false });
+        expect(await read()).toMatchObject({ annualReturnTasks: false, expectedVersion: 3 });
+
+        const audit = await repo.listAudit(actor, staff.userId!);
+        expect(audit).toHaveLength(2);
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+  });
   it("checks exact verified identity, versions, persisted state/audit and rejects the same old session after disable", async () => {
     await expect(
       sql!.begin(async (tx) => {

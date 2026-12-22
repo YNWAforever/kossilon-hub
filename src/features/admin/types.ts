@@ -22,6 +22,8 @@ export const updateStaffSchema = z
     role: z.enum(STAFF_ROLES),
     teamId: z.string().guid().nullable(),
     active: z.boolean(),
+    /** Left out, the current setting is kept. */
+    annualReturnTasks: z.boolean().optional(),
   })
   .strict();
 export const reassignmentPreviewSchema = z
@@ -109,6 +111,8 @@ export type StaffMember = {
   openWorkItems: number;
   lastLogin: null;
   stateMismatch: boolean;
+  /** Holds the skill every annual-return work item asks of its assignee. */
+  annualReturnTasks: boolean;
 };
 export type StaffPage = { staff: StaffMember[]; nextCursor: string | null };
 export type HandoverPreview = {

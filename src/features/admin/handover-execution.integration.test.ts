@@ -451,7 +451,7 @@ async function extendJourney(context: {
   const conflictMessage = /^責任或員工版本已改變，請重新預覽。$/;
   const currentAdminMessage = /^Forbidden: current verified active Admin profile required\.$/;
   const workEligibilityMessage =
-    /^接手人不符合此工作的角色、技能或分工要求。請先個別重新分配「.+」，再交接其餘責任。$/;
+    /^此工作的接手人須為已勾選「可處理周年申報工作」的「同事」，並與另一職責分開。請先個別重新分配「.+」，再交接其餘責任。$/;
   // Fixed per-scenario oracles: an unexpected SQL/transport/programming error
   // must never be accepted as evidence of a domain or authorization refusal.
   const denialMessages = new Map<string, RegExp>([

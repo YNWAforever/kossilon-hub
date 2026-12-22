@@ -13,6 +13,8 @@ import {
   type StaffPage,
   type HandoverPreview,
 } from "./types";
+/** The skill annual-return work items require (see ensureWorkItemForEvent callers). */
+const ANNUAL_RETURN_SKILL = "annual-return";
 type Query = SqlClient | postgres.TransactionSql;
 export class StaffAccessConflictError extends Error {
   readonly statusCode = 409;
@@ -23,6 +25,9 @@ export class StaffAccessConflictError extends Error {
 export function assertAdminActor(actor: AuthenticatedActor) {
   assertStaffAccess(actor);
   if (actor.role !== "Admin" || !actor.userId) throw new Error("Forbidden: Admin access required.");
+}
+function holdsAnnualReturnSkill(tx: Query) {
+  return tx`exists(select 1 from staff_skills ss where ss.staff_profile_id=sp.id and ss.skill_key=${ANNUAL_RETURN_SKILL} and ss.active)`;
 }
 // Case ownership is authoritative even when a work-item projection is missing
 // or already closed. Keep roster, preview and the write-time guard in one scope.
@@ -68,11 +73,13 @@ export function createAdminRepository({ sql = getSqlClient() }: { sql?: Query } 
         state_mismatch: boolean;
         open_cases: number;
         open_work_items: number;
+        annual_return_tasks: boolean;
       }[]
     >`select u.id user_id,u.name,u.email,sp.role,sp.team_id,t.name team_name,sp.active and u.active active,sp.access_revision,
       (sp.role<>u.role or sp.active<>u.active or sp.team_id is distinct from u.team_id) state_mismatch,
       (select count(*)::int from (${openCaseResponsibilities(sql)}) a where a.owner_id=u.id or a.reviewer_id=u.id) open_cases,
-      (select count(*)::int from work_items w where (w.owner_id=u.id or w.reviewer_id=u.id) and w.status not in ('completed','cancelled')) open_work_items
+      (select count(*)::int from work_items w where (w.owner_id=u.id or w.reviewer_id=u.id) and w.status not in ('completed','cancelled')) open_work_items,
+      ${holdsAnnualReturnSkill(sql)} annual_return_tasks
       from staff_profiles sp join users u on u.id=sp.user_id left join teams t on t.id=sp.team_id
       where (${input.q ?? null}::text is null or u.name ilike ${"%" + (input.q ?? "") + "%"} or u.email ilike ${"%" + (input.q ?? "") + "%"} or u.id::text=${input.q ?? null})
       and (${input.role ?? null}::text is null or sp.role=${input.role ?? null}) and (${input.teamId ?? null}::uuid is null or sp.team_id=${input.teamId ?? null})
@@ -92,6 +99,7 @@ export function createAdminRepository({ sql = getSqlClient() }: { sql?: Query } 
         openWorkItems: r.open_work_items,
         lastLogin: null,
         stateMismatch: r.state_mismatch,
+        annualReturnTasks: r.annual_return_tasks,
       })),
       nextCursor: rows.length > limit ? rows[limit - 1].user_id : null,
     };
@@ -107,8 +115,9 @@ export function createAdminRepository({ sql = getSqlClient() }: { sql?: Query } 
         active: boolean;
         user_active: boolean;
         access_revision: number;
+        annual_return_tasks: boolean;
       }[]
-    >`select u.id,sp.role,u.role user_role,sp.team_id,u.team_id user_team_id,sp.active,u.active user_active,sp.access_revision from staff_profiles sp join users u on u.id=sp.user_id where u.id=${userId} ${lock ? tx`for update of sp,u` : tx``}`;
+    >`select u.id,sp.role,u.role user_role,sp.team_id,u.team_id user_team_id,sp.active,u.active user_active,sp.access_revision,${holdsAnnualReturnSkill(tx)} annual_return_tasks from staff_profiles sp join users u on u.id=sp.user_id where u.id=${userId} ${lock ? tx`for update of sp,u` : tx``}`;
     if (!row) throw new Error("Staff profile not found.");
     if (
       row.role !== row.user_role ||
@@ -187,11 +196,21 @@ export function createAdminRepository({ sql = getSqlClient() }: { sql?: Query } 
             "Outstanding handover: preview and transfer open cases/work items first.",
           );
       }
-      if (row.role === data.role && row.team_id === data.teamId && row.active === data.active)
+      const annualReturnTasks = data.annualReturnTasks ?? row.annual_return_tasks;
+      if (
+        row.role === data.role &&
+        row.team_id === data.teamId &&
+        row.active === data.active &&
+        row.annual_return_tasks === annualReturnTasks
+      )
         return { userId: row.id, expectedVersion: row.access_revision };
       await tx`update users set role=${data.role},team_id=${data.teamId},active=${data.active},updated_at=now() where id=${row.id}`;
       await tx`update staff_profiles set role=${data.role},team_id=${data.teamId},active=${data.active},access_revision=access_revision+1,updated_at=now() where user_id=${row.id}`;
-      await tx`insert into staff_access_events(created_at,target_user_id,actor_user_id,event_type,old_role,new_role,old_team_id,new_team_id,metadata) values(clock_timestamp(),${row.id},${actor.userId!},${data.active ? "access_changed" : "disabled"},${row.role},${data.role},${row.team_id},${data.teamId},${tx.json({ before: { role: row.role, teamId: row.team_id, active: row.active, version: row.access_revision }, after: { role: data.role, teamId: data.teamId, active: data.active, version: row.access_revision + 1 } })})`;
+      if (row.annual_return_tasks !== annualReturnTasks)
+        await tx`insert into staff_skills(staff_profile_id,skill_key,proficiency,active)
+          select sp.id,${ANNUAL_RETURN_SKILL},3,${annualReturnTasks} from staff_profiles sp where sp.user_id=${row.id}
+          on conflict (staff_profile_id,skill_key) do update set active=excluded.active,updated_at=now()`;
+      await tx`insert into staff_access_events(created_at,target_user_id,actor_user_id,event_type,old_role,new_role,old_team_id,new_team_id,metadata) values(clock_timestamp(),${row.id},${actor.userId!},${data.active ? "access_changed" : "disabled"},${row.role},${data.role},${row.team_id},${data.teamId},${tx.json({ before: { role: row.role, teamId: row.team_id, active: row.active, annualReturnTasks: row.annual_return_tasks, version: row.access_revision }, after: { role: data.role, teamId: data.teamId, active: data.active, annualReturnTasks, version: row.access_revision + 1 } })})`;
       return { userId: row.id, expectedVersion: row.access_revision + 1 };
     });
   }

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { describeWorkItemTitle } from "@/features/work-items/title";
 import { userErrorMessage } from "@/lib/user-error-message";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -24,7 +26,8 @@ import {
 } from "./types";
 
 function Entry({ entry }: { entry: HandoverEntry }) {
-  const label = `${entry.title} · ${entry.owner ? "負責" : ""}${entry.owner && entry.reviewer ? "／" : ""}${entry.reviewer ? "覆核" : ""}`;
+  const title = entry.kind === "work_item" ? describeWorkItemTitle(entry.title) : entry.title;
+  const label = `${title} · ${entry.owner ? "負責" : ""}${entry.owner && entry.reviewer ? "／" : ""}${entry.reviewer ? "覆核" : ""}`;
   if (entry.kind === "incorporation")
     return (
       <Link to="/incorporation/$id" params={{ id: entry.id }}>
@@ -194,6 +197,9 @@ export function StaffHandoverPanel({
     setConflict(false);
     setPage(null);
     setEntries([]);
+    toast.success(
+      `已交接 ${member.displayName} 的案件 ${result.caseCount} 宗、工作 ${result.workItemCount} 筆。`,
+    );
     await Promise.all(
       [
         "staff-admin",
@@ -206,7 +212,14 @@ export function StaffHandoverPanel({
         "today",
         "today-other-business",
         "work-item-recommendations",
-      ].map((key) => client.invalidateQueries({ queryKey: [key] })),
+      ].map((key) =>
+        client.invalidateQueries({
+          queryKey: [key],
+          // The preview for the version just replaced can no longer be read.
+          predicate: ({ queryKey }) =>
+            !(queryKey[2] === "handover" && queryKey[3] === member.userId),
+        }),
+      ),
     );
   }
   async function submit() {

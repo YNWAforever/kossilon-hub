@@ -193,7 +193,10 @@ export function createStaffHandoverRepository({ sql }: { sql: Query }) {
         if (w[role === "owner" ? "owner_id" : "reviewer_id"] === source.id) {
           const options = await repo.recommendAssignees(w.id, { assignmentTarget: role });
           if (!options.some((r) => r.userId === (role === "owner" ? owner : reviewer)?.id))
-            throw individually("接手人不符合此工作的角色、技能或分工要求。", w.title);
+            throw individually(
+              "此工作的接手人須為已勾選「可處理周年申報工作」的「同事」，並與另一職責分開。",
+              w.title,
+            );
         }
     }
     const entries: HandoverEntry[] = [

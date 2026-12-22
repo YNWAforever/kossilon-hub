@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
   revokeClientRequestLink: vi.fn(),
 }));
 vi.mock("./client-request-server", () => api);
+const toast = vi.hoisted(() => ({ success: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
 import { ClientRequestPanel } from "./client-request-panel";
 
 function renderPanel() {
@@ -92,9 +94,13 @@ describe("ClientRequestPanel", () => {
     expect(screen.getByText(/Chan Siu Ming/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "撤銷 Harbour Box Limited 的連結" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "撤銷 Paper Lantern Limited 的連結" }));
+    // The client may be holding the link, so one stray click must not end it.
+    expect(api.revokeClientRequestLink).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "確認撤銷連結" }));
     await waitFor(() =>
       expect(api.revokeClientRequestLink).toHaveBeenCalledWith({ data: { id: "request-open" } }),
     );
     expect(await screen.findByText("已撤銷")).toBeTruthy();
+    expect(toast.success).toHaveBeenCalledWith("已撤銷 Paper Lantern Limited 的連結。");
   });
 });

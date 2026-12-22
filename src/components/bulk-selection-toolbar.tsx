@@ -658,7 +658,7 @@ function BulkJobProgress({
   });
   const busy = resume.isPending || cancel.isPending || retry.isPending || reconcile.isPending;
   return (
-    <div className="space-y-2 border-t pt-3">
+    <div className="space-y-2">
       <label>
         已保存工作
         <Select
@@ -701,7 +701,7 @@ function BulkJobProgress({
             ； 範圍：{stateLabel(resourceLabels, first.resource ?? "未知")} · {first.total}筆
           </p>
           <p>
-            建立者：{first.createdBy ?? "未知"}；建立時間：
+            建立者：你；建立時間：
             {first.createdAt ? formatDateTime(first.createdAt) : "未知"}
           </p>
           <p>最後進度更新：{first.updatedAt ? formatDateTime(first.updatedAt) : "未知"}</p>
