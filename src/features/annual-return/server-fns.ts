@@ -1,5 +1,6 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { optionalSearch } from "@/lib/optional-search";
 import { assertStaffAccess } from "@/features/auth/authorization";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type {
@@ -47,7 +48,7 @@ const PAYMENT_STATUSES = [
 ] as const;
 
 const annualReturnStatusSchema = z.enum(ANNUAL_RETURN_STATUSES);
-const listAnnualReturnCasesSchema = z
+export const listAnnualReturnCasesSchema = z
   .object({
     activeOnly: z.boolean().optional(),
     ownerId: z.string().guid().optional(),
@@ -61,7 +62,7 @@ const listAnnualReturnCasesSchema = z
     includeFixtures: z.boolean().optional(),
     // Bounded so a caller cannot ask for the whole table in one request, and
     // trimmed so a whitespace-only search is the same as no search.
-    q: z.string().trim().min(1).max(120).optional(),
+    q: optionalSearch(120),
     cursor: z.string().max(512).optional(),
     limit: z.number().int().min(1).max(500).optional(),
   })
