@@ -430,7 +430,7 @@ describe("production client detail", () => {
     expect(screen.getByRole("link", { name: "開啟周年申報案件 2026" })).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "公司變更" }));
     expect(await screen.findByRole("link", { name: "開啟公司註冊案件 Acme intake" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "開啟公司變更案件 name_change" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "開啟公司變更案件 更改公司名稱" })).toBeTruthy();
   });
 
   it("keeps unsafe metadata visible with a reason and offers safe version-bound file actions", async () => {

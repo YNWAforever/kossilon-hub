@@ -73,9 +73,11 @@ const LABELS: Record<string, string> = {
   "payment-proof": "付款證明",
   register: "登記冊",
   "filing-confirmation": "遞交確認",
+  // A document or payment proof nobody has checked yet. Not a payment status:
+  // those are stored as "Payment pending" (features/annual-return/labels.ts).
+  pending: "待覆核",
   // Payment
   paid: "已付款",
-  pending: "待付款",
   partial: "部分付款",
   // Work and delivery
   none: "正常",

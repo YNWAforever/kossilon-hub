@@ -258,3 +258,50 @@ describe("Review2 finding6: client -> case -> exact client return", () => {
     expect(screen.queryByRole("link", { name: /開啟.*案件/ })).toBeNull();
   });
 });
+
+describe("client page work list wording", () => {
+  // The database values are English contracts ("Documents pending",
+  // "share_transfer"); staff read the page in 繁中.
+  const item = (over: Record<string, unknown>) => ({
+    id: cases[0].id,
+    kind: "annual_return",
+    title: "2026",
+    status: "Payment pending",
+    active: true,
+    dueDate: null,
+    paymentStatus: null,
+    amount: null,
+    ...over,
+  });
+
+  it("shows statuses, change types and payments in Chinese on every tab", async () => {
+    rpc.work.mockResolvedValue({
+      total: 3,
+      unfinished: 3,
+      nextCursor: null,
+      items: [
+        item({ kind: "corporate_change", title: "share_transfer", status: "Requested" }),
+        item({ id: cases[1].id, kind: "incorporation", title: "Acme New", status: "Intake" }),
+        item({ id: cases[2].id, paymentStatus: "Not invoiced", amount: 450000 }),
+      ],
+    });
+    await openClient();
+    await screen.findByText("Acme Company Limited");
+
+    const seen: string[] = [];
+    for (const tab of screen.getAllByRole("tab")) {
+      fireEvent.click(tab);
+      seen.push((await screen.findByRole("main")).textContent ?? "");
+    }
+    const page = seen.join("\n");
+
+    expect(page).toContain("案件狀態：已提出");
+    expect(page).toContain("股份轉讓");
+    expect(page).toContain("受理中");
+    expect(page).toContain("待付款");
+    expect(page).toContain("未發單");
+    expect(page).not.toMatch(
+      /Requested|Intake|Payment pending|Not invoiced|share_transfer|Share_transfer/,
+    );
+  });
+});

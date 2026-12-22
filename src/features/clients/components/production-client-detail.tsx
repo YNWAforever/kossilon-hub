@@ -52,6 +52,8 @@ import {
   CONTROL_BASIS_LABELS,
   OFFICER_TYPE_LABELS,
   PAYMENT_STATUS_LABELS,
+  companyWorkStatusLabel,
+  companyWorkTitle,
 } from "../labels";
 import { formatHKD } from "@/lib/format-money";
 import { InternalLink } from "@/components/internal-link";
@@ -274,7 +276,7 @@ function ClientDetail({
             ? `付款待跟進（${PAYMENT_STATUS_LABELS[nextWork.paymentStatus as ClientPaymentStatus] ?? nextWork.paymentStatus}）。`
             : nextWork.status === "Documents pending"
               ? "文件待收或待覆核，先查看案件需要補交或核對的文件。"
-              : `案件狀態：${nextWork.status}。`,
+              : `案件狀態：${companyWorkStatusLabel(nextWork)}。`,
         ...(nextWork.dueDate ? { dueLabel: `到期日 ${formatDate(nextWork.dueDate)}` } : {}),
         steps: [
           { label: "確認公司資料", state: "done" },
@@ -652,7 +654,7 @@ function ClientDetail({
                 <div>
                   <p className="font-medium">
                     {item.kind === "annual_return" ? "周年申報" : businessLabel(item.kind)} ·{" "}
-                    {item.title}
+                    {companyWorkTitle(item)}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {item.paymentStatus

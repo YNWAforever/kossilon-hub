@@ -1,3 +1,10 @@
+import { annualReturnStatusLabel, paymentStatusLabels } from "@/features/annual-return/labels";
+import {
+  CORPORATE_CHANGE_STATUS_LABELS,
+  CORPORATE_CHANGE_TYPE_LABELS,
+} from "@/features/corporate-changes/labels";
+import { INCORPORATION_STATUS_LABELS } from "@/features/incorporation/labels";
+import type { CompanyWorkItem } from "./company-work";
 import type {
   ClientPaymentStatus,
   CompanyStatus,
@@ -14,12 +21,22 @@ export const COMPANY_STATUS_LABELS: Record<CompanyStatus, string> = {
   inactive: "已停用",
 };
 
-export const PAYMENT_STATUS_LABELS: Record<ClientPaymentStatus, string> = {
-  "Not invoiced": "未開發票",
-  "Payment pending": "待付款",
-  "Payment received": "已付款",
-  Overdue: "逾期未付",
-};
+/** The same payment reads the same on the client page and on its case. */
+export const PAYMENT_STATUS_LABELS: Record<ClientPaymentStatus, string> = paymentStatusLabels;
+
+/** A work item's status, in the wording its own case page uses. Unknown values stay visible. */
+export function companyWorkStatusLabel(item: Pick<CompanyWorkItem, "kind" | "status">): string {
+  if (item.kind === "annual_return") return annualReturnStatusLabel(item.status);
+  const labels: Record<string, string> =
+    item.kind === "incorporation" ? INCORPORATION_STATUS_LABELS : CORPORATE_CHANGE_STATUS_LABELS;
+  return labels[item.status] ?? item.status;
+}
+
+/** A corporate change has no name of its own: its stored title is the change type. */
+export function companyWorkTitle(item: Pick<CompanyWorkItem, "kind" | "title">): string {
+  if (item.kind !== "corporate_change") return item.title;
+  return (CORPORATE_CHANGE_TYPE_LABELS as Record<string, string>)[item.title] ?? item.title;
+}
 
 export const OFFICER_TYPE_LABELS: Record<OfficerType, string> = {
   director: "董事",

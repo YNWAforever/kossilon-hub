@@ -7,6 +7,13 @@ describe("labelValue", () => {
     expect(labelValue("ready-to-file")).toBe("可遞交");
   });
 
+  // "pending" is only ever stored for something a person still has to check: a
+  // document, a payment proof. Payments use "Payment pending", which has its own
+  // label, so calling this 待付款 told staff an uploaded document was unpaid.
+  it("calls a pending review 待覆核, not 待付款", () => {
+    expect(labelValue("pending")).toBe("待覆核");
+  });
+
   it("title-cases a kebab-case value it has no label for", () => {
     expect(labelValue("available")).toBe("Available");
   });
