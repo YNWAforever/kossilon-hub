@@ -1,3 +1,5 @@
+import { isValidationFailure } from "@/lib/validation-failure";
+
 /**
  * Messages the case commands throw inside their transaction, before or instead
  * of writing. Seeing one of these means nothing was saved and the reason is
@@ -20,5 +22,6 @@ const REFUSALS = [
 ];
 
 export function isCaseCommandRefusal(error: unknown): boolean {
-  return error instanceof Error && REFUSALS.some((pattern) => pattern.test(error.message));
+  if (!(error instanceof Error)) return false;
+  return isValidationFailure(error) || REFUSALS.some((pattern) => pattern.test(error.message));
 }

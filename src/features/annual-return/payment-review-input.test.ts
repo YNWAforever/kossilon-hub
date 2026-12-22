@@ -22,3 +22,12 @@ it("accepts money received up to today in Hong Kong, not later", () => {
   expect(parse("2026-12-22")).toBe(true);
   expect(parse("2026-12-23")).toBe(false);
 });
+
+it.each(["-5", "0", "1,000", "abc"])("explains why %s is not an amount", (amount) => {
+  const result = recordPaymentEvidenceSchema.safeParse({
+    ...input,
+    amount,
+    receivedOn: "2026-12-22",
+  });
+  expect(result.error?.issues[0].message).toMatch(/請輸入大於 0 的金額/);
+});

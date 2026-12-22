@@ -22,6 +22,10 @@ describe("case command refusals", () => {
       expect(isCaseCommandRefusal(new Error(message))).toBe(false);
     },
   );
+  it("counts refused input", () => {
+    const issues = [{ code: "custom", path: ["receivedOn"], message: "日期不能遲於今日。" }];
+    expect(isCaseCommandRefusal(new Error(JSON.stringify(issues)))).toBe(true);
+  });
   it("treats a non-error as unknown", () => {
     expect(isCaseCommandRefusal(undefined)).toBe(false);
   });

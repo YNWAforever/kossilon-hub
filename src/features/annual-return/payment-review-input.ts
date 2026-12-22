@@ -8,6 +8,7 @@ export const PAYMENT_RETURN_REASONS = [
   "wrong_account",
   "other",
 ] as const;
+const INVALID_AMOUNT = "請輸入大於 0 的金額，最多兩位小數，例如 1200.50。";
 const source = {
   caseId: z.string().guid(),
   paymentId: z.string().guid(),
@@ -27,8 +28,8 @@ export const recordPaymentEvidenceSchema = z
     ...source,
     amount: z
       .string()
-      .regex(/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/)
-      .refine((v) => Number(v) > 0, "Amount must be positive"),
+      .regex(/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/, INVALID_AMOUNT)
+      .refine((v) => Number(v) > 0, INVALID_AMOUNT),
     receivedOn: date.pipe(pastOrTodaySchema),
     reference: z.string().trim().min(1).max(200).optional(),
   })

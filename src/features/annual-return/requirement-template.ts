@@ -1,3 +1,4 @@
+import { checklistItemText } from "@/lib/checklist-item-label";
 import { addCalendarMonths } from "@/lib/date-math";
 
 /**
@@ -36,6 +37,13 @@ export const ANNUAL_RETURN_TEMPLATE_VERSION = "annual-return-2026-09";
 
 /** Written by migration 0026's backfill, from free-text checklist item labels. */
 export const LEGACY_TEMPLATE_VERSION = "legacy";
+
+/**
+ * A required checklist row the approved set does not name, such as "Register of
+ * members". The firm asked for it, so the company owes it; the rule set above
+ * has nothing to say about it.
+ */
+export const CHECKLIST_TEMPLATE_VERSION = "checklist";
 
 export type PartyType =
   | "director"
@@ -90,6 +98,13 @@ export const ANNUAL_RETURN_REQUIREMENTS: readonly RequirementDefinition[] = [
     ageLimitMonths: 3,
   },
 ];
+
+/** What a person reads for a requirement. Legacy and checklist rows use the label as key. */
+export function requirementName(key: string): string {
+  return (
+    ANNUAL_RETURN_REQUIREMENTS.find((entry) => entry.key === key)?.label ?? checklistItemText(key)
+  );
+}
 
 export type CaseParty = {
   id: string;

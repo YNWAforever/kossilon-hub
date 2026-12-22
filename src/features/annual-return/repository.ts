@@ -9,7 +9,9 @@ import { lockStaffLifecycleShared } from "@/features/auth/staff-lifecycle";
 import { assertCaseAssignmentVersion } from "./assignment-version";
 import { assertCaseAssignmentTarget } from "./assignment-target";
 import {
+  ANNUAL_RETURN_REQUIREMENTS,
   buildRequirementInstances,
+  CHECKLIST_TEMPLATE_VERSION,
   checklistLookupFor,
   type PartyType,
   type RequirementInstanceDraft,
@@ -2232,13 +2234,16 @@ export function createAnnualReturnRepository(
    * `on conflict do nothing` against requirement_evidence_links_uidx, so a
    * second review of the same item is a no-op rather than a duplicate.
    */
-  async function linkRequirementEvidence(input: {
-    caseId: string;
-    checklistItemId: string;
-    documentId: string;
-    linkedBy: string;
-  }): Promise<{ linked: number }> {
-    const rows = await sql<{ id: string }[]>`
+  async function linkRequirementEvidence(
+    input: {
+      caseId: string;
+      checklistItemId: string;
+      documentId: string;
+      linkedBy: string;
+    },
+    query: SqlClient | postgres.TransactionSql = sql,
+  ): Promise<{ linked: number }> {
+    const rows = await query<{ id: string }[]>`
       insert into requirement_evidence_links (
         requirement_instance_id, document_id, linked_by, note
       )
@@ -2326,6 +2331,18 @@ export function createAnnualReturnRepository(
 
       if (updatedRows.length !== 1) {
         throw new Error("Checklist item not found for annual return case.");
+      }
+
+      if (hasVerifiedEvidence && documentId) {
+        await linkRequirementEvidence(
+          {
+            caseId: input.caseId,
+            checklistItemId: input.itemId,
+            documentId,
+            linkedBy: input.actorId,
+          },
+          tx,
+        );
       }
 
       if (eventChanged) {
@@ -3159,6 +3176,113 @@ export function createAnnualReturnRepository(
     return { created };
   }
 
+  /**
+   * One requirement for everything this case must show evidence of.
+   *
+   * The approved set names five documents. Every other required checklist row is
+   * owed by the company, exactly as migration 0026 treated the rows it found: a
+   * required row without a requirement could never be prepared for filing.
+   *
+   * An item verified before its requirement existed keeps its evidence, but only
+   * for the company. Whose identity a file proves is a judgement nobody made.
+   */
+  async function ensureCaseRequirements(
+    tx: postgres.TransactionSql,
+    caseId: string,
+  ): Promise<number> {
+    const [case_] = await tx<{ made_up_date: string }[]>`
+      select made_up_date::text as made_up_date from annual_return_cases
+      where id = ${caseId} and locked_at is null and completed_at is null
+        and current_status not in ('Filed', 'Completed')
+    `;
+    if (!case_) return 0;
+    const parties = await tx<
+      {
+        id: string;
+        party_type: PartyType;
+        display_name: string;
+        active: boolean;
+        confirmed: boolean;
+      }[]
+    >`
+      select id, party_type, display_name, active,
+        confirmed_by is not null and confirmed_at is not null as confirmed
+      from case_parties where case_id = ${caseId}
+    `;
+    if (!parties.some((party) => party.active && party.confirmed)) return 0;
+
+    const items = await tx<{ id: string; item_label: string }[]>`
+      select id, item_label from annual_return_checklist_items where case_id = ${caseId}
+      order by id
+    `;
+    const lookup = checklistLookupFor(
+      items.map((row) => ({ id: row.id, itemLabel: row.item_label })),
+    );
+    const { drafts } = buildRequirementInstances({
+      parties: parties.map((row) => ({
+        id: row.id,
+        partyType: row.party_type,
+        displayName: row.display_name,
+        confirmed: row.confirmed,
+        active: row.active,
+      })),
+      checklistItemIdFor: lookup.checklistItemIdFor,
+      // The made-up date is the case's own stated anchor for evidence age.
+      // Never today: the schema forbids that, because it would silently re-age
+      // every document each time it was read.
+      referenceDate: case_.made_up_date,
+    });
+
+    let created = 0;
+    for (const draft of drafts) {
+      const inserted = await tx`
+        insert into case_requirement_instances (
+          case_id, checklist_item_id, party_id, requirement_key, template_version, reference_date
+        ) values (
+          ${caseId}, ${draft.checklistItemId}, ${draft.partyId}, ${draft.requirementKey},
+          ${draft.templateVersion}, ${draft.referenceDate}
+        )
+        on conflict do nothing
+        returning id
+      `;
+      created += inserted.length;
+    }
+
+    // A named requirement with no confirmed person to owe it stays missing.
+    const named = ANNUAL_RETURN_REQUIREMENTS.map((entry) =>
+      lookup.checklistItemIdFor(entry.key),
+    ).filter((id): id is string => id !== null);
+    const others = await tx`
+      insert into case_requirement_instances (
+        case_id, checklist_item_id, requirement_key, template_version
+      )
+      select i.case_id, i.id, i.item_label, ${CHECKLIST_TEMPLATE_VERSION}
+      from annual_return_checklist_items i
+      where i.case_id = ${caseId} and i.required and i.id <> all(${named}::uuid[])
+        and not exists (
+          select 1 from case_requirement_instances r where r.checklist_item_id = i.id
+        )
+      on conflict do nothing
+      returning id
+    `;
+    created += others.length;
+
+    await tx`
+      insert into requirement_evidence_links (requirement_instance_id, document_id, linked_by, note)
+      select r.id, d.id, d.verified_by, 'Checklist item was verified before this requirement existed.'
+      from case_requirement_instances r
+      join annual_return_checklist_items i on i.id = r.checklist_item_id
+      join documents d on d.id = i.document_id and d.case_id = i.case_id
+      where r.case_id = ${caseId} and r.party_id is null
+        and i.status = 'Verified' and d.verification_status = 'verified'
+        and not exists (
+          select 1 from requirement_evidence_links l where l.requirement_instance_id = r.id
+        )
+      on conflict do nothing
+    `;
+    return created;
+  }
+
   async function syncCasePartiesFromOfficers(caseId: string): Promise<{ created: number }> {
     // This write is also reached from a GET. Admission must follow the actual
     // effect, rather than relying on the request method to identify mutations.
@@ -3178,6 +3302,8 @@ export function createAnnualReturnRepository(
       on conflict do nothing
       returning id
     `;
+    // Cases whose parties were confirmed before the whole checklist was covered.
+    await withTransaction(sql, (tx) => ensureCaseRequirements(tx, caseId));
     return { created: rows.length };
   }
 
@@ -3231,63 +3357,7 @@ export function createAnnualReturnRepository(
       `;
       if (confirmedRows.length === 0) return { confirmed: false, requirementsCreated: 0 };
 
-      const partyRows = await tx<
-        { id: string; party_type: PartyType; display_name: string; active: boolean }[]
-      >`
-        select id, party_type, display_name, active from case_parties where case_id = ${input.caseId}
-      `;
-      const confirmedIds = new Set(
-        (
-          await tx<{ id: string }[]>`
-            select id from case_parties
-            where case_id = ${input.caseId} and confirmed_by is not null
-          `
-        ).map((row) => row.id),
-      );
-
-      const checklistRows = await tx<{ id: string; item_label: string }[]>`
-        select id, item_label from annual_return_checklist_items where case_id = ${input.caseId}
-      `;
-      const caseRows = await tx<{ made_up_date: string | Date }[]>`
-        select made_up_date from annual_return_cases where id = ${input.caseId}
-      `;
-
-      const lookup = checklistLookupFor(
-        checklistRows.map((row) => ({ id: row.id, itemLabel: row.item_label })),
-      );
-
-      const { drafts } = buildRequirementInstances({
-        parties: partyRows.map((row) => ({
-          id: row.id,
-          partyType: row.party_type,
-          displayName: row.display_name,
-          confirmed: confirmedIds.has(row.id),
-          active: row.active,
-        })),
-        checklistItemIdFor: lookup.checklistItemIdFor,
-        // The made-up date is the case's own stated anchor for evidence age.
-        // Never today: the schema forbids that, because it would silently re-age
-        // every document each time it was read.
-        referenceDate: caseRows[0]
-          ? new Date(caseRows[0].made_up_date).toISOString().slice(0, 10)
-          : null,
-      });
-
-      let requirementsCreated = 0;
-      for (const draft of drafts) {
-        const inserted = await tx<{ id: string }[]>`
-          insert into case_requirement_instances (
-            case_id, checklist_item_id, party_id, requirement_key, template_version, reference_date
-          ) values (
-            ${input.caseId}, ${draft.checklistItemId}, ${draft.partyId}, ${draft.requirementKey},
-            ${draft.templateVersion}, ${draft.referenceDate}
-          )
-          on conflict do nothing
-          returning id
-        `;
-        if (inserted.length === 1) requirementsCreated += 1;
-      }
-
+      const requirementsCreated = await ensureCaseRequirements(tx, input.caseId);
       return { confirmed: true, requirementsCreated };
     });
   }
@@ -3365,7 +3435,7 @@ export function createAnnualReturnRepository(
     listReminderDeliveryEvents,
     recordReminder,
     updateChecklistItem,
-    linkRequirementEvidence,
+    linkRequirementEvidence: (input) => linkRequirementEvidence(input),
     updatePayment,
     updateFilingProof,
     close,

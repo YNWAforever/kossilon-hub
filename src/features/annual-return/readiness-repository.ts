@@ -4,7 +4,11 @@ import { createHash } from "node:crypto";
 import type { SqlClient } from "@/server/db/client";
 import type { DocumentStatus, ScanVerdictSource } from "@/features/documents/types";
 import type { Finding, FindingCitation } from "@/features/documents/findings";
-import { buildRequirementInstances, checklistLookupFor } from "./requirement-template";
+import {
+  buildRequirementInstances,
+  checklistLookupFor,
+  LEGACY_TEMPLATE_VERSION,
+} from "./requirement-template";
 import { computeReadiness, type ReadinessDocument, type ReadinessRequirement } from "./readiness";
 import type { AnnualReturnCase, AnnualReturnChecklistItem, AnnualReturnPayment } from "./types";
 import type { RequirementApplicability } from "./requirements";
@@ -310,7 +314,9 @@ export async function attachCaseReadiness(
           (r) =>
             r.checklist_item_id === draft.checklistItemId &&
             r.party_id === draft.partyId &&
-            r.requirement_key === draft.requirementKey,
+            // Migration 0026 named its rows by checklist label, not by key.
+            (r.requirement_key === draft.requirementKey ||
+              r.template_version === LEGACY_TEMPLATE_VERSION),
         ),
       );
     const documents: ReadinessDocument[] = payload.documents.map((d) => ({

@@ -3222,6 +3222,136 @@ describe.skipIf(!databaseUrl)("createCase", () => {
     INTEGRATION_TEST_TIMEOUT_MS,
   );
 
+  // The app's own checklist: only "Signed NAR1 form" is a named requirement. The
+  // other rows had no instance, and a required row without one can never be
+  // prepared for filing.
+  describe("requirements for the rest of the checklist", () => {
+    async function standardCase(sequence: number, checklistVerified = false) {
+      const fixture = await createMutableAnnualReturnFixture({
+        sequence,
+        ...(checklistVerified ? { checklistStatus: "Verified", checklistDocument: true } : {}),
+      });
+      const sql = sqlForTests();
+      await sql`
+        insert into officers (company_id, officer_type, name, appointment_date)
+        values (${fixture.companyId}, 'director', '陳大文', '2021-07-01')
+      `;
+      await sql`
+        insert into annual_return_checklist_items (case_id, item_label, required, status, due_date)
+        values
+          (${fixture.caseId}, 'Register of directors', true, 'Missing', '2026-08-01'),
+          (${fixture.caseId}, '身分證明文件', true, 'Missing', '2026-08-01'),
+          (${fixture.caseId}, 'Optional cover letter', false, 'Missing', '2026-08-01')
+      `;
+      const repository = repositoryFor("2026-07-13");
+      await repository.syncCasePartiesFromOfficers(fixture.caseId);
+      const [party] = await repository.listCaseParties(fixture.caseId);
+      const requirements = () => sql<{ key: string; person: boolean; linked: number }[]>`
+        select r.requirement_key key, r.party_id is not null person,
+          (select count(*)::int from requirement_evidence_links l
+           where l.requirement_instance_id = r.id) linked
+        from case_requirement_instances r where r.case_id = ${fixture.caseId}
+        order by r.requirement_key
+      `;
+      const confirm = () =>
+        repository.confirmCaseParty({
+          caseId: fixture.caseId,
+          partyId: party.id,
+          confirmedByUserId: USER_AMY_ID,
+        });
+      return { fixture, sql, repository, confirm, requirements };
+    }
+
+    it(
+      "gives every required checklist item a requirement when a party is confirmed",
+      async () => {
+        const { confirm, requirements, repository, fixture } = await standardCase(47);
+        await confirm();
+        expect((await requirements()).map(({ key, person }) => [key, person])).toEqual(
+          expect.arrayContaining([
+            ["nar1", false],
+            ["Register of directors", false],
+            ["identity", true],
+          ]),
+        );
+        expect(await requirements()).toHaveLength(3);
+        const blockers = (await repository.getCase(fixture.caseId))?.readiness?.blockers ?? [];
+        expect(blockers.map((blocker) => blocker.code)).not.toContain("requirements_unknown");
+        expect(blockers.map((blocker) => blocker.code)).not.toContain(
+          "party_applicability_unknown",
+        );
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      "keeps the evidence of an item verified before the party was confirmed",
+      async () => {
+        const { confirm, requirements } = await standardCase(48, true);
+        await confirm();
+        const rows = await requirements();
+        expect(rows.find((row) => row.key === "nar1")?.linked).toBe(1);
+        expect(rows.find((row) => row.key === "identity")?.linked).toBe(0);
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      "completes a case whose parties were confirmed before this existed",
+      async () => {
+        const { confirm, requirements, repository, sql, fixture } = await standardCase(49);
+        await confirm();
+        await sql`
+          delete from case_requirement_instances
+          where case_id = ${fixture.caseId} and requirement_key = 'Register of directors'
+        `;
+        await repository.syncCasePartiesFromOfficers(fixture.caseId);
+        expect(await requirements()).toHaveLength(3);
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      "accepts the requirement an older case already has for the same item",
+      async () => {
+        const { confirm, repository, sql, fixture } = await standardCase(50);
+        await sql`
+          insert into case_requirement_instances
+            (case_id, checklist_item_id, requirement_key, template_version)
+          values (${fixture.caseId}, ${fixture.checklistItemId}, 'Signed NAR1 form', 'legacy')
+        `;
+        await confirm();
+        const case_ = await repository.getCase(fixture.caseId);
+        expect(case_?.readiness?.blockers.map((blocker) => blocker.code)).not.toContain(
+          "party_applicability_unknown",
+        );
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      "links the document when the item is verified from the case page",
+      async () => {
+        const { confirm, requirements, repository, fixture } = await standardCase(51, true);
+        await confirm();
+        const sql = sqlForTests();
+        await sql`
+          delete from requirement_evidence_links l using case_requirement_instances r
+          where r.id = l.requirement_instance_id and r.case_id = ${fixture.caseId}
+        `;
+        await repository.updateChecklistItem({
+          caseId: fixture.caseId,
+          itemId: fixture.checklistItemId,
+          status: "Verified",
+          documentId: fixture.evidenceDocumentId,
+          actorId: USER_AMY_ID,
+        });
+        expect((await requirements()).find((row) => row.key === "nar1")?.linked).toBe(1);
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+  });
+
   // First-writer-wins, and scoped to the case in the UPDATE so a party id from
   // another case cannot be confirmed by pairing it with a visible one.
   it(

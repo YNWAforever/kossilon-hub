@@ -1,6 +1,10 @@
 import type postgres from "postgres";
 import type { SqlClient } from "@/server/db/client";
-import { ANNUAL_RETURN_REQUIREMENTS, REQUIREMENT_MARKERS } from "./requirement-template";
+import {
+  ANNUAL_RETURN_REQUIREMENTS,
+  LEGACY_TEMPLATE_VERSION,
+  REQUIREMENT_MARKERS,
+} from "./requirement-template";
 import { creditedPaymentEvidenceSql } from "./payment-evidence-state";
 type Query = SqlClient | postgres.TransactionSql;
 
@@ -58,9 +62,9 @@ export function readyForApprovalSql(sql: Query) {
           join lateral (select min(m->>'key') key from jsonb_array_elements(${sql.json(REQUIREMENT_MARKERS as unknown as postgres.JSONValue)}::jsonb)m
             where exists(select 1 from jsonb_array_elements_text(m->'markers') marker where strpos(lower(ci3.item_label),marker)>0) having count(*)=1) k on k.key=matched.key)
         order by ci2.id limit 1)
-        and ((rule->'types'='null'::jsonb and not exists(select 1 from case_requirement_instances r where r.case_id=arc.id and r.checklist_item_id=ci.id and r.party_id is null and r.requirement_key=matched.key))
+        and ((rule->'types'='null'::jsonb and not exists(select 1 from case_requirement_instances r where r.case_id=arc.id and r.checklist_item_id=ci.id and r.party_id is null and (r.requirement_key=matched.key or r.template_version=${LEGACY_TEMPLATE_VERSION})))
           or (rule->'types'<>'null'::jsonb and exists(select 1 from case_parties p where p.case_id=arc.id and p.active and p.confirmed_by is not null and p.confirmed_at is not null and rule->'types' ? p.party_type
-            and not exists(select 1 from case_requirement_instances r where r.case_id=arc.id and r.checklist_item_id=ci.id and r.party_id=p.id and r.requirement_key=matched.key))))
+            and not exists(select 1 from case_requirement_instances r where r.case_id=arc.id and r.checklist_item_id=ci.id and r.party_id=p.id and (r.requirement_key=matched.key or r.template_version=${LEGACY_TEMPLATE_VERSION})))))
     )
     and not exists(select 1 from annual_return_checklist_items ci where ci.case_id=arc.id and ci.required
       and not ((exists(select 1 from case_requirement_instances r where r.checklist_item_id=ci.id and r.case_id=arc.id)
@@ -76,7 +80,8 @@ export function readyForApprovalSql(sql: Query) {
       and exists(select 1 from documents proof where proof.id=p.payment_proof_document_id and proof.file_type='payment')
       and exists(${usableDocument(sql, sql`p.payment_proof_document_id`)}))
     and not exists(select 1 from case_requirement_instances r where r.case_id=arc.id and (
-      (r.applicability<>'required' and (r.authorized_by is null or r.updated_at is null or nullif(btrim(r.applicability_reason),'') is null))
+      (r.applicability<>'required' and (r.authorized_by is not null or exists(select 1 from annual_return_checklist_items oi where oi.id=r.checklist_item_id and oi.required))
+        and (r.authorized_by is null or r.updated_at is null or nullif(btrim(r.applicability_reason),'') is null))
       or (r.applicability='required' and (${chosenVersion(sql)}) is null)
       or exists(select 1 from document_findings f where f.resolved_by is null and f.outcome='issue' and f.severity='critical'
         and (f.requirement_instance_id=r.id or f.document_version_id=(${chosenVersion(sql)})))

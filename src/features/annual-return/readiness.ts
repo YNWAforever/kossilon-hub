@@ -9,7 +9,8 @@ import {
   type FindingState,
   type ManifestCandidateEntry,
 } from "./package-manifest";
-import type { RequirementInstanceState } from "./requirements";
+import { requirementName } from "./requirement-template";
+import { describeRequirement, type RequirementInstanceState } from "./requirements";
 import type { AnnualReturnCase } from "./types";
 
 export type ReadinessStage = "prepare" | "approval" | "transmit";
@@ -145,7 +146,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
       add(
         "requirements_unknown",
         "prepare",
-        `${checklistItemText(item.itemLabel)} 未有適用需求實例。`,
+        `${checklistItemText(item.itemLabel)} 尚未建立文件要求，請到「文件與核對」確認申報相關人士。`,
       );
   }
   if (
@@ -172,7 +173,18 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
         `/payments?caseId=${case_.id}`,
       );
   }
-  const candidates: ManifestCandidateEntry[] = input.requirements.map((requirement) => {
+  // Migration 0026 marked optional rows "not applicable" with nobody named as
+  // deciding it. An optional item owes nothing, so it needs no decision either.
+  const optionalItems = new Set(
+    case_.checklist.filter((item) => !item.required).map((item) => item.id),
+  );
+  const owed = input.requirements.filter(
+    ({ instance, authorizedBy }) =>
+      instance.applicability === "required" ||
+      Boolean(authorizedBy) ||
+      !optionalItems.has(instance.checklistItemId),
+  );
+  const candidates: ManifestCandidateEntry[] = owed.map((requirement) => {
     const instance = requirement.instance;
     const waived = instance.applicability !== "required";
     if (
@@ -184,7 +196,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
       add(
         "applicability_not_authorized",
         "prepare",
-        `${instance.requirementKey} 不適用／豁免欠批准及原因。`,
+        `${requirementName(instance.requirementKey)} 不適用／豁免欠批准及原因。`,
       );
     const document = requirement.documentIds
       .map((id) => documents.get(id))
@@ -196,7 +208,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
       add(
         received ? "internal_review_pending" : "required_evidence_unverified",
         "prepare",
-        `${instance.requirementKey}${instance.partyName ? `（${instance.partyName}）` : ""}${received ? " 已收，等內部覆核。" : " 欠當前安全及人手覆核版本。"}`,
+        `${describeRequirement(instance)}${received ? " 已收，等內部覆核。" : " 欠當前安全及人手覆核版本。"}`,
         `/documents?caseId=${case_.id}`,
       );
     }
