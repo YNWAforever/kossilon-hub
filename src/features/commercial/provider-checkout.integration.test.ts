@@ -826,6 +826,61 @@ describe.skipIf(!database)("H4B1 offline provider checkout with PostgreSQL", () 
     });
   });
 
+  it("takes a second checkout payment for the part a refund reopened, and keeps the first", async () => {
+    await withFixture(async (fixture) => {
+      const { sessionId, send, dispute, summary } = await settledCheckout(fixture);
+      await send("charge.refunded", {
+        id: "ch_reopen_0001",
+        object: "charge",
+        payment_intent: providerPaymentId,
+        amount_refunded: 20000,
+        currency: "hkd",
+      });
+      const second = {
+        id: "cs_test_integration_00000002",
+        amount_total: 20000,
+        url: "https://checkout.stripe.com/c/pay/cs_test_integration_00000002",
+      };
+      const repo = repository(
+        fixture,
+        fakeStripeFetch(fixture, {
+          post: (id) => Response.json(stripeSessionResponse(fixture, id, second)),
+        }),
+      );
+      const start = () => ({ ...startCommand(fixture), expectedCents: 20000 });
+      const replacement = await repo.checkout(fixture.admin, start());
+      expect(replacement.id).not.toBe(sessionId);
+      await expect(repo.checkout(fixture.admin, start())).rejects.toThrow(/already open/);
+      expect(
+        await send(
+          "checkout.session.completed",
+          paidCheckoutObject(fixture, replacement.id!, {
+            id: second.id,
+            amount_total: 20000,
+            payment_intent: "pi_test_integration_00000002",
+          }),
+        ),
+      ).toBe(201);
+      expect(await summary()).toMatchObject({
+        providerTestCents: 70000,
+        reversedCents: 20000,
+        outstandingCents: 0,
+        status: "paid",
+      });
+      await expect(repo.checkout(fixture.admin, start())).rejects.toThrow(/balance unavailable/);
+      const sessions = (await repo.status(fixture.admin)).checkout!.sessions;
+      expect(sessions.map((row) => [row.id, row.status, row.reversedCents])).toEqual(
+        expect.arrayContaining([
+          [sessionId, "settled", 20000],
+          [replacement.id, "settled", 0],
+        ]),
+      );
+      // A later dispute still belongs to the first payment only.
+      expect(await dispute("created", { amount: 30000 })).toBe(202);
+      expect(await summary()).toMatchObject({ reversedCents: 50000, outstandingCents: 30000 });
+    });
+  });
+
   it("keeps the ledger working before migration 0102 and leaves a win for Stripe to resend", async () => {
     await withFixture(async (fixture) => {
       const { dispute, sessionId } = await settledCheckout(fixture);
