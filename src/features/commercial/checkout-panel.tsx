@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import type { Mutator } from "./commercial-control-panel";
+import type { MockEvent } from "./mock-checkout";
 import type { CommercialInvoiceView, CommercialStatus } from "./repository";
 import { changeCommercialCheckout } from "./server-fns";
 
@@ -12,6 +13,8 @@ type Props = {
 type Attempt = Props["checkout"]["sessions"][number];
 type Receipt = Props["checkout"]["receipts"][number];
 type Exception = Props["checkout"]["exceptions"][number];
+/** What the simulator can produce. A won dispute only ever comes from Stripe. */
+type SimulatedKind = MockEvent["kind"];
 const mockLabels: Record<Attempt["status"], string> = {
   creating: "正在建立付款",
   open: "待模擬付款",
@@ -33,6 +36,7 @@ const kinds: Record<Receipt["kind"], string> = {
   "payment.failed": "付款失敗",
   "refund.succeeded": "退款",
   chargeback: "拒付",
+  "chargeback.won": "拒付爭議勝訴",
 };
 const results: Record<Receipt["disposition"], string> = {
   settled: "模擬入賬",
@@ -54,6 +58,7 @@ const reasons: Record<Exception["reason"], string> = {
   failed: "付款失敗",
   refund: "退款待核對",
   chargeback: "拒付待核對",
+  chargeback_won: "拒付爭議勝訴，款項已恢復，請核對",
   conflict: "同一事件編號的內容不符",
 };
 const date = new Intl.DateTimeFormat("zh-HK", {
@@ -115,11 +120,11 @@ export function InvoiceCheckout({
     );
     if (result?.redirectUrl) window.location.assign(result.redirectUrl);
   }
-  function simulate(session: Attempt, kind: Receipt["kind"]) {
+  function simulate(session: Attempt, kind: SimulatedKind) {
     const data = { action: "simulate" as const, sessionId: session.id, kind };
     return mutate(() => changeCommercialCheckout({ data }), "模擬付款已入賬，沒有實際扣款。");
   }
-  const actions: Receipt["kind"][] = open
+  const actions: SimulatedKind[] = open
     ? ["payment.succeeded", "payment.failed"]
     : ["refund.succeeded", "chargeback"];
   const showStripeStart = stripeMode && checkout.enabled && payable > 0 && !active;

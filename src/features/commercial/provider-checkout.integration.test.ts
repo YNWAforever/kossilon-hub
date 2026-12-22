@@ -2,6 +2,12 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createSqlClient } from "@/server/db/client";
 import type { AuthenticatedActor } from "@/features/auth/types";
+import {
+  readCheckout,
+  readInvoiceLedger,
+  recordVerifiedStripeEvent,
+  type StripeFinancialEvent,
+} from "./checkout-repository";
 import { createCommercialRepository, handleStripeCheckoutWebhook } from "./repository";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -646,6 +652,245 @@ describe.skipIf(!database)("H4B1 offline provider checkout with PostgreSQL", () 
         select status from commercial_checkout_sessions where id=${sessionId}
       `;
       expect(session.status).toBe("settled");
+    });
+  });
+
+  /** A settled 500.00 checkout, plus shorthand for signed charge and dispute events. */
+  async function settledCheckout(fixture: Fixture) {
+    const fetchImpl = fakeStripeFetch(fixture);
+    const repo = repository(fixture, fetchImpl);
+    const sessionId = (await repo.checkout(fixture.admin, startCommand(fixture))).id!;
+    const options = {
+      sql: database!,
+      env: fixture.stripeEnv,
+      stripe: { fetch: fetchImpl, apiBase: "https://api.stripe.test/v1", now: () => now },
+      now: () => now,
+    };
+    let sequence = 0;
+    const send = async (
+      type: string,
+      object: Record<string, unknown>,
+      id = `evt_dispute_outcome_${String(++sequence).padStart(3, "0")}`,
+    ) => (await handleStripeCheckoutWebhook(signedEvent(type, object, { id }), options)).status;
+    expect(await send("checkout.session.completed", paidCheckoutObject(fixture, sessionId))).toBe(
+      201,
+    );
+    const dispute = (
+      type: "created" | "closed",
+      overrides: Record<string, unknown> = {},
+      id?: string,
+    ) =>
+      send(
+        `charge.dispute.${type}`,
+        {
+          id: "dp_outcome_0001",
+          object: "dispute",
+          payment_intent: providerPaymentId,
+          amount: 50000,
+          currency: "hkd",
+          status: type === "closed" ? "won" : "needs_response",
+          ...overrides,
+        },
+        id,
+      );
+    const summary = async () => (await repo.status(fixture.admin)).invoices[0].summary;
+    const reversals = () => database!<
+      { kind: string; provider_reference: string; reversed_cents: string; restored: boolean }[]
+    >`select kind,provider_reference,reversed_cents::text,restored_at is not null as restored
+      from commercial_checkout_reversals where workspace_id=${fixture.workspaceId}
+      order by kind,provider_reference`;
+    return { repo, sessionId, send, dispute, summary, reversals };
+  }
+
+  it("restores the invoice balance when a dispute is won, and only for that dispute", async () => {
+    await withFixture(async (fixture) => {
+      const { repo, sessionId, send, dispute, summary, reversals } = await settledCheckout(fixture);
+      expect(
+        await send("charge.refunded", {
+          id: "ch_outcome_0001",
+          object: "charge",
+          payment_intent: providerPaymentId,
+          amount_refunded: 10000,
+          currency: "hkd",
+        }),
+      ).toBe(202);
+      expect(await dispute("created", { amount: 30000 })).toBe(202);
+      expect(await dispute("created", { id: "dp_outcome_0002", amount: 5000 })).toBe(202);
+      expect(await summary()).toMatchObject({ reversedCents: 45000, outstandingCents: 45000 });
+
+      expect(await dispute("closed", { amount: 30000 }, "evt_dispute_won_01")).toBe(202);
+      const restored = await summary();
+      expect(restored).toMatchObject({
+        reversedCents: 15000,
+        outstandingCents: 15000,
+        status: "partially_refunded",
+      });
+      expect([...(await reversals())]).toEqual([
+        {
+          kind: "chargeback",
+          provider_reference: "dp_outcome_0001",
+          reversed_cents: "30000",
+          restored: true,
+        },
+        {
+          kind: "chargeback",
+          provider_reference: "dp_outcome_0002",
+          reversed_cents: "5000",
+          restored: false,
+        },
+        {
+          kind: "refund",
+          provider_reference: "ch_outcome_0001",
+          reversed_cents: "10000",
+          restored: false,
+        },
+      ]);
+
+      // The same event again, and the same outcome under a new event id.
+      expect(await dispute("closed", { amount: 30000 }, "evt_dispute_won_01")).toBe(200);
+      expect(await dispute("closed", { amount: 30000 }, "evt_dispute_won_02")).toBe(202);
+      expect(await summary()).toEqual(restored);
+
+      const state = await repo.status(fixture.admin);
+      const session = state.checkout!.sessions.find((row) => row.id === sessionId);
+      expect(session).toMatchObject({ status: "settled", reversedCents: 15000 });
+      expect(state.checkout!.receipts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            eventId: "evt_dispute_won_01",
+            kind: "chargeback.won",
+            disposition: "review",
+            sessionId,
+          }),
+        ]),
+      );
+      expect(state.checkout!.exceptions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ eventId: "evt_dispute_won_01", reason: "chargeback_won" }),
+        ]),
+      );
+    });
+  });
+
+  it("keeps a won dispute restored when its opening event arrives afterwards", async () => {
+    await withFixture(async (fixture) => {
+      const { dispute, summary, reversals } = await settledCheckout(fixture);
+      expect(await dispute("closed")).toBe(202);
+      expect(await summary()).toMatchObject({
+        reversedCents: 0,
+        outstandingCents: 0,
+        status: "paid",
+      });
+      const [first] = await database!`
+        select restored_at from commercial_checkout_reversals where workspace_id=${fixture.workspaceId}`;
+      expect(first.restored_at).toBeInstanceOf(Date);
+
+      expect(await dispute("created")).toBe(202);
+      expect(await summary()).toMatchObject({ reversedCents: 0, outstandingCents: 0 });
+      expect([...(await reversals())]).toEqual([
+        {
+          kind: "chargeback",
+          provider_reference: "dp_outcome_0001",
+          reversed_cents: "50000",
+          restored: true,
+        },
+      ]);
+    });
+  });
+
+  it("restores nothing for a lost dispute or one that does not match the payment", async () => {
+    await withFixture(async (fixture) => {
+      const { dispute, summary, reversals } = await settledCheckout(fixture);
+      expect(await dispute("created")).toBe(202);
+      for (const status of ["lost", "warning_closed"])
+        expect(await dispute("closed", { status })).toBe(200);
+      expect(await dispute("closed", { payment_intent: "pi_test_unknown_0001" })).toBe(202);
+      expect(await dispute("closed", { currency: "usd" })).toBe(202);
+      expect(await dispute("closed", { amount: 50001 })).toBe(202);
+      expect(
+        await dispute("closed", { metadata: { kossilon_provider_account: "acct_someone_else_1" } }),
+      ).toBe(202);
+
+      expect(await summary()).toMatchObject({ reversedCents: 50000, outstandingCents: 50000 });
+      expect((await reversals()).map((row) => row.restored)).toEqual([false]);
+      const reasons = await database!<{ reason: string }[]>`
+        select e.reason from commercial_checkout_exceptions e
+        join commercial_checkout_receipts r on r.id=e.receipt_id and r.workspace_id=e.workspace_id
+        where e.workspace_id=${fixture.workspaceId} and r.event_kind='chargeback.won' order by 1`;
+      expect(reasons.map((row) => row.reason)).toEqual([
+        "account",
+        "amount",
+        "currency",
+        "session",
+      ]);
+    });
+  });
+
+  it("keeps the ledger working before migration 0102 and leaves a win for Stripe to resend", async () => {
+    await withFixture(async (fixture) => {
+      const { dispute, sessionId } = await settledCheckout(fixture);
+      expect(await dispute("created")).toBe(202);
+      const rollback = new Error("owned pre-0102 rollback");
+      await expect(
+        database!.begin(async (tx) => {
+          await tx`delete from schema_migrations where id='0102_dispute_won_restores_balance.sql'`;
+          await tx`alter table commercial_checkout_reversals drop column restored_at`;
+          const ledger = await readInvoiceLedger(tx, fixture.workspaceId, fixture.invoiceId);
+          expect(ledger.reversedCents).toBe(50000);
+          const checkout = await readCheckout(
+            tx,
+            fixture.workspaceId,
+            [fixture.invoiceId],
+            "stripe_test",
+            now,
+          );
+          expect(checkout!.sessions[0]).toMatchObject({ id: sessionId, reversedCents: 50000 });
+
+          const event = (
+            kind: StripeFinancialEvent["kind"],
+            objectId: string,
+          ): StripeFinancialEvent => ({
+            kind,
+            eventId: `evt_pre_0102_${objectId}`,
+            eventType: "charge.dispute.test",
+            providerSessionId: null,
+            providerPaymentId,
+            providerObjectId: objectId,
+            internalSessionId: null,
+            workspaceId: null,
+            invoiceId: null,
+            account: providerAccount,
+            amountCents: 50000,
+            currency: "HKD",
+            occurredAt: now.toISOString(),
+            signedAt: now.getTime(),
+            digest: createHash("sha256").update(objectId).digest("hex"),
+            livemode: false,
+          });
+          const context = {
+            tx,
+            workspaceId: fixture.workspaceId,
+            account: providerAccount,
+            now,
+          };
+          await expect(
+            recordVerifiedStripeEvent(
+              context,
+              event("chargeback.won", "dp_outcome_0001"),
+              "provider_signature",
+            ),
+          ).rejects.toThrow("Dispute outcomes are not installed");
+          // Refused before any write, so this transaction is still usable.
+          expect(
+            await recordVerifiedStripeEvent(
+              context,
+              event("chargeback", "dp_outcome_0009"),
+              "provider_signature",
+            ),
+          ).toBe("review");
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
     });
   });
 
