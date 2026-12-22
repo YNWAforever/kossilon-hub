@@ -115,12 +115,11 @@ function ProductionAdminConsole() {
   }
 
   return (
-    <div className="space-y-6">
-      <ProductionStaffAdmin actorScope={actorScope} />
-      <RequestAccessQueue key={actorScope} actorScope={actorScope} />
+    <ProductionStaffAdmin actorScope={actorScope}>
+      <RequestAccessQueue key={`requests:${actorScope}`} actorScope={actorScope} />
       <IntegrationSetupPanel />
-      <CommercialControlPanel key={actorScope} actorScope={actorScope} />
-    </div>
+      <CommercialControlPanel key={`commercial:${actorScope}`} actorScope={actorScope} />
+    </ProductionStaffAdmin>
   );
 }
 

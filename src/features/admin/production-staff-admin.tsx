@@ -1,5 +1,5 @@
 import { LoadingRows } from "@/components/ui/skeleton";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/page-header";
@@ -24,7 +24,14 @@ import {
 } from "./types";
 import { staffInvitationCapability } from "./auth-provider";
 import { StaffHandoverPanel } from "./staff-handover-panel";
-export function ProductionStaffAdmin({ actorScope }: { actorScope: string }) {
+export function ProductionStaffAdmin({
+  actorScope,
+  children,
+}: {
+  actorScope: string;
+  /** Further admin panels, kept inside this page's <main>. */
+  children?: ReactNode;
+}) {
   const [q, setQ] = useState(""),
     [role, setRole] = useState("all"),
     [team, setTeam] = useState("all"),
@@ -143,6 +150,7 @@ export function ProductionStaffAdmin({ actorScope }: { actorScope: string }) {
       {staff.isFetchNextPageError ? (
         <p role="alert">下一頁未能載入；保留已讀取資料，可重試。</p>
       ) : null}
+      {children}
     </main>
   );
 }
