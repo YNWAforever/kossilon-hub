@@ -3,7 +3,13 @@ updates:
   # Application dependencies. CI already audits both tracked lockfiles on every
   # run; Dependabot adds the upgrade path so advisories do not sit until someone
   # remembers to bump them.
-  - package-ecosystem: npm
+  #
+  # The project is managed by Bun (bun.lock). With `npm` here every run failed:
+  # Dependabot's npm_and_yarn updater refuses a Bun-managed project, so no
+  # dependency PRs were ever raised. Dependabot updates bun.lock only, so refresh
+  # package-lock.json on its PRs (`npm install --package-lock-only`) before the
+  # portable-npm CI step will pass.
+  - package-ecosystem: bun
     directory: "/"
     schedule:
       interval: weekly
