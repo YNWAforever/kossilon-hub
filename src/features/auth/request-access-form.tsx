@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
 import { pilotGoals, pilotMessage, pilotNoteLimit } from "@/features/onboarding/pilot";
 import { submitRequestAccessRequest } from "@/features/onboarding/server-fns";
+import { useEarlyInput } from "@/lib/use-early-input";
 import { administratorMailto } from "./administrator-contact";
 
 type Locale = "zh-HK" | "en";
@@ -29,6 +30,16 @@ export function RequestAccessForm({ locale, pilot = false }: { locale: Locale; p
   const [state, setState] = useState<FormState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  useEarlyInput(formRef, ({ text, checked }) => {
+    setName((current) => text("request-access-name") ?? current);
+    setEmail((current) => text("request-access-email") ?? current);
+    setFirm((current) => text("request-access-firm") ?? current);
+    setTeam((current) => text("request-access-team") ?? current);
+    setNote((current) => text("request-access-message") ?? current);
+    setGoal((current) => text("pilot-goal") ?? current);
+    setConsent((current) => checked("request-access-consent") || current);
+  });
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -117,7 +128,12 @@ export function RequestAccessForm({ locale, pilot = false }: { locale: Locale; p
   }
 
   return (
-    <form onSubmit={submit} className="mt-8 space-y-4" aria-busy={state === "submitting"}>
+    <form
+      ref={formRef}
+      onSubmit={submit}
+      className="mt-8 space-y-4"
+      aria-busy={state === "submitting"}
+    >
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label
@@ -240,6 +256,7 @@ export function RequestAccessForm({ locale, pilot = false }: { locale: Locale; p
 
       <label className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
         <input
+          id="request-access-consent"
           type="checkbox"
           checked={consent}
           onChange={(event) => setConsent(event.target.checked)}

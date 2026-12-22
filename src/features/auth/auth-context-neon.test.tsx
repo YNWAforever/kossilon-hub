@@ -272,6 +272,31 @@ describe("Neon session recovery", () => {
     await waitFor(() => expect(screen.getByTestId("hydrated").textContent).toBe("true"));
   }
 
+  it("keeps what is on screen while the sign-in service loads its configuration", async () => {
+    let configure!: (value: { url: string }) => void;
+    getNeonAuthClientConfiguration.mockReturnValue(
+      new Promise((resolve) => {
+        configure = resolve;
+      }),
+    );
+    render(
+      <AuthProvider>
+        <input aria-label="email" />
+        <SessionConsumer />
+      </AuthProvider>,
+    );
+    const field = screen.getByLabelText<HTMLInputElement>("email");
+    fireEvent.change(field, { target: { value: "typed while loading" } });
+    expect(screen.getByTestId("hydrated").textContent).toBe("false");
+
+    await act(async () => configure({ url: "https://auth.example.test" }));
+    await waitFor(() => expect(screen.getByTestId("hydrated").textContent).toBe("true"));
+
+    // The same element, not a rebuilt one: the login form lives in here.
+    expect(screen.getByLabelText("email")).toBe(field);
+    expect(field.value).toBe("typed while loading");
+  });
+
   it("does not report sign-in success when the session read rejects, and releases loading", async () => {
     await mount();
     authClient.getSession.mockRejectedValueOnce(new Error("503 token=private-unit-token"));

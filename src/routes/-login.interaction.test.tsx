@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act } from "react";
+import { hydrateRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AuthSession } from "@/features/auth/session";
@@ -525,5 +528,31 @@ describe("LoginPage sign-in options", () => {
     } finally {
       history.replaceState(null, "", originalHref);
     }
+  });
+});
+
+describe("details entered before the page finishes loading", () => {
+  let root: Root | undefined;
+  let container: HTMLDivElement;
+
+  afterEach(async () => {
+    await act(async () => root?.unmount());
+    container.remove();
+  });
+
+  it("keeps the email and password and signs in with them", async () => {
+    container = document.body.appendChild(document.createElement("div"));
+    container.innerHTML = renderToString(<LoginPage />);
+    // What a quick typist or a password manager does to the server's HTML.
+    container.querySelector<HTMLInputElement>("#login-email")!.value = "amy@example.test";
+    container.querySelector<HTMLInputElement>("#login-password")!.value = "typed-early";
+
+    await act(async () => {
+      root = hydrateRoot(container, <LoginPage />);
+    });
+    fireEvent.submit(container.querySelector("form")!);
+
+    await waitFor(() => expect(login).toHaveBeenCalledWith("amy@example.test", "typed-early"));
+    expect(screen.getByLabelText<HTMLInputElement>("電郵").value).toBe("amy@example.test");
   });
 });

@@ -10,7 +10,7 @@ import {
   Mail,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { StatusPill } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,7 @@ import {
   rememberRedirectPath,
 } from "@/features/auth/route-guard";
 import { PRODUCT_NAME, PRODUCT_TAGLINE_ZH } from "@/lib/brand";
+import { useEarlyInput } from "@/lib/use-early-input";
 
 type LoginMode = "password" | "magic-link";
 
@@ -57,6 +58,11 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
   const [showPassword, setShowPassword] = useState(false);
   const [mode, setMode] = useState<LoginMode>("password");
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  useEarlyInput(formRef, ({ text }) => {
+    setEmail((current) => text("login-email") ?? current);
+    setPassword((current) => text("login-password") ?? current);
+  });
   const [success, setSuccess] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -421,7 +427,12 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
               </div>
             )}
 
-            <form onSubmit={submitLogin} className="mt-5 space-y-4" aria-busy={isSubmitting}>
+            <form
+              ref={formRef}
+              onSubmit={submitLogin}
+              className="mt-5 space-y-4"
+              aria-busy={isSubmitting}
+            >
               <div>
                 <label htmlFor="login-email" className="text-xs font-medium text-muted-foreground">
                   {t("Email", "電郵")}
