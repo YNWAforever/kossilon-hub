@@ -84,4 +84,20 @@ describe("userErrorMessage", () => {
     expect(userErrorMessage(null, "未能儲存。")).toBe("未能儲存。");
     expect(userErrorMessage(undefined)).toBe(GENERIC_ERROR_MESSAGE);
   });
+
+  it("keeps the Chinese reasons of a refused case step and drops the English lead-in", () => {
+    expect(
+      userErrorMessage(
+        new Error("Cannot prepare/approve annual return case: 尚欠文件。 款項未清。"),
+      ),
+    ).toBe("未能更新案件：尚欠文件。 款項未清。");
+    expect(
+      userErrorMessage(
+        new Error("Cannot complete annual return case: Filing reference is required."),
+      ),
+    ).toBe("未能更新案件：必須先填寫遞交編號。");
+    expect(userErrorMessage(new Error("Completed annual return cases are locked."))).toBe(
+      "案件已完成並鎖定，不能再更改。",
+    );
+  });
 });

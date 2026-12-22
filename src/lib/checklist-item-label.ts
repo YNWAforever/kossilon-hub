@@ -14,6 +14,7 @@ const CHINESE_NAMES: Record<string, string> = {
   "signed nar1 form": "已簽署的 NAR1 周年申報表",
   "register of directors": "董事登記冊",
   "register of secretaries": "公司秘書登記冊",
+  "register of directors and secretaries": "董事及公司秘書登記冊",
   "register of members": "成員登記冊",
   "register of members (updated)": "成員登記冊（更新版）",
   "updated register of members": "更新的成員登記冊",

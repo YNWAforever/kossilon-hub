@@ -1,3 +1,5 @@
+import { isCaseCommandRefusal } from "../command-refusal";
+import { isAllowedStatusTransition } from "../workflow";
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
 import { LoadingRows } from "@/components/ui/skeleton";
 import { userErrorMessage } from "@/lib/user-error-message";
@@ -175,7 +177,13 @@ function CaseDetail({
     filters: { mutationKey: annualReturnQueryKeys.detail(caseId), status: "pending" },
     select: () => true,
   });
-  const requireCaseReadback = () => {
+  const requireCaseReadback = (error: Error) => {
+    if (isCaseCommandRefusal(error)) {
+      // Refused, so nothing to verify: stay here, show why, and refresh in case
+      // the page was out of date.
+      void queryClient.invalidateQueries({ queryKey: annualReturnQueryKeys.detail(caseId) });
+      return;
+    }
     uncertainCase.current = true;
     if (caseAlive.current) setCaseRecovery("required");
   };
@@ -250,9 +258,9 @@ function CaseDetail({
     mutationKey: commandKey,
     mutationFn: actions.assignOwner,
     retry: false,
-    onError: () => {
-      ownerNeedsRead.current = true;
-      requireCaseReadback();
+    onError: (error: Error) => {
+      ownerNeedsRead.current = !isCaseCommandRefusal(error);
+      requireCaseReadback(error);
     },
     onSettled: () => {
       ownerSubmitting.current = false;
@@ -315,9 +323,9 @@ function CaseDetail({
     mutationKey: commandKey,
     mutationFn: actions.acceptReceipt,
     retry: false,
-    onError: () => {
-      receiptNeedsRead.current = true;
-      requireCaseReadback();
+    onError: (error: Error) => {
+      receiptNeedsRead.current = !isCaseCommandRefusal(error);
+      requireCaseReadback(error);
     },
     onSettled: () => {
       receiptSubmitting.current = false;
@@ -824,7 +832,11 @@ function CaseDetail({
               value={nextStatus}
               onChange={(event) => setNextStatus(event.target.value as AnnualReturnStatus)}
             >
-              {ANNUAL_RETURN_STATUSES.map((status) => (
+              {ANNUAL_RETURN_STATUSES.filter(
+                (status) =>
+                  status === caseItem.currentStatus ||
+                  isAllowedStatusTransition(caseItem.currentStatus, status),
+              ).map((status) => (
                 <option key={status} value={status}>
                   {annualReturnStatusLabel(status)}
                 </option>
@@ -901,7 +913,7 @@ function CaseDetail({
           <div className="mt-3 grid gap-3 md:grid-cols-[12rem_minmax(0,1fr)_auto]">
             <Select
               aria-label="付款狀態"
-              className="w-full"
+              className="w-full self-end"
               value={paymentStatus}
               onChange={(event) => setPaymentStatus(event.target.value as PaymentStatus)}
             >
@@ -927,6 +939,7 @@ function CaseDetail({
                 paymentMutation.isPending ||
                 (paymentStatus === "Payment received" && !isUuid(paymentProofDocumentId))
               }
+              className="self-end"
               onClick={() => savePayment(false)}
               type="button"
             >
@@ -995,14 +1008,15 @@ function CaseDetail({
     <section className="pb-2">
       <h2 className="text-base font-semibold">接納遞交回條</h2>
       <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-        <Input
-          aria-label="遞交編號"
-          disabled={locked || receiptRecorded || receiptMutation.isPending}
-          className="w-full min-w-0"
-          placeholder="遞交編號"
-          value={filingReference}
-          onChange={(event) => setFilingReference(event.target.value)}
-        />
+        <label className="block min-w-0 self-end text-sm font-medium">
+          遞交編號
+          <Input
+            disabled={locked || receiptRecorded || receiptMutation.isPending}
+            className="mt-1 w-full min-w-0 font-normal"
+            value={filingReference}
+            onChange={(event) => setFilingReference(event.target.value)}
+          />
+        </label>
         <DocumentPicker
           actorScope={actorScope}
           id="confirmation-document"
@@ -1014,6 +1028,7 @@ function CaseDetail({
           disabled={locked || receiptRecorded || receiptMutation.isPending}
         />
         <Button
+          className="self-end"
           disabled={
             locked ||
             receiptRecorded ||

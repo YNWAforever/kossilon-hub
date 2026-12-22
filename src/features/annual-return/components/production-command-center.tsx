@@ -4,7 +4,7 @@ import { formatDate, formatDueDate } from "@/lib/format-date";
 import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AuthenticatedActor } from "@/features/auth/types";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -59,6 +59,7 @@ export function ProductionAnnualReturnCommandCenter({
 }) {
   const today = hongKongBusinessDate();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [includeFixtures, setIncludeFixtures] = useState(false);
   const [companySearch, setCompanySearch] = useState("");
@@ -231,8 +232,9 @@ export function ProductionAnnualReturnCommandCenter({
           activeTemplatesQuery.isError ||
           assignmentOptionsQuery.isError
         }
-        onCreated={() => {
+        onCreated={(caseId) => {
           void queryClient.invalidateQueries({ queryKey: annualReturnQueryKeys.all });
+          void navigate({ to: "/annual-returns/$id", params: { id: caseId } });
         }}
       />
 

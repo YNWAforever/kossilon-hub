@@ -49,10 +49,14 @@ vi.mock("@/features/clients/server-fns", () => ({
   listClientAssignmentOptions: async () => ({ owners: [], teams: [] }),
 }));
 vi.mock("@/components/incorporation/create-incorporation-case-dialog", () => ({
-  CreateIncorporationCaseDialog: () => null,
+  CreateIncorporationCaseDialog: ({ onCreated }: { onCreated: (id: string) => void }) => (
+    <button onClick={() => onCreated("new-record")}>finish create</button>
+  ),
 }));
 vi.mock("@/components/corporate-changes/create-corporate-change-request-dialog", () => ({
-  CreateCorporateChangeRequestDialog: () => null,
+  CreateCorporateChangeRequestDialog: ({ onCreated }: { onCreated: (id: string) => void }) => (
+    <button onClick={() => onCreated("new-record")}>finish create</button>
+  ),
 }));
 import { ProductionIncorporationList } from "./production-incorporation-list";
 import { ProductionCorporateChangeList } from "@/features/corporate-changes/components/production-corporate-change-list";
@@ -81,6 +85,15 @@ for (const [name, Component, path] of [
         </QueryClientProvider>,
       );
     }
+    it("opens the record it has just created", async () => {
+      mount();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "finish create" }, { timeout: 5000 }),
+      );
+      expect(state.navigate).toHaveBeenCalledWith(
+        expect.objectContaining({ to: `${path}/$id`, params: { id: "new-record" } }),
+      );
+    });
     it("searches existing cases independently from the create company picker", async () => {
       mount();
       const search = await screen.findByLabelText("搜尋既有案件");

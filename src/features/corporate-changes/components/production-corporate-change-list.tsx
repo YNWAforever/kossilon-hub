@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
@@ -20,6 +20,7 @@ import { formatHKD } from "@/lib/format-money";
 
 export function ProductionCorporateChangeList() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [companySearch, setCompanySearch] = useState("");
   const view = useCaseListView("/corporate-changes");
@@ -147,8 +148,13 @@ export function ProductionCorporateChangeList() {
         hasError={clientsQuery.isError}
         companySearch={companySearch}
         onCompanySearchChange={setCompanySearch}
-        onCreated={() => {
+        onCreated={(requestId) => {
           void queryClient.invalidateQueries({ queryKey: ["corporate-change-requests"] });
+          void navigate({
+            to: "/corporate-changes/$id",
+            params: { id: requestId },
+            search: { returnTo: view.returnTo },
+          });
         }}
       />
     </main>

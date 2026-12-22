@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { ActiveChecklistTemplateSummary } from "@/features/checklist-templates/server-fns";
+import { serviceTypeLabel } from "@/features/checklist-templates/types";
 import type { ClientAssignmentOptions } from "@/features/clients/types";
 import { createAnnualReturnCase } from "../server-fns";
 import type { EligibleCompanyForCase } from "../repository";
@@ -240,7 +241,7 @@ export function CreateCaseDialog({
               >
                 {templates.map((template) => (
                   <option key={template.id} value={template.id}>
-                    {template.name} — {template.serviceType}
+                    {`${template.name}（${serviceTypeLabel(template.serviceType)}）`}
                   </option>
                 ))}
               </Select>

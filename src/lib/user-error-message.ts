@@ -26,6 +26,7 @@ const KNOWN_SENTENCES: ReadonlyArray<
     /^(\d+) required checklist items? (?:is|are) not verified\.?$/,
     (match) => `尚有 ${match[1]} 項必要清單項目未核對。`,
   ],
+  [/^Completed annual return cases are locked\.?$/, "案件已完成並鎖定，不能再更改。"],
   [/^Cannot move from .+ to .+\.$/, "案件狀態已改變，未能直接轉到所選狀態。請重新載入後再試。"],
   // Concurrency and staleness.
   [/^Work item assignment is stale\.?$/, "工作項目的分配已被更新，請重新載入。"],
@@ -146,6 +147,10 @@ export function userErrorMessage(error: unknown, fallback: string = GENERIC_ERRO
     return "你沒有權限進行此操作。如有需要，請聯絡管理員。";
   }
   if (!message) return fallback;
+  const caseBlockers = /^Cannot (?:prepare\/approve|complete) annual return case: (.+)$/s.exec(
+    message,
+  );
+  if (caseBlockers) return `未能更新案件：${userErrorMessage(caseBlockers[1], fallback)}`;
   const validation = validationText(message);
   if (validation !== null) return validation || fallback;
   if (CJK.test(message)) return message;
