@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import {
@@ -74,6 +75,7 @@ export function ShareholdingFormDialog({ open, onOpenChange, companyId, onSaved 
         },
       });
 
+      toast.success("已記錄股權。");
       onSaved();
       onOpenChange(false);
     } catch (caught) {

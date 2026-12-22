@@ -40,7 +40,7 @@ export function ContactFormDialog({ open, onOpenChange, companyId, contact, onSa
     if (!open) return;
 
     setName(contact?.name ?? "");
-    setRole(contact?.role ?? "Primary contact");
+    setRole(contact?.role ?? "主要聯絡人");
     setEmail(contact?.email ?? "");
     setPhone(contact?.phone ?? "");
     setIsPrimary(contact?.isPrimary ?? false);

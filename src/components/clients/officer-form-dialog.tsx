@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import {
@@ -67,6 +68,7 @@ export function OfficerFormDialog({ open, onOpenChange, companyId, onSaved }: Pr
         },
       });
 
+      toast.success("已委任高級人員。");
       onSaved();
       onOpenChange(false);
     } catch (caught) {

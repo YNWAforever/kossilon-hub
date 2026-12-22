@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import {
@@ -50,6 +51,7 @@ export function ResolveInspectionRequestDialog({
         data: { companyId, inspectionRequestId, resolutionNote },
       });
 
+      toast.success("已處理查閱要求。");
       onSaved();
       onOpenChange(false);
     } catch (caught) {

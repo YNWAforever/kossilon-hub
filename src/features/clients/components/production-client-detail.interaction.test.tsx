@@ -142,6 +142,19 @@ describe("production client detail", () => {
     expect(screen.getByText("1 Harbour Road, Hong Kong")).toBeTruthy();
   });
 
+  it("shows dates the way the rest of the app does", async () => {
+    serverFns.getClient.mockResolvedValue(makeClient());
+    renderDetail();
+    expect((await screen.findAllByText("2020年1月15日")).length).toBe(2);
+  });
+
+  it("does not tick off work a new client has never had", async () => {
+    serverFns.getClient.mockResolvedValue(makeClient());
+    renderDetail();
+    expect(await screen.findByText("尚未開立案件")).toBeTruthy();
+    expect(screen.queryByText("目前沒有待處理工作")).toBeNull();
+  });
+
   it("returns to the validated client list filters and cursor", async () => {
     serverFns.getClient.mockResolvedValue(makeClient());
     const returnTo = "/clients?q=Acme&status=active&cursor=preserved";
@@ -206,7 +219,7 @@ describe("production client detail", () => {
     expect(serverFns.getClient).not.toHaveBeenCalled();
   });
 
-  it("renders each contact and removes one on click", async () => {
+  it("asks before removing a contact, then removes it", async () => {
     serverFns.getClient.mockResolvedValue(
       makeClient({
         contacts: [
@@ -227,6 +240,8 @@ describe("production client detail", () => {
 
     await screen.findByText("Ivy Wong");
     fireEvent.click(screen.getByRole("button", { name: "移除" }));
+    expect(serverFns.removeClientContact).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "確認移除" }));
 
     await waitFor(() =>
       expect(serverFns.removeClientContact).toHaveBeenCalledWith({
@@ -258,6 +273,8 @@ describe("production client detail", () => {
 
     await screen.findByText("Ivy Wong");
     fireEvent.click(screen.getByRole("button", { name: "移除" }));
+    expect(serverFns.removeClientContact).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "確認移除" }));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
 
@@ -287,6 +304,7 @@ describe("production client detail", () => {
     expect(await screen.findByText("Acme Company Limited")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "歷史" }));
     expect(await screen.findByText("申報年度 2026")).toBeTruthy();
+    expect(screen.queryByText("Upcoming")).toBeNull();
     expect(screen.getByRole("link", { name: "開啟案件" })).toBeTruthy();
   });
 
@@ -340,12 +358,22 @@ describe("production client detail", () => {
     // Both the officer and shareholding rows render a "Cease" button (neither is ceased);
     // the officer section is listed first in the JSX, so index [0] is the officer's button.
     fireEvent.click(screen.getAllByRole("button", { name: "終止" })[0]);
+    expect(serverFns.ceaseClientOfficer).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog").textContent).toContain("Wong Corporate Secretaries Ltd");
+
+    // The register needs the day it happened, not the day somebody typed it in.
+    const date = screen.getByLabelText("終止日期") as HTMLInputElement;
+    expect(date.min).toBe("2020-01-15");
+    expect(date.max).toBe(date.value);
+    fireEvent.change(date, { target: { value: "2026-03-31" } });
+    fireEvent.click(screen.getByRole("button", { name: "確認終止" }));
 
     await waitFor(() =>
       expect(serverFns.ceaseClientOfficer).toHaveBeenCalledWith({
-        data: expect.objectContaining({ companyId: clientId, officerId: "officer-1" }),
+        data: { companyId: clientId, officerId: "officer-1", cessationDate: "2026-03-31" },
       }),
     );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("已終止任職。"));
   });
 
   it("renders significant controllers and inspection requests, and ceases a controller on click", async () => {
@@ -385,6 +413,8 @@ describe("production client detail", () => {
     expect(screen.getByText("Officer Lee")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "終止" }));
+    expect(serverFns.ceaseClientController).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "確認終止" }));
 
     await waitFor(() =>
       expect(serverFns.ceaseClientController).toHaveBeenCalledWith({

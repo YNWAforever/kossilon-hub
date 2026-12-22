@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import {
@@ -51,6 +52,7 @@ export function InspectionRequestFormDialog({ open, onOpenChange, companyId, onS
         data: { companyId, requesterName, requesterAuthority, requestDate },
       });
 
+      toast.success("已記錄查閱要求。");
       onSaved();
       onOpenChange(false);
     } catch (caught) {

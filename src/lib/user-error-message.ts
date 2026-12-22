@@ -58,6 +58,10 @@ const KNOWN_SENTENCES: ReadonlyArray<
     /^Officer has already ceased; the recorded cessation date is kept\.?$/,
     "此人員已離任，系統會保留原有離任日期。",
   ],
+  [
+    /^(?:Shareholding|Controller) has already ceased; the recorded cessation date is kept\.?$/,
+    "此紀錄已終止，系統會保留原有終止日期。",
+  ],
   // Uploads.
   [/^Upload intent expired\.?$/, "上載已逾時，請重新選擇檔案。"],
   [/^Upload is missing chunks; resend the file\.?$/, "上載未完整，請重新上載檔案。"],

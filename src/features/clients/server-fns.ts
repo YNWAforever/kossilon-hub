@@ -8,7 +8,7 @@ import {
 } from "@/features/clients/identifiers";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { calendarDateSchema } from "@/lib/calendar-date";
+import { calendarDateSchema, pastOrTodaySchema } from "@/lib/calendar-date";
 import type { AuthDependencies } from "@/features/auth/neon-auth-server";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import { assertClientCompanyCreatable, assertClientCompanyWritable } from "./authorization";
@@ -144,7 +144,7 @@ const appointOfficerSchema = z
 const ceaseOfficerSchema = z.object({
   companyId: z.string().guid(),
   officerId: z.string().guid(),
-  cessationDate: calendarDateSchema,
+  cessationDate: pastOrTodaySchema,
 });
 
 const recordShareholdingSchema = z.object({
@@ -159,7 +159,7 @@ const recordShareholdingSchema = z.object({
 const ceaseShareholdingSchema = z.object({
   companyId: z.string().guid(),
   shareholdingId: z.string().guid(),
-  cessationDate: calendarDateSchema,
+  cessationDate: pastOrTodaySchema,
 });
 
 const controlBasisSchema = z.enum([
@@ -209,7 +209,7 @@ const updateControllerParticularsSchema = z.object({
 const ceaseControllerSchema = z.object({
   companyId: z.string().guid(),
   controllerId: z.string().guid(),
-  cessationDate: calendarDateSchema,
+  cessationDate: pastOrTodaySchema,
 });
 
 const recordInspectionRequestSchema = z.object({

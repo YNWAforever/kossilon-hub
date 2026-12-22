@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import {
@@ -130,6 +131,7 @@ export function ControllerFormDialog({
         });
       }
 
+      toast.success(controller ? "已更新重要控制人資料。" : "已記錄重要控制人。");
       onSaved();
       onOpenChange(false);
     } catch (caught) {
