@@ -142,7 +142,8 @@ test("a restored demo session follows the entry language in each tab", async ({
   await page.getByRole("button", { name: /Mei Lam/ }).click();
   await expect(page).toHaveURL(/\/today(?:\?|$)/);
   const other = await context.newPage();
-  const request = other.getByRole("link", { name: "申請試行開通" });
+  // The banner only: the login page has the same link until the session is restored.
+  const request = other.locator("[data-demo-banner]").getByRole("link", { name: "申請試行開通" });
   for (const prefix of ["/en", ""]) {
     await other.goto(`${prefix}/login`);
     await expect(other).toHaveURL(/\/today(?:\?|$)/);
