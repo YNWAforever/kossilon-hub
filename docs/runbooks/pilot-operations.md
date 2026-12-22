@@ -132,11 +132,34 @@ whenever Actions has been failing, and do not read silence as health.
   (`src/features/notifications/send-window.ts`). A row due outside the window is not claimed, keeps its attempt
   budget, and goes out on the first tick at or after the next 09:00 HKT. Staff-internal SLA alerts
   (`work_item_sla_*`, sent to staff email only) are exempt. A run that held rows reports `deferredForSendWindow`.
-- **Suppressions.** Before each claim, queued email rows to an address in `pilot_live_email_suppressions`
-  (hard bounce, complaint or provider suppression) are cancelled with `recipient_suppressed` and counted as
-  `suppressedRecipient`. Gap: that ledger is fed only by the pilot live-email status lookup. Production outbox sends
-  have no Resend webhook or status reconciliation of their own, so a bounce on a production reminder is not learned
-  until such an ingestion path exists.
+- **Suppressions.** Before each claim, queued email rows to a suppressed address are cancelled with
+  `recipient_suppressed` and counted as `suppressedRecipient`. Two lists count: `notification_email_suppressions`
+  (migration 0101, fed by the Resend webhook below) and `pilot_live_email_suppressions` (the internal readiness lane).
+  Without the webhook, a bounce on a production reminder is not learned.
+
+### Resend webhook setup
+
+Optional. Email sends without it; the endpoint answers 404 until its secret is set. Setting a production binding needs
+the usual approval.
+
+1. Apply migration 0101. Until then the endpoint answers 503 and Resend retries, so no event is lost, only delayed.
+2. In Resend, add a webhook for `https://<production host>/api/webhooks/resend` and subscribe it to exactly three
+   event types: `email.bounced`, `email.complained`, `email.suppressed`.
+3. Store the signing secret Resend shows (it starts with `whsec_`) as `RESEND_WEBHOOK_SECRET`, marked Sensitive, and
+   redeploy. Never paste the value into a ticket, log or this repository.
+4. Send Resend's test event and expect 200. A 401 means the secret does not match; the log line
+   `resend webhook rejected` says whether the configured secret is usable, without printing it.
+
+What it records:
+
+- Only mail this application sent. The event is matched to our outbox by message ID and the address is taken from our
+  own row. Events for other products on the same Resend account are acknowledged and nothing is stored.
+- `Transient` bounces (full mailbox, temporary failure) do not suppress. A complaint outranks a bounce.
+
+**Releasing an address.** Correct the email on the client's contact. The new address is not on the list, so the next
+message goes out normally. Messages already cancelled are not sent again. There is no screen to remove an address that
+was right after all (for example a mailbox that has been repaired); that is an approved, recorded database operation.
+Do not remove an address that complained.
 
 ## Pausing a capability
 

@@ -11,6 +11,7 @@ import {
   getDocumentsBucketBinding,
   getFirmRuntimeEnv,
   getResendConfig,
+  getResendWebhookSecret,
   getRuntimeReadiness,
   getOperationsConfiguration,
 } from "./runtime-env";
@@ -73,6 +74,22 @@ describe("resend sender resolution", () => {
   it("still returns null with no sender at all", () => {
     expect(getResendConfig({ RESEND_API_KEY: "re_key" })).toBeNull();
     expect(getResendConfig({ EMAIL_FROM: "noreply@example.test" })).toBeNull();
+  });
+});
+
+describe("getResendWebhookSecret", () => {
+  it("resolves on its own, with no other binding present", () => {
+    const value = `whsec_${"a".repeat(32)}`;
+    expect(getResendWebhookSecret({ RESEND_WEBHOOK_SECRET: ` ${value} ` })).toBe(value);
+    for (const missing of [undefined, null, "", "   ", 42])
+      expect(getResendWebhookSecret({ RESEND_WEBHOOK_SECRET: missing })).toBeNull();
+  });
+
+  it("leaves email sending and the firm runtime unaffected when it is absent", () => {
+    const env = { RESEND_API_KEY: "re_key", EMAIL_FROM: "noreply@example.test" };
+    expect(getResendWebhookSecret(env)).toBeNull();
+    expect(getResendConfig(env)).not.toBeNull();
+    expect(getRuntimeReadiness(env).missing).not.toContain("RESEND_WEBHOOK_SECRET");
   });
 });
 

@@ -209,6 +209,20 @@ export function getResendConfig(
   return { apiKey: apiKey.trim(), from: from.trim() };
 }
 
+/**
+ * Signing secret of the Resend webhook that reports bounces and complaints.
+ *
+ * Another deliberate sibling to getFirmRuntimeEnv, not part of it, and separate
+ * from getResendConfig too: email keeps sending without it. Null means only that
+ * bounces are not reported back, and the route then answers 404.
+ */
+export function getResendWebhookSecret(
+  env: Record<string, unknown> = defaultRuntimeSource(),
+): string | null {
+  const value = env.RESEND_WEBHOOK_SECRET;
+  return hasText(value) ? value.trim() : null;
+}
+
 export type DocumentScannerConfig = { endpoint: string; apiKey: string };
 
 /**

@@ -3193,3 +3193,69 @@ create table commercial_checkout_reversals (
 );
 
 revoke all on commercial_checkout_reversals from public;
+
+-- from 0101_notification_email_suppressions.sql
+-- Addresses the email provider told us not to write to again: a permanent
+-- bounce, a spam complaint, or Resend's own suppression list. Written by the
+-- Resend webhook (/api/webhooks/resend) for mail this application sent, and read
+-- by the notification outbox before every claim. The pilot live-email ledger
+-- (0094) keeps its own, separate suppressions; the outbox honours both.
+--
+-- `email` always comes from our own outbox row, never from the webhook payload.
+-- It is stored trimmed and lower-cased so one address is one row. 0094's
+-- '.invalid' refusal is left out on purpose: refusing the row would only make
+-- the provider redeliver the same event until it gives up.
+create table notification_email_suppressions (
+  email text primary key check (
+    email = lower(btrim(email))
+    and char_length(email) <= 254
+    and email ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
+  ),
+  reason text not null check (reason in ('bounce', 'complaint', 'provider_suppressed')),
+  provider_event_id text not null check (char_length(provider_event_id) between 1 and 200),
+  provider_message_id text not null check (char_length(provider_message_id) between 1 and 200),
+  created_at timestamptz not null default clock_timestamp(),
+  updated_at timestamptz not null default clock_timestamp()
+);
+
+revoke all on notification_email_suppressions from public;
+
+-- Every event is matched to the outbox by provider message id, and a Resend
+-- account shared with other products sends many ids that are not ours.
+create index notification_outbox_email_message_idx
+  on notification_outbox (provider_message_id)
+  where channel = 'email' and provider_message_id is not null;
+
+-- from 0102_dispute_won_restores_balance.sql
+-- A dispute the firm wins gives the money back. 0100 subtracts a chargeback from
+-- the invoice when `charge.dispute.created` arrives, and nothing ever added it
+-- back, so a won dispute left a paid invoice reading as unpaid.
+--
+-- `restored_at` marks the chargeback as undone. The row is kept as the record
+-- that the dispute happened, and every balance ignores it from then on. It is
+-- set once and never cleared. Refunds are never restored.
+alter table commercial_checkout_reversals add column restored_at timestamptz;
+
+alter table commercial_checkout_reversals
+  add constraint commercial_checkout_reversals_restored_check check (
+    restored_at is null or kind = 'chargeback'
+  );
+
+alter table commercial_checkout_receipts
+  drop constraint commercial_checkout_receipts_event_kind_check;
+alter table commercial_checkout_receipts
+  add constraint commercial_checkout_receipts_event_kind_check check (
+    event_kind in (
+      'payment.succeeded','payment.failed','refund.succeeded','chargeback','chargeback.won'
+    )
+  );
+
+alter table commercial_checkout_exceptions
+  drop constraint commercial_checkout_exceptions_reason_check;
+alter table commercial_checkout_exceptions
+  add constraint commercial_checkout_exceptions_reason_check check (
+    reason in (
+      'workspace','account','session','invoice','currency','amount','chronology','stale',
+      'ordering','balance','failed','refund','chargeback','conflict','chargeback_won'
+    )
+  );

@@ -64,6 +64,33 @@ describe("auth rate limiting", () => {
     ).toBe(false);
   });
 
+  // The proxy forwards the path as it arrived, so another spelling of the same
+  // endpoint has to spend the same budget.
+  it.each([
+    "/api/auth/sign-in%2Femail",
+    "/api/auth/%73ign-in/email",
+    "/api/auth/sign-in%252Femail",
+    "/api/auth/sign-in//email",
+    "/api/auth/sign-in/email/",
+    "/api/auth/x/%2e%2e/sign-in/email",
+    "/api/auth/Sign-In/Email",
+    "/api/auth/forget%2Dpassword",
+    "/api/auth/%zz",
+  ])("throttles the dressed-up auth path %s", (path) => {
+    expect(
+      isRateLimitedAuthRequest(new Request(`https://app.test${path}`, { method: "POST" })),
+    ).toBe(true);
+  });
+
+  it("does not throttle a harmless encoding or an unreadable path outside auth", () => {
+    for (const path of ["/api/auth/get%2Dsession", "/api/webhooks/%zz", "/documents/%zz"]) {
+      expect(
+        isRateLimitedAuthRequest(new Request(`https://app.test${path}`, { method: "POST" })),
+        path,
+      ).toBe(false);
+    }
+  });
+
   it("returns a 429 with retry-after and no-store", () => {
     const response = rateLimitResponse(37);
 

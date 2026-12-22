@@ -56,7 +56,8 @@ export type StripeFinancialEventKind =
   | "payment.succeeded"
   | "payment.failed"
   | "refund.succeeded"
-  | "chargeback";
+  | "chargeback"
+  | "chargeback.won";
 export type StripeVerifiedEvent =
   | {
       kind: "ignored";
@@ -545,11 +546,25 @@ export function createStripeCheckoutAdapter(
         workspaceId = metadataValue(obj.metadata, "kossilon_workspace_id");
         invoiceId = metadataValue(obj.metadata, "kossilon_invoice_id");
         eventAccount = metadataValue(obj.metadata, "kossilon_provider_account");
-      } else if (eventType === "charge.refunded" || eventType === "charge.dispute.created") {
-        kind = eventType === "charge.refunded" ? "refund.succeeded" : "chargeback";
+      } else if (
+        eventType === "charge.refunded" ||
+        eventType === "charge.dispute.created" ||
+        eventType === "charge.dispute.closed"
+      ) {
+        // Only a win returns the money. A lost dispute stays reversed, and a
+        // closed inquiry (warning_closed) never took anything.
+        if (eventType === "charge.dispute.closed" && obj.status !== "won") return ignored();
+        kind =
+          eventType === "charge.refunded"
+            ? "refund.succeeded"
+            : eventType === "charge.dispute.created"
+              ? "chargeback"
+              : "chargeback.won";
         providerPaymentId = optionalPaymentId(obj.payment_intent);
         providerObjectId =
           typeof obj.id === "string" && /^[A-Za-z0-9_]{1,200}$/.test(obj.id) ? obj.id : null;
+        // The dispute id is what says which chargeback to restore.
+        if (kind === "chargeback.won" && !providerObjectId) return { error: 400 };
         eventAmount = amount(eventType === "charge.refunded" ? obj.amount_refunded : obj.amount);
         eventCurrency = normalizedCurrency(obj.currency);
         internalSessionId = metadataValue(obj.metadata, "kossilon_session_id");

@@ -302,6 +302,71 @@ describe("Admin billing simulation", () => {
   });
 });
 
+describe("won Stripe dispute", () => {
+  it("shows the win for review and never offers it to the mock simulator", async () => {
+    const state = configuredStatus([openInvoice]);
+    const session = {
+      id: "77777777-7777-4777-8777-777777777777",
+      invoiceId: openInvoice.id,
+      invoiceNumber: openInvoice.invoiceNumber,
+      amountCents: 8000,
+      status: "settled" as const,
+      provider: "mock" as const,
+      providerMode: "mock" as const,
+      providerSessionId: null,
+      providerPaymentId: null,
+      createdBy: "Admin One",
+      createdAt: "2026-12-16T03:30:00.000Z",
+      expiresAt: "2026-12-16T04:00:00.000Z",
+      reversedCents: 0,
+      providerExpiryState: null,
+      providerExpiryError: null,
+    };
+    state.checkout = {
+      enabled: true,
+      mode: "mock",
+      sessions: [session],
+      receipts: [
+        {
+          id: "88888888-8888-4888-8888-888888888888",
+          eventId: "evt_won",
+          kind: "chargeback.won",
+          provider: "stripe",
+          providerMode: "test",
+          verificationMethod: "provider_signature",
+          sessionId: session.id,
+          invoiceNumber: openInvoice.invoiceNumber,
+          amountCents: 8000,
+          currency: "HKD",
+          receivedAt: "2026-12-16T03:40:00.000Z",
+          disposition: "review",
+          actor: null,
+        },
+      ],
+      exceptions: [
+        {
+          id: "99999999-9999-4999-8999-999999999999",
+          reason: "chargeback_won",
+          eventId: "evt_won",
+          kind: "chargeback.won",
+          invoiceNumber: openInvoice.invoiceNumber,
+          currency: "HKD",
+          amountCents: 8000,
+          receivedAt: "2026-12-16T03:40:00.000Z",
+          acknowledgedAt: null,
+          acknowledgedBy: null,
+        },
+      ],
+    };
+    renderPanel(state);
+    expect(await screen.findByText(/拒付爭議勝訴，款項已恢復，請核對/)).toBeTruthy();
+    expect(screen.getAllByText(/拒付爭議勝訴(?!，)/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "模擬退款" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "模擬拒付" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /模擬拒付爭議勝訴/ })).toBeNull();
+  });
+});
+
 describe("commercial control plane panel", () => {
   it("explains the unavailable state when migration 0095 or permission is absent", async () => {
     renderPanel(null);

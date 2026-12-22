@@ -29,7 +29,6 @@ export function RequestAccessForm({ locale, pilot = false }: { locale: Locale; p
   const [website, setWebsite] = useState("");
   const [state, setState] = useState<FormState>("idle");
   const [error, setError] = useState<string | null>(null);
-  const [duplicate, setDuplicate] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   useEarlyInput(formRef, ({ text, checked }) => {
     setName((current) => text("request-access-name") ?? current);
@@ -70,7 +69,6 @@ export function RequestAccessForm({ locale, pilot = false }: { locale: Locale; p
         },
       });
       if (result.ok) {
-        setDuplicate(result.duplicate);
         setState("success");
         return;
       }
@@ -106,17 +104,20 @@ export function RequestAccessForm({ locale, pilot = false }: { locale: Locale; p
       >
         <p className="font-semibold">{en ? "Request received" : "已收到申請"}</p>
         <p className="mt-1">
-          {duplicate
+          {pilot
             ? en
-              ? "There is already a pending request for this address. An administrator will review it."
-              : "此電郵已有待處理的申請，管理員會審核原有申請。"
-            : pilot
-              ? en
-                ? "An administrator will review your pilot scope. Access requires a separate invitation."
-                : "管理員會審核試行範圍。你需要另行收到邀請才可登入。"
-              : en
-                ? "An administrator will review it and invite you through the sign-in email if approved."
-                : "管理員會審核申請，如獲批准會以登入電郵邀請你。"}
+              ? "An administrator will review your pilot scope. Access requires a separate invitation."
+              : "管理員會審核試行範圍。你需要另行收到邀請才可登入。"
+            : en
+              ? "An administrator will review it and invite you through the sign-in email if approved."
+              : "管理員會審核申請，如獲批准會以登入電郵邀請你。"}
+        </p>
+        {/* Shown to everyone: a wording that differed for a repeat request would
+            tell a stranger which addresses have already applied. */}
+        <p className="mt-1">
+          {en
+            ? "We keep one open request per address. If you have already asked, the earlier request stands."
+            : "每個電郵只保留一份待處理申請；如你早前已提交，會以原有申請為準。"}
         </p>
         <p className="mt-2 text-xs opacity-80">
           {en

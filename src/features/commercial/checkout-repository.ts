@@ -20,6 +20,7 @@ import type {
 const migration = "0096_mock_checkout.sql";
 const providerMigration = "0097_provider_checkout.sql";
 const followThroughMigration = "0100_checkout_expiry_and_reversals.sql";
+const disputeOutcomeMigration = "0102_dispute_won_restores_balance.sql";
 type Adapter = NonNullable<ReturnType<typeof mockCheckout>>;
 export type CheckoutMode = "mock" | "stripe_test" | "disabled";
 export type StripeFinancialEvent = Extract<StripeVerifiedEvent, { kind: StripeFinancialEventKind }>;
@@ -69,6 +70,7 @@ type Reason =
   | "failed"
   | "refund"
   | "chargeback"
+  | "chargeback_won"
   | "conflict";
 type Result = Exclude<Disposition, "duplicate">;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -89,6 +91,21 @@ export async function checkoutFollowThroughInstalled(tx: TransactionSql) {
   const [row] =
     await tx`select 1 as installed from schema_migrations where id=${followThroughMigration}`;
   return Boolean(row);
+}
+
+/** `restored_at` on reversals, and the receipt and exception values for a won dispute. */
+async function disputeOutcomeInstalled(tx: TransactionSql) {
+  const [row] =
+    await tx`select 1 as installed from schema_migrations where id=${disputeOutcomeMigration}`;
+  return Boolean(row);
+}
+
+/**
+ * Belongs in every sum of reversals (alias `r`): the chargeback of a won dispute
+ * no longer counts. Before 0102 there is no such column and nothing is restored.
+ */
+function reversalStillCounts(tx: TransactionSql, outcomesInstalled: boolean) {
+  return outcomesInstalled ? tx`r.restored_at is null` : tx`true`;
 }
 
 /**
@@ -124,6 +141,37 @@ export async function recordCheckoutReversal(
       set reversed_cents=greatest(commercial_checkout_reversals.reversed_cents,excluded.reversed_cents),
         updated_at=case when excluded.reversed_cents>commercial_checkout_reversals.reversed_cents
           then excluded.updated_at else commercial_checkout_reversals.updated_at end`;
+}
+
+/**
+ * Undoes the chargeback of a dispute the firm won.
+ *
+ * Stripe does not order its events, so the win can arrive before
+ * `charge.dispute.created`. The row is then inserted already restored, and the
+ * upsert above leaves `restored_at` alone when the opening event turns up.
+ */
+async function restoreWonDispute(
+  tx: TransactionSql,
+  input: {
+    workspaceId: string;
+    sessionId: string;
+    disputeId: string;
+    amountCents: number;
+    receiptId: string;
+    now: Date;
+  },
+) {
+  await tx`
+    insert into commercial_checkout_reversals(
+      workspace_id,session_id,kind,provider_reference,reversed_cents,first_receipt_id,
+      created_at,updated_at,restored_at
+    ) values(
+      ${input.workspaceId},${input.sessionId},'chargeback',${input.disputeId},
+      ${input.amountCents},${input.receiptId},${input.now},${input.now},${input.now}
+    )
+    on conflict (workspace_id,session_id,kind,provider_reference) do update
+      set restored_at=excluded.restored_at,updated_at=excluded.updated_at
+      where commercial_checkout_reversals.restored_at is null`;
 }
 
 // Retire the quote permanently, even if a later rejection restores the old
@@ -229,6 +277,7 @@ export async function readInvoiceLedger(
   }
   let reversedCents = 0;
   if ((await checkoutInstalled(tx)) && (await checkoutFollowThroughInstalled(tx))) {
+    const outcomesInstalled = await disputeOutcomeInstalled(tx);
     const [reversal] = await tx<{ reversed_cents: string }[]>`
       select coalesce(sum(least(per_session.reversed, per_session.settled)),0)::text as reversed_cents
       from (
@@ -236,6 +285,7 @@ export async function readInvoiceLedger(
         from commercial_checkout_reversals r
         join commercial_checkout_sessions s on s.id=r.session_id and s.workspace_id=r.workspace_id
         where r.workspace_id=${workspaceId} and s.invoice_id=${invoiceId} and s.status='settled'
+          and ${reversalStillCounts(tx, outcomesInstalled)}
         group by s.id, s.amount_cents
       ) per_session`;
     reversedCents = Number(reversal?.reversed_cents ?? 0);
@@ -708,7 +758,11 @@ async function assessStripeEvent(
   if (when > event.signedAt + 5000 || event.signedAt > ctx.now.getTime() + 5000)
     return "chronology";
   if (when < session.created_at.getTime() - 5000) return "chronology";
-  if (event.kind === "refund.succeeded" || event.kind === "chargeback") {
+  if (
+    event.kind === "refund.succeeded" ||
+    event.kind === "chargeback" ||
+    event.kind === "chargeback.won"
+  ) {
     // Stripe event timestamps have one-second resolution and a reversal event
     // can be stamped just before the settlement event. Signed events still
     // have to match the settled session and payment reference exactly.
@@ -721,6 +775,7 @@ async function assessStripeEvent(
       return "ordering";
     if (!session.provider_payment_id || event.providerPaymentId !== session.provider_payment_id)
       return "session";
+    if (event.kind === "chargeback.won") return "chargeback_won";
     return event.kind === "chargeback" ? "chargeback" : "refund";
   }
   if (session.status === "superseded") return "balance";
@@ -740,6 +795,10 @@ export async function recordVerifiedStripeEvent(
   verificationMethod: StripeVerificationMethod,
 ): Promise<Disposition> {
   const { tx, workspaceId, now } = ctx;
+  // Refused before anything is written. The webhook answers 503, so Stripe keeps
+  // resending the win until the migration is there; acknowledging it would lose it.
+  if (event.kind === "chargeback.won" && !(await disputeOutcomeInstalled(tx)))
+    throw new Error("Dispute outcomes are not installed");
   const [prior] = await tx`select body_sha256,disposition from commercial_checkout_receipts
     where workspace_id=${workspaceId} and provider='stripe' and event_id=${event.eventId}
     order by (body_sha256=${event.digest}) desc limit 1`;
@@ -795,6 +854,18 @@ export async function recordVerifiedStripeEvent(
       receiptId: receipt.id,
       now,
     });
+  // Filed for review as well: the client may have paid again in the meantime.
+  if (session && reason === "chargeback_won") {
+    if (!event.providerObjectId) throw new Error("Won dispute has no reference");
+    await restoreWonDispute(tx, {
+      workspaceId,
+      sessionId: session.id,
+      disputeId: event.providerObjectId,
+      amountCents: event.amountCents,
+      receiptId: receipt.id,
+      now,
+    });
+  }
   if (reason && !retryableDecline)
     await tx`insert into commercial_checkout_exceptions(workspace_id,receipt_id,reason)
       values(${workspaceId},${receipt.id},${reason})`;
@@ -899,12 +970,14 @@ export async function readCheckout(
         provider_payment_id: null,
       }));
   const followThrough = hasProvider && (await checkoutFollowThroughInstalled(tx));
+  const outcomesInstalled = followThrough && (await disputeOutcomeInstalled(tx));
   const reversalRows = followThrough
     ? await tx<{ session_id: string; reversed_cents: string }[]>`
         select r.session_id,sum(r.reversed_cents)::text as reversed_cents
         from commercial_checkout_reversals r
         join commercial_checkout_sessions s on s.id=r.session_id and s.workspace_id=r.workspace_id
         where r.workspace_id=${workspaceId} and s.invoice_id=any(${invoiceIds}::uuid[])
+          and ${reversalStillCounts(tx, outcomesInstalled)}
         group by r.session_id`
     : [];
   const reversedBySession = new Map(
@@ -926,7 +999,7 @@ export async function readCheckout(
   type ReceiptRow = {
     id: string;
     event_id: string;
-    event_kind: MockEvent["kind"];
+    event_kind: StripeFinancialEventKind;
     provider: "mock" | "stripe";
     provider_mode: "mock" | "test";
     verification_method: "mock_simulation" | StripeVerificationMethod;
@@ -968,7 +1041,7 @@ export async function readCheckout(
       id: string;
       reason: Reason;
       event_id: string;
-      event_kind: MockEvent["kind"];
+      event_kind: StripeFinancialEventKind;
       invoice_number: string | null;
       currency: string;
       amount_cents: string;

@@ -444,6 +444,36 @@ describe("H4B.1 offline Stripe test-mode runtime", () => {
         amountCents: 50000,
       },
     });
+    const closedDispute = (overrides: Record<string, unknown>) =>
+      verify(
+        stripeEvent("charge.dispute.closed", {
+          id: "dp_test_offline_1234",
+          object: "dispute",
+          payment_intent: providerPaymentId,
+          amount: 50000,
+          currency: "hkd",
+          status: "won",
+          ...overrides,
+        }),
+      );
+    expect(closedDispute({})).toMatchObject({
+      verified: {
+        kind: "chargeback.won",
+        eventType: "charge.dispute.closed",
+        providerPaymentId,
+        providerObjectId: "dp_test_offline_1234",
+        amountCents: 50000,
+        currency: "HKD",
+        account,
+      },
+    });
+    // Only a win gives the money back. Every other ending changes nothing here.
+    for (const status of ["lost", "warning_closed", "charge_refunded", "WON", null, undefined])
+      expect(closedDispute({ status })).toMatchObject({ verified: { kind: "ignored" } });
+    // Without the dispute id there is no telling which chargeback to restore.
+    for (const id of [undefined, "", "dp bad id"])
+      expect(closedDispute({ id })).toEqual({ error: 400 });
+    expect(closedDispute({ amount: "50000" })).toEqual({ error: 400 });
     const ignored = verify(stripeEvent("payment_intent.succeeded", { id: providerPaymentId }));
     expect(ignored).toMatchObject({
       verified: { kind: "ignored", eventId: "evt_offline_0123456789" },

@@ -30,7 +30,7 @@ function fillRequiredFields() {
 
 describe("RequestAccessForm", () => {
   it("passes the chosen pilot workflow and note to the existing review queue", async () => {
-    submitRequestAccessRequest.mockResolvedValue({ ok: true, duplicate: false });
+    submitRequestAccessRequest.mockResolvedValue({ ok: true });
     render(<RequestAccessForm locale="zh-HK" pilot />);
     fillRequiredFields();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "documents" } });
@@ -51,7 +51,7 @@ describe("RequestAccessForm", () => {
   it("labels a pilot without a selected goal, fits the note limit and keeps it on retry", async () => {
     submitRequestAccessRequest
       .mockResolvedValueOnce({ ok: false, code: "error" })
-      .mockResolvedValueOnce({ ok: true, duplicate: true });
+      .mockResolvedValueOnce({ ok: true });
     render(<RequestAccessForm locale="en" pilot />);
     for (const [label, value] of [
       ["Name", "Tester"],
@@ -69,14 +69,14 @@ describe("RequestAccessForm", () => {
     await screen.findByRole("alert");
     expect(note.value).toBe(message);
     fireEvent.click(send);
-    expect((await screen.findByRole("status")).textContent).toContain("already a pending request");
+    expect((await screen.findByRole("status")).textContent).toContain("separate invitation");
     const savedNote = submitRequestAccessRequest.mock.calls[1][0].data.message;
     expect(savedNote).toBe("試行查詢\n" + message);
     expect(savedNote.length).toBeLessThanOrEqual(2000);
   });
 
   it("submits the normalized request and confirms", async () => {
-    submitRequestAccessRequest.mockResolvedValue({ ok: true, duplicate: false });
+    submitRequestAccessRequest.mockResolvedValue({ ok: true });
     render(<RequestAccessForm locale="zh-HK" />);
 
     fillRequiredFields();
@@ -95,16 +95,29 @@ describe("RequestAccessForm", () => {
     });
   });
 
-  it("explains a duplicate without creating a second request", async () => {
-    submitRequestAccessRequest.mockResolvedValue({ ok: true, duplicate: true });
-    render(<RequestAccessForm locale="zh-HK" />);
-
-    fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: "送出申請" }));
-
-    await screen.findByText("已收到申請");
-    expect(screen.getByText(/已有待處理的申請/)).toBeTruthy();
-  });
+  // A build still answering with `duplicate` must not make the page say so: the
+  // confirmation is public and would reveal who has already asked for access.
+  it.each([
+    ["zh-HK", false, "送出申請", "以原有申請為準"],
+    ["zh-HK", true, "送出申請", "以原有申請為準"],
+    ["en", false, "Send request", "the earlier request stands"],
+    ["en", true, "Send request", "the earlier request stands"],
+  ] as const)(
+    "shows one confirmation for new and repeated requests (%s, pilot %s)",
+    async (locale, pilot, button, note) => {
+      const shown: string[] = [];
+      for (const answer of [{ ok: true }, { ok: true, duplicate: true }]) {
+        submitRequestAccessRequest.mockResolvedValue(answer);
+        const view = render(<RequestAccessForm locale={locale} pilot={pilot} />);
+        fireEvent.click(screen.getByRole("checkbox"));
+        fireEvent.submit(screen.getByRole("button", { name: button }).closest("form")!);
+        shown.push((await screen.findByRole("status")).innerHTML);
+        view.unmount();
+      }
+      expect(shown[1]).toBe(shown[0]);
+      expect(shown[0]).toContain(note);
+    },
+  );
 
   it("maps rate-limit and unavailable results to actionable messages", async () => {
     submitRequestAccessRequest.mockResolvedValue({ ok: false, code: "rate-limited" });

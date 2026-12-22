@@ -1,6 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 
-import { createHealthHttpHandler, schedulerCandidateFreshness } from "./health-http";
+import {
+  createHealthHttpHandler,
+  createSharedRead,
+  databaseFingerprint,
+  HEALTH_FAILURE_TTL_MS,
+  HEALTH_READ_TTL_MS,
+  schedulerCandidateFreshness,
+} from "./health-http";
 import type { MaintenanceRunRecord } from "./health";
 
 const NOW = "2026-11-09T03:00:00.000Z";
@@ -42,7 +50,7 @@ function handler(
 }
 
 describe("/api/health", () => {
-  it("returns 200 for a recent clean tick and reports the database identity", async () => {
+  it("returns 200 for a recent clean tick and reports a database fingerprint, not its name", async () => {
     const response = await handler()(new Request("https://app.test/api/health"));
 
     expect(response.status).toBe(200);
@@ -54,7 +62,14 @@ describe("/api/health", () => {
       failing: false,
       evidence: "platform-verified",
     });
-    expect(body.database).toEqual({ database: "neondb", branchId: "br-muddy-mountain-aov8bbku" });
+    // The runbook's own recipe, so an operator can still prove which branch this is.
+    expect(body.database).toEqual({
+      fingerprint: createHash("sha256")
+        .update("neondb:br-muddy-mountain-aov8bbku")
+        .digest("hex")
+        .slice(0, 16),
+    });
+    expect(JSON.stringify(body)).not.toMatch(/neondb|br-muddy|branchId/);
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
@@ -189,6 +204,109 @@ describe("/api/health", () => {
     );
 
     expect(response.status).toBe(405);
+  });
+});
+
+describe("databaseFingerprint", () => {
+  it("separates branches and databases and copes with a missing branch", () => {
+    const values = [
+      databaseFingerprint({ database: "neondb", branchId: "br-a" }),
+      databaseFingerprint({ database: "neondb", branchId: "br-b" }),
+      databaseFingerprint({ database: "other", branchId: "br-a" }),
+      databaseFingerprint({ database: "neondb", branchId: null }),
+    ];
+    expect(new Set(values).size).toBe(values.length);
+    for (const value of values) expect(value).toMatch(/^[0-9a-f]{16}$/);
+  });
+});
+
+describe("createSharedRead", () => {
+  function setup(read: () => Promise<string>) {
+    let now = 1_000_000;
+    const spy = vi.fn(read);
+    return {
+      spy,
+      advance: (ms: number) => (now += ms),
+      shared: createSharedRead(spy, { clock: () => now }),
+    };
+  }
+
+  it("shares one read between concurrent and repeated callers, then reads again", async () => {
+    let finish!: (value: string) => void;
+    const { spy, shared, advance } = setup(() => new Promise((resolve) => (finish = resolve)));
+
+    const both = Promise.all([shared(), shared()]);
+    await Promise.resolve();
+    finish("first");
+    expect(await both).toEqual(["first", "first"]);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    advance(HEALTH_READ_TTL_MS - 1);
+    expect(await shared()).toBe("first");
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    advance(1);
+    const third = shared();
+    await Promise.resolve();
+    finish("second");
+    expect(await third).toBe("second");
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares a failure too, for no longer than a success", async () => {
+    let failing = true;
+    const { spy, shared, advance } = setup(async () => {
+      if (failing) throw Object.assign(new Error("quota"), { code: "53000" });
+      return "recovered";
+    });
+
+    const outcomes = await Promise.allSettled([shared(), shared()]);
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(["rejected", "rejected"]);
+    await expect(shared()).rejects.toMatchObject({ code: "53000" });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(HEALTH_FAILURE_TTL_MS).toBeLessThanOrEqual(HEALTH_READ_TTL_MS);
+
+    failing = false;
+    advance(HEALTH_FAILURE_TTL_MS);
+    expect(await shared()).toBe("recovered");
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not leave every later caller waiting on a read that never returns", async () => {
+    let attempts = 0;
+    const { spy, shared, advance } = setup(() =>
+      ++attempts === 1 ? new Promise<string>(() => undefined) : Promise.resolve("fresh"),
+    );
+    void shared();
+    advance(HEALTH_READ_TTL_MS);
+    expect(await shared()).toBe("fresh");
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("still judges a shared read against the current time", async () => {
+    // Only the database rows are shared. A schedule that goes stale while they
+    // are held must still turn the endpoint to 503.
+    let now = Date.parse(NOW);
+    const read = vi.fn(async () => ({
+      runs: [run({ platformTriggerVerified: true })],
+      candidateRuns: [run({ finishedAt: new Date(now - 7_190_000).toISOString() })],
+      lastScheduledSuccessAt: null,
+      database: { database: "neondb", branchId: null },
+    }));
+    const handle = createHealthHttpHandler({
+      now: () => new Date(now),
+      operatingProfileId: () => "email-first-pilot",
+      readMaintenance: createSharedRead(read, { clock: () => now }),
+    });
+    const get = () => handle(new Request("https://app.test/api/health"));
+
+    const first = await get();
+    now += HEALTH_READ_TTL_MS - 1;
+    const second = await get();
+
+    expect([first.status, second.status]).toEqual([200, 503]);
+    expect((await second.json()).checkedAt).toBe(new Date(now).toISOString());
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });
 

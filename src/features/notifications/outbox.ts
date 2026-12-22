@@ -45,25 +45,41 @@ function dispatchAllowed(sql: QueryClient) {
 /**
  * Bounce, complaint and provider suppressions, firm-wide.
  *
- * The only suppression store today is the pilot live-email ledger, which
- * records a suppression when Resend reports a message bounced, complained or
- * suppressed. The address is the firm's problem whichever workspace learned it,
- * so the outbox honours every row regardless of workspace. Production outbox
- * sends have no event ingestion of their own yet (no Resend webhook), so this
- * is only as complete as that ledger.
+ * Two stores. `notification_email_suppressions` (0101) is written by the Resend
+ * webhook (`resend-webhook.ts`) for mail this outbox sent. The pilot live-email
+ * ledger (0094) records what the internal readiness lane learned. The address is
+ * the firm's problem whichever of them learned it, so the outbox honours every
+ * row of both, regardless of workspace. Without a configured webhook only the
+ * pilot ledger is ever written, and bounces of production mail go unnoticed.
  */
-async function suppressionStorePresent(sql: QueryClient): Promise<boolean> {
-  // 0094 is rollout-optional: a database without the ledger must keep
-  // dispatching rather than fail every claim on a missing relation.
-  const [row] = await sql<{ present: boolean }[]>`
-    select to_regclass('pilot_live_email_suppressions') is not null as present`;
-  return row?.present === true;
+type SuppressionStores = { pilot: boolean; webhook: boolean };
+async function suppressionStores(sql: QueryClient): Promise<SuppressionStores> {
+  // Both migrations are rollout-optional, and either can be missing alone: a
+  // database without them must keep dispatching rather than fail every claim on
+  // a missing relation.
+  const [row] = await sql<SuppressionStores[]>`
+    select to_regclass('pilot_live_email_suppressions') is not null as pilot,
+      to_regclass('notification_email_suppressions') is not null as webhook`;
+  return { pilot: row?.pilot === true, webhook: row?.webhook === true };
 }
-function recipientNotSuppressed(sql: QueryClient, storePresent: boolean) {
-  if (!storePresent) return sql`true`;
-  return sql`(notification_outbox.channel <> 'email' or notification_outbox.recipient is null or not exists (
-    select 1 from pilot_live_email_suppressions suppression
-    where lower(suppression.email) = lower(btrim(notification_outbox.recipient))
+function recipientNotSuppressed(sql: QueryClient, stores: SuppressionStores) {
+  if (!stores.pilot && !stores.webhook) return sql`true`;
+  return sql`(notification_outbox.channel <> 'email' or notification_outbox.recipient is null or not (
+    ${
+      stores.pilot
+        ? sql`exists (
+            select 1 from pilot_live_email_suppressions suppression
+            where lower(suppression.email) = lower(btrim(notification_outbox.recipient))
+          )`
+        : sql`false`
+    } or ${
+      stores.webhook
+        ? sql`exists (
+            select 1 from notification_email_suppressions suppression
+            where suppression.email = lower(btrim(notification_outbox.recipient))
+          )`
+        : sql`false`
+    }
   ))`;
 }
 // Outside the client send window only staff-internal SLA alerts may be claimed.
@@ -353,7 +369,7 @@ export function createNotificationOutboxRepository(
       const channels = options?.channels ? [...options.channels] : null;
       if (channels?.length === 0) return [];
       return withTransaction(sql, async (tx) => {
-        const suppressionStore = await suppressionStorePresent(tx);
+        const suppressions = await suppressionStores(tx);
         const rows = await tx<NotificationRow[]>`
           select * from notification_outbox
           where attempt_count < max_attempts
@@ -374,7 +390,7 @@ export function createNotificationOutboxRepository(
             and company_id not in (select id from companies where data_origin <> 'client')
             and (${channels}::text[] is null or channel = any(${channels}::text[]))
           and ${dispatchAllowed(tx)} and ${reminderAllowed(tx)}
-            and ${recipientNotSuppressed(tx, suppressionStore)}
+            and ${recipientNotSuppressed(tx, suppressions)}
             and ${sendWindowAllows(tx, options?.clientFacing)}
             and not exists(select 1 from annual_return_cases h where h.company_id=notification_outbox.company_id and h.import_origin='historical' and (h.id::text=notification_outbox.payload->>'caseId' or exists(select 1 from work_items hw where hw.id=notification_outbox.work_item_id and hw.annual_return_case_id=h.id)))
             -- A marker means a transport call was BEGUN for this row and no
@@ -625,7 +641,8 @@ export function createNotificationOutboxRepository(
       return rows.length === 1;
     },
     async cancelSuppressedRecipients(now) {
-      if (!(await suppressionStorePresent(sql))) return { cancelled: 0 };
+      const suppressions = await suppressionStores(sql);
+      if (!suppressions.pilot && !suppressions.webhook) return { cancelled: 0 };
       const rows = await sql<{ id: string }[]>`
         update notification_outbox
         set status = 'cancelled', updated_at = now(),
@@ -637,7 +654,7 @@ export function createNotificationOutboxRepository(
           and redacted_at is null
           and attempt_count < max_attempts
           and next_attempt_at <= ${now}
-          and not ${recipientNotSuppressed(sql, true)}
+          and not ${recipientNotSuppressed(sql, suppressions)}
         returning id
       `;
       return { cancelled: rows.length };
