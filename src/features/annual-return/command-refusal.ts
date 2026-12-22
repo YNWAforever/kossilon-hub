@@ -12,6 +12,10 @@ const REFUSALS = [
   /^Payment received requires\b/,
   /^Filing receipt has already been accepted\b/,
   /^Filing proof requires\b/,
+  /^Duplicate payment proof\b/,
+  /^Payment proof needs current\b/,
+  /^Payment not found in case\b/,
+  /^Returned proof requires\b/,
   /^(?:Annual return case|Checklist item) not found\b/,
 ];
 

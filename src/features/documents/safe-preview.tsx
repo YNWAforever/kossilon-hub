@@ -83,7 +83,10 @@ function DocumentPreview({
       {error ? <p role="alert">預覽未能載入或版本已更新，請重新載入案件。</p> : null}
       {source ? (
         source.type === "application/pdf" ? (
-          <iframe title={title} sandbox="" src={source.url} className="mt-2 h-80 w-full border" />
+          // Not sandboxed: Chrome refuses to draw a PDF in a sandboxed frame, so
+          // reviewers saw a broken page. The type check above is what keeps
+          // anything but a PDF (HTML, SVG) out of this same-origin frame.
+          <iframe title={title} src={source.url} className="mt-2 h-96 w-full border" />
         ) : (
           <img alt={title} src={source.url} className="mt-2 max-h-80" />
         )

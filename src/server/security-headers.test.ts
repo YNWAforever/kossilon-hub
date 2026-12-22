@@ -45,6 +45,8 @@ describe("security headers", () => {
     expect(headers["strict-transport-security"]).toBeUndefined();
     expect(CONTENT_SECURITY_POLICY).toContain("frame-ancestors 'none'");
     expect(CONTENT_SECURITY_POLICY).toContain("object-src 'none'");
+    // PDF previews are framed from bytes the page already holds.
+    expect(CONTENT_SECURITY_POLICY).toContain("frame-src 'self' blob:");
   });
   it("emits no CSP when disabled but keeps the cheap headers", () => {
     const headers = securityHeaders({ mode: "off", isProduction: true });

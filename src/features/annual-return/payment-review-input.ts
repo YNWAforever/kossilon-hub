@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pastOrTodaySchema } from "@/lib/calendar-date";
 export const PAYMENT_RETURN_REASONS = [
   "unreadable",
   "amount_mismatch",
@@ -28,7 +29,7 @@ export const recordPaymentEvidenceSchema = z
       .string()
       .regex(/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/)
       .refine((v) => Number(v) > 0, "Amount must be positive"),
-    receivedOn: date,
+    receivedOn: date.pipe(pastOrTodaySchema),
     reference: z.string().trim().min(1).max(200).optional(),
   })
   .strict();

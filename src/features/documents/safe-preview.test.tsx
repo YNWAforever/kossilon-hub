@@ -135,3 +135,18 @@ it("admits only one pending download for same-turn preview clicks", async () => 
   await screen.findByTitle("付款憑證預覽");
   expect(createUrl).toHaveBeenCalledTimes(1);
 });
+
+// Chrome draws a broken-page icon instead of a PDF inside any sandboxed frame.
+it("shows a PDF in a frame Chrome will draw it in", async () => {
+  render(<SafeDocumentPreview document={document} />);
+  fireEvent.click(screen.getByRole("button", { name: "預覽當前付款憑證" }));
+  expect((await screen.findByTitle("付款憑證預覽")).hasAttribute("sandbox")).toBe(false);
+});
+
+it("never frames bytes that are not a PDF or an image", async () => {
+  download.mockResolvedValue({ blob: new Blob(["<script>"], { type: "text/html" }) });
+  render(<SafeDocumentPreview document={document} />);
+  fireEvent.click(screen.getByRole("button", { name: "預覽當前付款憑證" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.queryByTitle("付款憑證預覽")).toBeNull();
+});

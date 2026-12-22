@@ -63,6 +63,20 @@ const KNOWN_SENTENCES: ReadonlyArray<
     /^(?:Shareholding|Controller) has already ceased; the recorded cessation date is kept\.?$/,
     "此紀錄已終止，系統會保留原有終止日期。",
   ],
+  // Payment proofs.
+  [
+    /^Duplicate payment proof cannot create additional credit\.?$/,
+    "此付款憑證已記錄過，不能重複入賬。",
+  ],
+  [
+    /^Payment proof needs current same-case bytes and genuine scan evidence\.?$/,
+    "此付款憑證未完成安全掃描，或不屬於此案件，暫不能使用。",
+  ],
+  [/^Payment not found in case\.?$/, "此案件未有付款紀錄。"],
+  [
+    /^Returned proof requires an additive replacement before review\.?$/,
+    "此付款憑證已退回，請待客戶補傳新檔案後再覆核。",
+  ],
   // Uploads.
   [/^Upload intent expired\.?$/, "上載已逾時，請重新選擇檔案。"],
   [/^Upload is missing chunks; resend the file\.?$/, "上載未完整，請重新上載檔案。"],
