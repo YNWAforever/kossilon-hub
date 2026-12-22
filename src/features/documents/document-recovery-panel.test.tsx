@@ -20,6 +20,7 @@ const rpc = vi.hoisted(() => ({
   previewDocumentRecovery: vi.fn(),
   createDocumentUploadIntent: vi.fn(),
   finalizeDocumentUpload: vi.fn(),
+  uploadDocumentChunk: vi.fn(),
   readDocumentUploadReceipt: vi.fn(),
   readOpenDocumentRecovery: vi.fn(),
 }));
@@ -180,9 +181,11 @@ describe("controlled document recovery", () => {
         },
       }),
     });
-    expect(rpc.finalizeDocumentUpload).toHaveBeenCalledWith({
-      data: { intentId: "new-intent", bodyBase64: "AQIDBA==" },
+    // H5: the bytes travel as staged chunks; finalize carries no body.
+    expect(rpc.uploadDocumentChunk).toHaveBeenCalledWith({
+      data: { intentId: "new-intent", chunkIndex: 0, bodyBase64: "AQIDBA==" },
     });
+    expect(rpc.finalizeDocumentUpload).toHaveBeenCalledWith({ data: { intentId: "new-intent" } });
     expect(onRecovered).toHaveBeenCalledTimes(1);
   });
   it("retains the intent and refuses automatic retry after an unknown finalise outcome", async () => {
@@ -418,8 +421,11 @@ describe("controlled document recovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "以所選檔案完成補傳" }));
     await screen.findByText("已收取補傳檔案，等待掃描及覆核。");
     expect(rpc.finalizeDocumentUpload).toHaveBeenCalledTimes(1);
+    expect(rpc.uploadDocumentChunk).toHaveBeenCalledWith({
+      data: { intentId: "existing-intent", chunkIndex: 0, bodyBase64: "AQIDBA==" },
+    });
     expect(rpc.finalizeDocumentUpload).toHaveBeenCalledWith({
-      data: { intentId: "existing-intent", bodyBase64: "AQIDBA==" },
+      data: { intentId: "existing-intent" },
     });
     expect(rpc.createDocumentUploadIntent).not.toHaveBeenCalled();
     expect(onRecovered).toHaveBeenCalledTimes(1);

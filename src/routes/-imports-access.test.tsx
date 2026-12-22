@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createHash } from "node:crypto";
+import { UPLOAD_CHUNK_BASE64_LENGTH } from "@/lib/chunked-upload";
 import { Suspense, type ComponentType, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AuthenticatedActor } from "@/features/auth/types";
@@ -10,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   dataMode: "production" as "production" | "demo",
   list: vi.fn(),
   options: vi.fn(),
+  createUpload: vi.fn(),
+  chunk: vi.fn(),
+  stage: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
@@ -42,7 +47,9 @@ vi.mock("@/features/nar-import/server-fns", () => ({
   getNarImportBatchReview: vi.fn(),
   confirmNarBatchYear: vi.fn(),
   mapNarImportCompany: vi.fn(),
-  stageNarImportBatch: vi.fn(),
+  stageNarImportBatch: mocks.stage,
+  createNarImportUpload: mocks.createUpload,
+  uploadNarImportChunk: mocks.chunk,
 }));
 vi.mock("@/features/nar-import/apply-panel", () => ({ NarApplyPanel: () => null }));
 import { Route } from "./imports";
@@ -128,4 +135,48 @@ it("keeps the backend batch-review policy Admin-only", async () => {
     ),
   ).rejects.toThrow(/Admin/);
   expect(repository.getBatch).not.toHaveBeenCalled();
+});
+
+/**
+ * H5: Vercel refuses request bodies over 4.5 MB. A 5 MB workbook used to be
+ * sent whole as base64 in one request and failed with a platform 413; it now
+ * goes as staged 2 MiB chunks, and staging names only the upload session.
+ */
+it("sends a workbook over 4.5 MB as chunks bound to an upload session", async () => {
+  mocks.role = "Admin";
+  const sessionId = "44444444-4444-4444-8444-444444444444";
+  const bytes = new Uint8Array(5 * 1024 * 1024).map((_, index) => index % 251);
+  mocks.createUpload.mockResolvedValue({ sessionId, chunkBytes: 2 * 1024 * 1024, chunkCount: 3 });
+  mocks.chunk.mockResolvedValue({});
+  mocks.stage.mockResolvedValue({
+    batch: { id: "55555555-5555-4555-8555-555555555555" },
+    reused: false,
+    skippedRowNumbers: [],
+    sheetIssues: [],
+  });
+  await mountImport();
+  const file = new File([bytes], "nar.xlsx", {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+  fireEvent.change(await screen.findByLabelText("月表檔案"), { target: { files: [file] } });
+  fireEvent.click(screen.getByRole("button", { name: "讀取並預覽" }));
+  await waitFor(() => expect(mocks.stage).toHaveBeenCalledOnce());
+
+  expect(mocks.createUpload).toHaveBeenCalledWith({
+    data: {
+      fileName: "nar.xlsx",
+      sizeBytes: bytes.byteLength,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    },
+  });
+  const chunkCalls = mocks.chunk.mock.calls.map((call) => call[0].data);
+  expect(chunkCalls.map((data) => data.chunkIndex)).toEqual([0, 1, 2]);
+  expect(chunkCalls.every((data) => data.sessionId === sessionId)).toBe(true);
+  expect(chunkCalls.every((data) => data.bodyBase64.length <= UPLOAD_CHUNK_BASE64_LENGTH)).toBe(
+    true,
+  );
+  const staged = mocks.stage.mock.calls[0][0].data;
+  expect(staged).toMatchObject({ sessionId });
+  expect(staged).not.toHaveProperty("bodyBase64");
 });

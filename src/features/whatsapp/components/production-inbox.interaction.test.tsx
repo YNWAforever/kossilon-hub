@@ -254,9 +254,9 @@ describe("production WhatsApp inbox", () => {
   });
 
   it("offers no free-text composer", async () => {
-    // Production sending is template-only — queueWhatsAppTemplateMessage requires a
-    // template name, a category and a case id. A reply box here could not be wired
-    // to anything, which is what made the demo one misleading.
+    // Production sending only goes through governed flows (annual-return reminder,
+    // approved follow-up draft). A reply box here could not be wired to anything,
+    // which is what made the demo one misleading.
     serverFns.listWhatsAppConversations.mockResolvedValue([makeConversation()]);
     const { container } = renderInbox();
 

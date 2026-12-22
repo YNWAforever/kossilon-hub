@@ -23,30 +23,66 @@ function sqlForTests(): SqlClient {
 async function cleanupCorporateChangeFixtures() {
   if (!databaseUrl) return;
   const sql = sqlForTests();
-  const companyId = testUuid(TEST_COMPANY_UUID_PREFIX, 1);
-  await sql`delete from work_items where company_id = ${companyId}`;
-  await sql`delete from corporate_change_requests where company_id = ${companyId}`;
-  await sql`delete from officers where company_id = ${companyId}`;
-  await sql`delete from shareholdings where company_id = ${companyId}`;
-  await sql`delete from companies where id = ${companyId}`;
+  for (const sequence of [1, 2]) {
+    const companyId = testUuid(TEST_COMPANY_UUID_PREFIX, sequence);
+    await sql`delete from work_items where company_id = ${companyId}`;
+    await sql`delete from corporate_change_requests where company_id = ${companyId}`;
+    await sql`delete from officers where company_id = ${companyId}`;
+    await sql`delete from shareholdings where company_id = ${companyId}`;
+    await sql`delete from companies where id = ${companyId}`;
+  }
 }
 
-async function seedTestCompany(): Promise<string> {
+async function seedTestCompany(sequence = 1): Promise<string> {
   const sql = sqlForTests();
-  const companyId = testUuid(TEST_COMPANY_UUID_PREFIX, 1);
+  const companyId = testUuid(TEST_COMPANY_UUID_PREFIX, sequence);
+  const crNumber = `TEST-CCR-9800000${sequence}`;
+  const brNumber = `TEST-CBR-9800000${sequence}`;
   await sql`
     insert into companies (
       id, company_name, cr_number, br_number, incorporation_date,
       annual_return_basis_date, registered_office, company_secretary,
       status, assigned_owner_id, assigned_team_id
     ) values (
-      ${companyId}, 'Test Corporate Change Co Ltd', 'TEST-CCR-98000001', 'TEST-CBR-98000001',
+      ${companyId}, ${`Test Corporate Change Co ${sequence} Ltd`}, ${crNumber}, ${brNumber},
       '2020-01-01', '2027-01-01', '1 Test Street, Hong Kong', 'Original Secretary',
       'active', ${USER_AMY_ID}, '10000000-0000-0000-0000-000000000001'
     )
     on conflict (id) do nothing
   `;
   return companyId;
+}
+
+async function seedHolding(
+  companyId: string,
+  shareholderName: string,
+  numberOfShares: number,
+  shareClass = "Ordinary",
+) {
+  const clients = createClientRepository(databaseUrl!);
+  try {
+    const detail = await clients.recordShareholding({
+      companyId,
+      shareholderName,
+      shareholderAddress: null,
+      shareClass,
+      numberOfShares,
+      allotmentDate: "2020-01-01",
+      actorId: USER_AMY_ID,
+    });
+    return detail.shareholdings.find((s) => s.shareholderName === shareholderName)!;
+  } finally {
+    await clients.close();
+  }
+}
+
+async function advanceToFiled(
+  repository: ReturnType<typeof createCorporateChangeRequestRepository>,
+  requestId: string,
+) {
+  for (const toStatus of ["Documents pending", "Ready to file", "Filed with Registrar"] as const) {
+    await repository.transitionStatus({ requestId, toStatus, actorId: USER_AMY_ID });
+  }
 }
 
 describe.skipIf(!databaseUrl)("corporate change request repository", () => {
@@ -684,6 +720,158 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
       expect(detail!.shareholdings.length).toBe(shareholdingCountBefore);
       await clientsAfter.close();
 
+      await repository.close();
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "rejects a share_transfer whose transferor or transferee holding belongs to another company",
+    async () => {
+      const companyId = await seedTestCompany(1);
+      const otherCompanyId = await seedTestCompany(2);
+      const ownHolding = await seedHolding(companyId, "Own Holder", 1000);
+      const foreignHolding = await seedHolding(otherCompanyId, "Foreign Holder", 1000);
+
+      const repository = createCorporateChangeRequestRepository(databaseUrl!);
+      const base = {
+        changeType: "share_transfer" as const,
+        companyId,
+        quotedFee: 2500,
+        sharesTransferred: 100,
+        consideration: 100000,
+        stampDutyAmount: 200,
+        actorId: USER_AMY_ID,
+      };
+      await expect(
+        repository.createRequest({
+          ...base,
+          transferorShareholdingId: foreignHolding.id,
+          transfereeShareholdingId: null,
+          transfereeNewShareholderName: "New Holder",
+          transfereeNewShareholderAddress: null,
+        }),
+      ).rejects.toThrow(/does not belong to this company/);
+      await expect(
+        repository.createRequest({
+          ...base,
+          transferorShareholdingId: ownHolding.id,
+          transfereeShareholdingId: foreignHolding.id,
+          transfereeNewShareholderName: null,
+          transfereeNewShareholderAddress: null,
+        }),
+      ).rejects.toThrow(/does not belong to this company/);
+
+      const sql = sqlForTests();
+      const [foreignAfter] = await sql<{ number_of_shares: number }[]>`
+        select number_of_shares from shareholdings where id = ${foreignHolding.id}`;
+      expect(foreignAfter.number_of_shares).toBe(1000);
+      const requests = await sql`
+        select id from corporate_change_requests where company_id = ${companyId}`;
+      expect(requests).toHaveLength(0);
+
+      await repository.close();
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "rejects a share_transfer from a ceased holding at create time",
+    async () => {
+      const companyId = await seedTestCompany();
+      const holding = await seedHolding(companyId, "Former Holder", 300);
+      await sqlForTests()`
+        update shareholdings set cessation_date = '2024-01-01' where id = ${holding.id}`;
+
+      const repository = createCorporateChangeRequestRepository(databaseUrl!);
+      await expect(
+        repository.createRequest({
+          changeType: "share_transfer",
+          companyId,
+          quotedFee: 2500,
+          transferorShareholdingId: holding.id,
+          sharesTransferred: 300,
+          consideration: 300000,
+          stampDutyAmount: 600,
+          transfereeShareholdingId: null,
+          transfereeNewShareholderName: "Buyer",
+          transfereeNewShareholderAddress: null,
+          actorId: USER_AMY_ID,
+        }),
+      ).rejects.toThrow(/has ceased/);
+      await repository.close();
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses to complete a second transfer of shares the transferor no longer holds",
+    async () => {
+      const companyId = await seedTestCompany();
+      const holding = await seedHolding(companyId, "Double Seller", 100);
+
+      const repository = createCorporateChangeRequestRepository(databaseUrl!);
+      const transferAll = (buyer: string) =>
+        repository.createRequest({
+          changeType: "share_transfer",
+          companyId,
+          quotedFee: 2500,
+          transferorShareholdingId: holding.id,
+          sharesTransferred: 100,
+          consideration: 100000,
+          stampDutyAmount: 200,
+          transfereeShareholdingId: null,
+          transfereeNewShareholderName: buyer,
+          transfereeNewShareholderAddress: null,
+          actorId: USER_AMY_ID,
+        });
+      const first = await transferAll("Buyer One");
+      const second = await transferAll("Buyer Two");
+      await advanceToFiled(repository, first.id);
+      await advanceToFiled(repository, second.id);
+
+      await repository.completeRequest({ requestId: first.id, actorId: USER_AMY_ID });
+      await expect(
+        repository.completeRequest({ requestId: second.id, actorId: USER_AMY_ID }),
+      ).rejects.toThrow(/has ceased/);
+
+      const sql = sqlForTests();
+      const holders = await sql<{ shareholder_name: string; number_of_shares: number }[]>`
+        select shareholder_name, number_of_shares from shareholdings
+        where company_id = ${companyId} and cessation_date is null order by shareholder_name`;
+      expect(holders).toEqual([{ shareholder_name: "Buyer One", number_of_shares: 100 }]);
+      await repository.close();
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "gives a new transferee the transferor's share class",
+    async () => {
+      const companyId = await seedTestCompany();
+      const holding = await seedHolding(companyId, "Preference Seller", 500, "Preference");
+
+      const repository = createCorporateChangeRequestRepository(databaseUrl!);
+      const created = await repository.createRequest({
+        changeType: "share_transfer",
+        companyId,
+        quotedFee: 2500,
+        transferorShareholdingId: holding.id,
+        sharesTransferred: 200,
+        consideration: 200000,
+        stampDutyAmount: 400,
+        transfereeShareholdingId: null,
+        transfereeNewShareholderName: "Preference Buyer",
+        transfereeNewShareholderAddress: null,
+        actorId: USER_AMY_ID,
+      });
+      await advanceToFiled(repository, created.id);
+      await repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID });
+
+      const [buyer] = await sqlForTests()<{ share_class: string }[]>`
+        select share_class from shareholdings
+        where company_id = ${companyId} and shareholder_name = 'Preference Buyer'`;
+      expect(buyer.share_class).toBe("Preference");
       await repository.close();
     },
     INTEGRATION_TEST_TIMEOUT_MS,

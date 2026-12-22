@@ -9,8 +9,6 @@ import {
   listWhatsAppConversationsInputSchema,
   processWhatsAppInboundWebhookWithRepository,
   processWhatsAppInboundWebhookInputSchema,
-  queueWhatsAppTemplateMessageForActor,
-  queueWhatsAppTemplateMessageInputSchema,
 } from "./server-fns";
 
 it("reports presence only and never claims runtime verification from bindings", () => {
@@ -57,32 +55,6 @@ describe("WhatsApp server function validation", () => {
       processWhatsAppInboundWebhookInputSchema.parse({
         signatureValid: true,
         payload: null,
-      }),
-    ).toThrow();
-  });
-
-  it("validates outbound template queue payloads and defaults language", () => {
-    const parsed = queueWhatsAppTemplateMessageInputSchema.parse({
-      actorId: "95100000-0000-0000-0000-000000000001",
-      caseId: "95300000-0000-0000-0000-000000000001",
-      toPhone: "+852 6999 0001",
-      templateName: "annual_return_30_day",
-      category: "annual_return",
-      body: "Please send the missing NAR1 documents.",
-    });
-
-    expect(parsed).toMatchObject({
-      languageCode: "en",
-      category: "annual_return",
-    });
-    expect(() =>
-      queueWhatsAppTemplateMessageInputSchema.parse({
-        actorId: "not-a-uuid",
-        caseId: "95300000-0000-0000-0000-000000000001",
-        toPhone: " ",
-        templateName: "",
-        category: "annual_return",
-        body: "",
       }),
     ).toThrow();
   });
@@ -333,130 +305,16 @@ describe("WhatsApp inbox reads", () => {
   });
 });
 
-describe("queueWhatsAppTemplateMessageForActor", () => {
-  const CASE_ID = "44444444-4444-4444-8444-444444444444";
-  const OWNER_ID = "22222222-2222-4222-8222-222222222222";
-  const TEAM_ID = "33333333-3333-4333-8333-333333333333";
-
-  function actor(overrides: Partial<AuthenticatedActor> = {}): AuthenticatedActor {
-    return {
-      authUserId: "auth-user",
-      userId: OWNER_ID,
-      role: "Staff",
-      teamId: TEAM_ID,
-      active: true,
-      ...overrides,
-    };
-  }
-
-  function repositoryStub(caseOverrides: Record<string, unknown> = {}) {
-    return {
-      getCaseAuthorizationContext: vi.fn().mockResolvedValue({
-        id: CASE_ID,
-        companyName: "Harbour Holdings Limited",
-        companyTeamId: TEAM_ID,
-        ownerId: OWNER_ID,
-        reviewerId: null,
-        ...caseOverrides,
-      }),
-      queueOutboundTemplateMessage: vi.fn().mockResolvedValue({
-        id: "message-1",
-        provider: "woztell",
-        direction: "outbound",
-        status: "queued",
-        companyId: "company-1",
-        caseId: CASE_ID,
-      }),
-    };
-  }
-
-  const input = {
-    caseId: CASE_ID,
-    toPhone: "+85290000001",
-    templateName: "annual_return_reminder",
-    languageCode: "en",
-    category: "annual_return" as const,
-    body: "Your annual return is due.",
-  };
-
-  // The regression: actorId used to come from the request body, so a caller could
-  // attribute a client-facing message to any staff member.
-  it("attributes the message to the resolved actor, not to client input", async () => {
-    const repository = repositoryStub();
-
-    await queueWhatsAppTemplateMessageForActor(
-      actor(),
-      { ...input, actorId: "99999999-9999-4999-8999-999999999999" } as never,
-      { repository },
-    );
-
-    expect(repository.queueOutboundTemplateMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ actorId: OWNER_ID }),
-    );
-  });
-
-  it("refuses a client actor", async () => {
-    const repository = repositoryStub();
-
-    await expect(
-      queueWhatsAppTemplateMessageForActor(
-        actor({ role: "Client", userId: null, teamId: null }),
-        input,
-        { repository },
-      ),
-    ).rejects.toThrow(/^Forbidden:/);
-    expect(repository.queueOutboundTemplateMessage).not.toHaveBeenCalled();
-  });
-
-  it("refuses an inactive staff actor", async () => {
-    const repository = repositoryStub();
-
-    await expect(
-      queueWhatsAppTemplateMessageForActor(actor({ active: false }), input, { repository }),
-    ).rejects.toThrow(/^Forbidden:/);
-    expect(repository.queueOutboundTemplateMessage).not.toHaveBeenCalled();
-  });
-
-  // Staff-only is not enough on its own: a staff member from another team has no
-  // business messaging this case's client.
-  it("refuses a staff actor who neither owns, reviews nor manages the case", async () => {
-    const repository = repositoryStub({
-      companyTeamId: "55555555-5555-4555-8555-555555555555",
-      ownerId: "66666666-6666-4666-8666-666666666666",
-    });
-
-    await expect(
-      queueWhatsAppTemplateMessageForActor(actor(), input, { repository }),
-    ).rejects.toThrow(/Only assigned staff/);
-    expect(repository.queueOutboundTemplateMessage).not.toHaveBeenCalled();
-  });
-
-  it("allows the team manager of the case", async () => {
-    const repository = repositoryStub({
-      ownerId: "66666666-6666-4666-8666-666666666666",
-    });
-
-    await expect(
-      queueWhatsAppTemplateMessageForActor(actor({ role: "Manager" }), input, { repository }),
-    ).resolves.toEqual(expect.objectContaining({ caseId: CASE_ID }));
-  });
-
-  it("refuses a case that does not exist", async () => {
-    const repository = repositoryStub();
-    repository.getCaseAuthorizationContext.mockResolvedValueOnce(null);
-
-    await expect(
-      queueWhatsAppTemplateMessageForActor(actor(), input, { repository }),
-    ).rejects.toThrow(/not found/);
-    expect(repository.queueOutboundTemplateMessage).not.toHaveBeenCalled();
-  });
-
-  it("no longer accepts an actorId in its input schema", () => {
-    const parsed = queueWhatsAppTemplateMessageInputSchema.parse({
-      ...input,
-      actorId: "99999999-9999-4999-8999-999999999999",
-    });
-
-    expect(parsed).not.toHaveProperty("actorId");
+describe("ungoverned outbound sends", () => {
+  // Every outbound WhatsApp message must go through a governed flow: the annual
+  // return reminder (recipient must be a contact on file for the case's company)
+  // or the approved follow-up draft (approved template, derived body). A generic
+  // RPC taking any phone number and any body from the caller bypassed both, and
+  // overwrote the firm-wide template row with the caller's text.
+  it("does not expose a free-form template send RPC", async () => {
+    const serverFns = await import("./server-fns");
+    expect(serverFns).not.toHaveProperty("queueWhatsAppTemplateMessage");
+    expect(serverFns).not.toHaveProperty("queueWhatsAppTemplateMessageForActor");
+    expect(serverFns).not.toHaveProperty("queueWhatsAppTemplateMessageInputSchema");
   });
 });

@@ -46,6 +46,8 @@ describe("EXPECTED_MIGRATIONS tracks db/migrations", () => {
     "0095_commercial_control_plane.sql",
     "0096_mock_checkout.sql",
     "0097_provider_checkout.sql",
+    "0098_close_stale_annual_return_work_items.sql",
+    "0099_chunked_upload_staging.sql",
   ])("keeps %s rollout-optional until its feature is enabled", (id) => {
     expect(ROLLOUT_OPTIONAL_MIGRATIONS).toContain(id);
     const before = ledger(EXPECTED_MIGRATIONS.filter((name) => name !== id));
@@ -236,6 +238,8 @@ describe("reviewed historical lineage", () => {
     "0095_commercial_control_plane.sql",
     "0096_mock_checkout.sql",
     "0097_provider_checkout.sql",
+    "0098_close_stale_annual_return_work_items.sql",
+    "0099_chunked_upload_staging.sql",
   ]);
   const receipt = {
     id: HISTORICAL_RELEASE_RECEIPT.id,

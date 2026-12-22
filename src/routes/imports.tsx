@@ -19,8 +19,11 @@ import {
   confirmNarBatchYear,
   listNarImportBatches,
   mapNarImportCompany,
+  createNarImportUpload,
   stageNarImportBatch,
+  uploadNarImportChunk,
 } from "@/features/nar-import/server-fns";
+import { sendFileInChunks, uploadProgressLabel } from "@/lib/chunked-upload";
 import { formatDate } from "@/lib/format-date";
 
 /**
@@ -59,15 +62,11 @@ const DISPOSITION_TONES: Record<NarRowDisposition, string> = {
   needsCompanyMapping: "bg-status-orange-soft text-status-orange-text",
 };
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  // Chunked: String.fromCharCode(...bytes) on a multi-megabyte workbook exceeds
-  // the argument limit and throws.
-  const chunk = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-  }
-  return btoa(binary);
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes).buffer);
+  return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join(
+    "",
+  );
 }
 
 function ImportsRoute() {
@@ -97,6 +96,7 @@ function ImportsWorkspace({
   const [sheetName, setSheetName] = useState("");
   const [batchId, setBatchId] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [uploadProgress, setUploadProgress] = useState<string | undefined>();
   const [legacyYear, setLegacyYear] = useState("");
   const [legacyReason, setLegacyReason] = useState("");
   const [legacyYearAck, setLegacyYearAck] = useState(false);
@@ -132,10 +132,24 @@ function ImportsWorkspace({
     mutationFn: async () => {
       if (!file) throw new Error("請先選擇月表檔案。");
       const bytes = new Uint8Array(await file.arrayBuffer());
+      // Chunked (H5): Vercel refuses request bodies over 4.5 MB, so the workbook
+      // is staged on the server in 2 MiB pieces under an upload session and the
+      // stage call names only that session.
+      const { sessionId } = await createNarImportUpload({
+        data: { fileName: file.name, sizeBytes: bytes.byteLength, sha256: await sha256Hex(bytes) },
+      });
+      try {
+        await sendFileInChunks(
+          bytes,
+          (chunk) => uploadNarImportChunk({ data: { sessionId, ...chunk } }),
+          { onProgress: (sent, total) => setUploadProgress(uploadProgressLabel(sent, total)) },
+        );
+      } finally {
+        setUploadProgress(undefined);
+      }
       return stageNarImportBatch({
         data: {
-          fileName: file.name,
-          bodyBase64: bytesToBase64(bytes),
+          sessionId,
           ...(sheetName.trim() ? { sheetName: sheetName.trim() } : {}),
           returnYear,
         },
@@ -255,7 +269,7 @@ function ImportsWorkspace({
             onClick={() => stageMutation.mutate()}
             type="button"
           >
-            {stageMutation.isPending ? "讀取中…" : "讀取並預覽"}
+            {stageMutation.isPending ? (uploadProgress ?? "讀取中…") : "讀取並預覽"}
           </Button>
         </div>
 

@@ -90,6 +90,14 @@ type RequestRow = {
   updated_at: string | Date;
 };
 
+type ActiveShareholdingRow = {
+  id: string;
+  company_id: string;
+  number_of_shares: number;
+  share_class: string;
+  cessation_date: string | null;
+};
+
 type ChecklistRow = {
   id: string;
   request_id: string;
@@ -307,6 +315,36 @@ export function createCorporateChangeRequestRepository(
     return rows[0].assigned_team_id;
   }
 
+  /**
+   * A share transfer names its holdings by ID only, and the FK on
+   * corporate_change_requests does not tie them to the request's company. Without
+   * this, a request for company A could name company B's holding and completing it
+   * would rewrite B's register. A ceased holding has no shares left to transfer: its
+   * row keeps the historical count, so it must not be spent again.
+   */
+  async function readActiveShareholding(
+    tx: TransactionSqlClient,
+    companyId: string,
+    shareholdingId: string,
+    role: "Transferor" | "Transferee",
+    options: { forUpdate: boolean },
+  ) {
+    const rows = options.forUpdate
+      ? await tx<ActiveShareholdingRow[]>`
+          select id, company_id, number_of_shares, share_class, cessation_date::text
+          from shareholdings where id = ${shareholdingId} for update`
+      : await tx<ActiveShareholdingRow[]>`
+          select id, company_id, number_of_shares, share_class, cessation_date::text
+          from shareholdings where id = ${shareholdingId}`;
+    const row = rows[0];
+    if (!row) throw new Error(`${role} shareholding not found.`);
+    if (row.company_id !== companyId) {
+      throw new Error(`${role} shareholding does not belong to this company.`);
+    }
+    if (row.cessation_date !== null) throw new Error(`${role} shareholding has ceased.`);
+    return row;
+  }
+
   async function createRequest(
     input: CreateCorporateChangeRequestInput,
   ): Promise<CorporateChangeRequestDetail> {
@@ -338,6 +376,22 @@ export function createCorporateChangeRequestRepository(
           `;
           insertedId = rows[0].id;
         } else if (input.changeType === "share_transfer") {
+          await readActiveShareholding(
+            tx,
+            input.companyId,
+            input.transferorShareholdingId,
+            "Transferor",
+            { forUpdate: false },
+          );
+          if (input.transfereeShareholdingId) {
+            await readActiveShareholding(
+              tx,
+              input.companyId,
+              input.transfereeShareholdingId,
+              "Transferee",
+              { forUpdate: false },
+            );
+          }
           const rows = await tx<{ id: string }[]>`
             insert into corporate_change_requests (
               company_id, change_type, owner_id, quoted_fee,
@@ -556,18 +610,24 @@ export function createCorporateChangeRequestRepository(
         // transferor and which is the transferee: two concurrently-completing share_transfer
         // requests that move shares in opposite directions between the same two holdings would
         // otherwise lock transferor-then-transferee in opposite orders and deadlock.
-        const lockIds = current.transfereeShareholdingId
-          ? [current.transferorShareholdingId, current.transfereeShareholdingId].sort()
-          : [current.transferorShareholdingId];
-        for (const id of lockIds) {
-          await tx`select id from shareholdings where id = ${id} for update`;
+        // Ownership and activity are re-checked under the lock: the create-time check
+        // cannot see a transfer completed in between that ceased this holding.
+        const transferorId = current.transferorShareholdingId!;
+        const transfereeId = current.transfereeShareholdingId;
+        const locked = new Map<string, ActiveShareholdingRow>();
+        for (const id of transfereeId ? [transferorId, transfereeId].sort() : [transferorId]) {
+          locked.set(
+            id,
+            await readActiveShareholding(
+              tx,
+              current.companyId,
+              id,
+              id === transferorId ? "Transferor" : "Transferee",
+              { forUpdate: true },
+            ),
+          );
         }
-
-        const transferorRows = await tx<{ number_of_shares: number }[]>`
-          select number_of_shares from shareholdings where id = ${current.transferorShareholdingId}
-        `;
-        const transferor = transferorRows[0];
-        if (!transferor) throw new Error("Transferor shareholding not found.");
+        const transferor = locked.get(transferorId)!;
 
         const remaining = transferor.number_of_shares - current.sharesTransferred!;
         if (remaining < 0)
@@ -593,11 +653,6 @@ export function createCorporateChangeRequestRepository(
         }
 
         if (current.transfereeShareholdingId) {
-          const transfereeRows = await tx<{ id: string }[]>`
-            select id from shareholdings where id = ${current.transfereeShareholdingId}
-          `;
-          if (!transfereeRows[0]) throw new Error("Transferee shareholding not found.");
-
           await tx`
             update shareholdings
             set number_of_shares = number_of_shares + ${current.sharesTransferred}, updated_at = now()
@@ -608,7 +663,7 @@ export function createCorporateChangeRequestRepository(
             companyId: current.companyId,
             shareholderName: current.transfereeNewShareholderName!,
             shareholderAddress: current.transfereeNewShareholderAddress,
-            shareClass: "Ordinary",
+            shareClass: transferor.share_class,
             numberOfShares: current.sharesTransferred!,
             allotmentDate: current.effectiveDate ?? current.updatedAt.slice(0, 10),
             actorId: input.actorId,

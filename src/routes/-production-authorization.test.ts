@@ -15,6 +15,7 @@ describe("production route authorization contract", () => {
     expect(documents).toContain("downloadDocument");
     expect(portal).toContain("createDocumentUploadIntent");
     expect(portal).toContain("finalizeDocumentUpload");
+    expect(portal).toContain("uploadDocumentChunk");
     expect(portal).not.toContain("publicUrl");
   });
 

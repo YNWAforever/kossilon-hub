@@ -32,6 +32,7 @@ vi.mock("../features/documents/server-fns", () => ({
   previewDocumentRecovery: rpc.preview,
   createDocumentUploadIntent: rpc.intent,
   finalizeDocumentUpload: rpc.finalize,
+  uploadDocumentChunk: vi.fn(),
   readOpenDocumentRecovery: async () => ({ state: "absent" as const }),
   readDocumentUploadReceipt: vi.fn(),
 }));
