@@ -90,7 +90,7 @@
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
     "input-otp": "^1.4.2",
-    "lucide-react": "^0.575.0",
+    "lucide-react": "^1.94.0",
     "lru-cache": "11.6.3",
     "mammoth": "^1.13.1",
     "pdfjs-dist": "6.5.438",
