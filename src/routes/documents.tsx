@@ -35,6 +35,7 @@ import {
 import type { AnnualReturnCase as ProductionAnnualReturnCase } from "../features/annual-return/types";
 import { BulkSelectionToolbar } from "@/components/bulk-selection-toolbar";
 import type { DocumentSummary } from "../features/documents/repository";
+import { ClientDocumentList } from "../features/documents/client-document-list";
 import { DocumentRecoveryPanel } from "../features/documents/document-recovery-panel";
 import { DOCUMENT_CATEGORIES, type DocumentCategory } from "../features/documents/types";
 import { userErrorMessage } from "@/lib/user-error-message";
@@ -66,6 +67,10 @@ export const Route = createFileRoute("/documents")({
 
 function DocumentsRoute() {
   const { dataMode, actor } = Route.useRouteContext();
+  if (dataMode === "production" && actor?.role === "Client") {
+    const actorScope = JSON.stringify(actor);
+    return <ClientDocumentList key={actorScope} actorScope={actorScope} />;
+  }
   return (
     <DocumentsSession
       key={JSON.stringify([

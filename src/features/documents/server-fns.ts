@@ -111,11 +111,13 @@ export type DocumentOperationDependencies = {
    * operation can no longer reach what the list would have hidden.
    */
   authorizeDocument(actor: AuthenticatedActor, subject: DocumentAccessSubject): Promise<void>;
+  /** The signed-in client's own active companies, resolved from the request. */
+  listClientCompanyIds?(): Promise<string[]>;
 };
 
 export const createDocumentContextForRequest = createServerOnlyFn(async (request: Request) => {
   const [
-    { requireActor, requireClientCompanyAccess },
+    { requireActor, requireClientCompanyAccess, listActiveClientCompanyIds },
     { createDocumentRepository },
     { getDocumentsBucketBinding, getDocumentScannerConfig },
     { currentProviderMode },
@@ -165,6 +167,7 @@ export const createDocumentContextForRequest = createServerOnlyFn(async (request
         }
         assertStaffDocumentAccess(current, subject);
       },
+      listClientCompanyIds: () => listActiveClientCompanyIds(request),
     } satisfies DocumentOperationDependencies,
   };
 });
@@ -731,12 +734,25 @@ export async function listDocumentsForActor(
 }
 export async function listDocumentPageForActor(
   actor: AuthenticatedActor,
-  filters: Omit<DocumentListFilters, "id" | "teamId" | "assignedUserId">,
-  dependencies: Pick<DocumentOperationDependencies, "repository" | "authorizeDocument">,
+  filters: Omit<DocumentListFilters, "id" | "teamId" | "assignedUserId" | "companyIds">,
+  dependencies: Pick<
+    DocumentOperationDependencies,
+    "repository" | "authorizeDocument" | "listClientCompanyIds"
+  >,
 ) {
   if (!actor.active) throw new Error("Forbidden: inactive users cannot list documents.");
   if (actor.role === "Client") {
-    if (!filters.companyId) throw new Error("Client document lists require a company ID.");
+    if (!filters.companyId) {
+      // No company named means "all of mine". The list comes from the request's
+      // memberships, so there is no company ID for a client to tamper with.
+      const companyIds = (await dependencies.listClientCompanyIds?.()) ?? [];
+      if (companyIds.length === 0) return { documents: [], nextCursor: null };
+      return dependencies.repository.listDocumentPage({
+        ...filters,
+        companyIds,
+        includeFixtures: false,
+      });
+    }
     await authorizeCompanyScope(actor, { companyId: filters.companyId }, dependencies);
     return dependencies.repository.listDocumentPage({ ...filters, includeFixtures: false });
   }
