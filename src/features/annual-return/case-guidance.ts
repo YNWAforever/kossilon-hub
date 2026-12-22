@@ -11,6 +11,7 @@ import {
   type AnnualReturnChecklistItem,
   type AnnualReturnStatus,
 } from "./types";
+import { hasOpenFilingDeadline } from "./workflow";
 
 export type AnnualGuidanceKind =
   | "none"
@@ -106,8 +107,7 @@ export function buildAnnualCaseGuidance(
   const statusLabel = annualReturnStatusLabel(caseItem.currentStatus);
 
   const days = daysBetween(options.today ?? hongKongBusinessDate(), caseItem.filingDueDate);
-  // A finished filing has no deadline left to miss.
-  const finished = caseItem.currentStatus === "Completed";
+  const finished = !hasOpenFilingDeadline(caseItem.currentStatus);
   const urgency: ActionUrgency =
     finished || days > 7 ? "normal" : days < 0 ? "overdue" : days === 0 ? "today" : "soon";
   const dueLabel = finished

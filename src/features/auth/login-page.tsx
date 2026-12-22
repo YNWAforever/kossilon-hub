@@ -34,6 +34,18 @@ import { useEarlyInput } from "@/lib/use-early-input";
 
 type LoginMode = "password" | "magic-link";
 
+/**
+ * Drops `denied=1`, which holds back every sign-in redirect, and leaves a marker
+ * that only shows why the visitor is here. In the URL because the provider can
+ * remount this page while signing out.
+ */
+function keepDeniedNoticeOnly() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("denied");
+  url.searchParams.set("notice", "denied");
+  history.replaceState(history.state, "", url.href);
+}
+
 export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}) {
   const navigate = useNavigate();
   const t = (en: string, zh: string) => (locale === "en" ? en : zh);
@@ -113,14 +125,13 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
   }, [demoAuth, isHydrated, locale, navigate, session]);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("denied") !== "1") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("notice") === "denied") setDenied(true);
+    if (params.get("denied") !== "1") return;
 
     setDenied(true);
     if (signOutState === "signed-out") {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("denied");
-      history.replaceState(history.state, "", url.href);
-      setDenied(false);
+      keepDeniedNoticeOnly();
       return;
     }
     // Bootstrap has no real sign-out adapter. An unresolved/failed attempt must
@@ -133,11 +144,7 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
     // correctly blocking a still-stale session. Follows the same
     // history.replaceState shape as clearSessionVerifier() in neon-auth-client.ts.
     void signOut()
-      .then(() => {
-        const url = new URL(window.location.href);
-        url.searchParams.delete("denied");
-        history.replaceState(history.state, "", url.href);
-      })
+      .then(keepDeniedNoticeOnly)
       .catch(() => {
         setError(
           locale === "en"

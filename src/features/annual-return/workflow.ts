@@ -221,3 +221,8 @@ export function buildReminderDraft(
     "高仕輪企業服務",
   ].join("\n\n");
 }
+
+/** Once filed, the statutory deadline is met: it is no longer late or due. */
+export function hasOpenFilingDeadline(status: AnnualReturnStatus): boolean {
+  return status !== "Filed" && status !== "Completed";
+}

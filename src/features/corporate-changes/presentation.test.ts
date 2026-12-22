@@ -86,6 +86,35 @@ describe("corporate change guidance", () => {
     expect(guidance.canComplete).toBe(false);
   });
 
+  // The Registry issues these only once the change has been filed.
+  it("does not hold filing for documents the Registry issues afterwards", () => {
+    const item = request().checklistItems[0]!;
+    const checklistItems = [
+      { ...item, id: "a", itemLabel: "NNC2 form", status: "Verified" as const },
+      { ...item, id: "b", itemLabel: "Certificate of Change of Name" },
+      { ...item, id: "c", itemLabel: "Updated Business Registration certificate" },
+    ];
+    const ready = buildCorporateChangeGuidance(
+      request({ changeType: "name_change", status: "Documents pending", checklistItems }),
+    );
+    expect(ready.kind).toBe("advance");
+    expect(ready.nextStatus).toBe("Ready to file");
+    const filed = buildCorporateChangeGuidance(
+      request({ changeType: "name_change", status: "Filed with Registrar", checklistItems }),
+    );
+    expect(filed.kind).toBe("checklist");
+    expect(filed.pendingRequired.map((pending) => pending.id)).toEqual(["b", "c"]);
+    expect(filed.canComplete).toBe(false);
+    expect(filed.steps.map((step) => step.state)).toEqual(["done", "done", "done", "current"]);
+  });
+
+  it("shows the new Chinese name next to the English one", () => {
+    const details = corporateChangeSpecificDetails(
+      request({ changeType: "name_change", newNameEn: "New Ltd", newNameZh: "新有限公司" }),
+    );
+    expect(details).toContainEqual({ label: "新中文名稱", value: "新有限公司" });
+  });
+
   it("marks terminal states read-only", () => {
     expect(buildCorporateChangeGuidance(request({ status: "Completed" })).kind).toBe("none");
     expect(buildCorporateChangeGuidance(request({ status: "Cancelled" })).kind).toBe("none");

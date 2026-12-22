@@ -1,3 +1,4 @@
+import { isIssuedAfterFiling } from "../workflow";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -231,10 +232,7 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
                       {
                         onSuccess: (updated) => {
                           const stillPending = Array.isArray(updated?.checklistItems)
-                            ? updated.checklistItems.filter(
-                                (candidate) =>
-                                  candidate.required && candidate.status !== "Verified",
-                              ).length
+                            ? buildCorporateChangeGuidance(updated).pendingRequired.length
                             : 0;
                           if (stillPending === 0) setNextActionOpen(false);
                         },
@@ -295,6 +293,11 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
               <span className="min-w-0 text-sm">
                 <ChecklistItemLabel label={item.itemLabel} />
                 {item.required ? "" : "（選填）"}
+                {isIssuedAfterFiling(item.itemLabel) ? (
+                  <span className="block text-xs text-muted-foreground">
+                    遞交後由政府部門發出，完成申請前核對
+                  </span>
+                ) : null}
               </span>
               {inlineChecklistActive ? (
                 <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium">

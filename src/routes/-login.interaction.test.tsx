@@ -62,6 +62,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
+  history.replaceState(null, "", "/login");
   vi.clearAllMocks();
   vi.stubEnv("VITE_ENABLE_DEMO_AUTH", "false");
   mockSession = null;
@@ -429,6 +430,24 @@ describe("LoginPage denied state", () => {
       expect(screen.getByRole("alert").textContent).toContain("未獲授權使用");
     } finally {
       Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
+  });
+
+  // The automatic sign-out used to wipe the explanation within a second, leaving
+  // a blank sign-in form and no reason for being sent back to it.
+  it("keeps the explanation on screen after the automatic sign-out", async () => {
+    const originalHref = window.location.href;
+    history.pushState(null, "", "/login?denied=1&redirect=%2Ftoday");
+    try {
+      const first = render(<LoginPage />);
+      await waitFor(() => expect(window.location.search).toBe("?redirect=%2Ftoday&notice=denied"));
+      first.unmount();
+      signOut.mockClear();
+      render(<LoginPage />);
+      expect(screen.getByRole("alert").textContent).toContain("未獲授權使用");
+      expect(signOut).not.toHaveBeenCalled();
+    } finally {
+      history.replaceState(null, "", originalHref);
     }
   });
 

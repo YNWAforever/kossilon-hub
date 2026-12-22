@@ -208,9 +208,9 @@ describe("annual return guidance", () => {
     expect(receipted.title).toBe("回條已登記");
   });
 
-  it("does not call a completed case overdue", () => {
+  it.each(["Filed", "Completed"] as const)("does not call a %s case overdue", (currentStatus) => {
     const guidance = buildAnnualCaseGuidance(
-      { ...baseCase, currentStatus: "Completed", lockedAt: "2026-08-10T00:00:00.000Z" },
+      { ...baseCase, currentStatus },
       { today: "2026-12-22" },
     );
     expect(guidance.dueLabel).toBe("");

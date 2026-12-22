@@ -28,7 +28,7 @@ import {
   type AnnualReturnStatus,
   type RiskLevel,
 } from "../types";
-import { daysBetween, hongKongBusinessDate } from "../workflow";
+import { daysBetween, hasOpenFilingDeadline, hongKongBusinessDate } from "../workflow";
 import { CreateCaseDialog } from "./create-case-dialog";
 import { dataOriginLabel } from "@/features/clients/data-origin";
 import { labelValue } from "@/lib/format-label";
@@ -478,9 +478,11 @@ function BoardRow({
         value={
           <>
             <p>{formatDate(caseItem.filingDueDate)}</p>
-            <p className="text-xs text-muted-foreground">
-              {formatDueDate(caseItem.filingDueDate, daysRemaining).split(" · ")[1]}
-            </p>
+            {hasOpenFilingDeadline(caseItem.currentStatus) ? (
+              <p className="text-xs text-muted-foreground">
+                {formatDueDate(caseItem.filingDueDate, daysRemaining).split(" · ")[1]}
+              </p>
+            ) : null}
           </>
         }
       />
