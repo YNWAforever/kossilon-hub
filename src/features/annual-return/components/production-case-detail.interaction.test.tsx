@@ -19,6 +19,7 @@ const serverFns = vi.hoisted(() => ({
   listAnnualReturnCaseParties: vi.fn(),
   assignAnnualReturnCaseOwner: vi.fn(),
   updateAnnualReturnStatus: vi.fn(),
+  stepBackAnnualReturnCase: vi.fn(),
   updateAnnualReturnChecklistItem: vi.fn(),
   updateAnnualReturnPayment: vi.fn(),
   addAnnualReturnCaseNote: vi.fn(),
@@ -642,6 +643,34 @@ it("keeps a repeated failed case recovery closed and offers another explicit rea
   expect(screen.queryByRole("button", { name: "更新" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "找不到案件" })).toBeNull();
   expectNoCaseCommands();
+});
+
+it("steps a case back only with a reason", async () => {
+  const signing = { ...caseItem, currentStatus: "Signature pending" as const };
+  serverFns.getAnnualReturnCase.mockResolvedValue(signing);
+  serverFns.stepBackAnnualReturnCase.mockResolvedValue({
+    ...signing,
+    currentStatus: "NAR1 prepared",
+  });
+  renderDetail();
+  const button = (await screen.findByRole("button", {
+    name: "退回至「NAR1 已擬備」",
+  })) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("退回原因"), { target: { value: "簽署頁不符" } });
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(serverFns.stepBackAnnualReturnCase).toHaveBeenCalledWith({
+      data: { caseId, expectedStatus: "Signature pending", reason: "簽署頁不符" },
+    }),
+  );
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith("已退回上一步。"));
+});
+
+it("offers no step back from a status that has none", async () => {
+  renderDetail();
+  await screen.findByRole("heading", { name: "Acme Company Limited" });
+  expect(screen.queryByLabelText("退回原因")).toBeNull();
 });
 
 it("treats a missing recovery result as not found without exposing commands", async () => {

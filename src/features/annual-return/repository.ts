@@ -45,6 +45,7 @@ import {
   calculateFilingDueDate,
   hongKongBusinessDate,
   isAllowedStatusTransition,
+  stepBackTarget,
   nextAnnualReturnBasisDate,
   offsetDateOnly,
   riskForCase,
@@ -543,6 +544,12 @@ export type AnnualReturnRepository = {
     actorId: string,
     expectedVersion?: string,
   ): Promise<AnnualReturnCase>;
+  stepBackStatus(input: {
+    caseId: string;
+    expectedStatus: AnnualReturnStatus;
+    reason: string;
+    actorId: string;
+  }): Promise<AnnualReturnCase>;
   assignOwner(input: AssignAnnualReturnOwnerInput): Promise<AnnualReturnCase>;
   assignReviewer(input: AssignAnnualReturnReviewerInput): Promise<AnnualReturnCase>;
   listNotes(caseId: string): Promise<AnnualReturnCaseNote[]>;
@@ -2112,6 +2119,76 @@ export function createAnnualReturnRepository(
     return hydratedCaseAfterMutation(caseId, "status update");
   }
 
+  async function stepBackStatus(input: {
+    caseId: string;
+    expectedStatus: AnnualReturnStatus;
+    reason: string;
+    actorId: string;
+  }): Promise<AnnualReturnCase> {
+    const current = await getCase(input.caseId);
+    if (!current) throw new Error("Annual return case not found.");
+    assertCaseIsWritable(current);
+
+    await withTransaction(sql, async (tx) => {
+      const lockedCase = await lockWritableCase(tx, input.caseId);
+      const actor = await assertActorCanMutateLockedCase(
+        tx,
+        input.actorId,
+        lockedCase,
+        "step_back",
+      );
+      const from = lockedCase.current_status;
+      if (from !== input.expectedStatus) throw new Error("案件狀態已更改，請重新載入後再試。");
+      const to = stepBackTarget(from);
+      if (!to) throw new Error("此狀態不能退回上一步。");
+      // An approved package describes the return as it stands; stepping back
+      // under it would leave an approval for something being redone.
+      const outstanding = await tx`
+        select id from package_handoffs
+        where case_id = ${input.caseId} and status not in ('cancelled', 'failed')
+        for update
+      `;
+      if (outstanding.length > 0)
+        throw new Error("已有批准或已提交的套件。請先撤回未提交的套件，再退回案件。");
+
+      const updatedRows = await tx<{ id: string; updated_at: string | Date }[]>`
+        update annual_return_cases
+        set current_status = ${to}, updated_at = now()
+        where id = ${input.caseId} and locked_at is null and completed_at is null
+        returning id, updated_at
+      `;
+      assertSingleMutatedRow(updatedRows, COMPLETED_CASE_LOCKED_MESSAGE);
+      await ensureAnnualReturnWorkItem(tx, lockedCase, {
+        sourceEventKey: `annual-return:${input.caseId}:status:${crypto.randomUUID()}`,
+        sourceEventType: "annual_return_status_changed",
+        title: `Review annual return status: ${to}`,
+        priority: 60,
+      });
+
+      const summary = `Status returned from ${from} to ${to}. Reason: ${input.reason}`;
+      const metadata = { from, to, reason: input.reason };
+      await tx`
+        insert into timeline_events (
+          company_id, case_id, event_type, actor_type, actor_id, description, metadata
+        )
+        values (
+          ${lockedCase.company_id}, ${input.caseId}, 'status_changed', 'user', ${input.actorId},
+          ${summary}, ${tx.json(metadata)}
+        )
+      `;
+      await writeAuditEvent(tx, {
+        case_: current,
+        companyId: lockedCase.company_id,
+        actor,
+        action: "step_back",
+        summary,
+        metadata,
+      });
+    });
+
+    return hydratedCaseAfterMutation(input.caseId, "status step back");
+  }
+
   async function listCompanyContactPhones(companyId: string): Promise<string[]> {
     const rows = await sql<{ phone: string }[]>`
       select phone from company_contacts
@@ -3428,6 +3505,7 @@ export function createAnnualReturnRepository(
     listAssignmentEventsForCase,
     addNote,
     updateStatus,
+    stepBackStatus,
     listCompanyContactPhones,
     readManualReminderOutbox,
     reconcileFailedReminders,

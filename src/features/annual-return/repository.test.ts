@@ -1525,6 +1525,66 @@ describe.skipIf(!databaseUrl)("annual return repository", () => {
   );
 
   it(
+    "steps a case back with a reason, unless a package is outstanding",
+    async () => {
+      const fixture = await createMutableAnnualReturnFixture({
+        sequence: 77,
+        currentStatus: "Ready to file",
+        ownerId: USER_MEI_ID,
+        reviewerId: USER_KEN_ID,
+      });
+      const repository = repositoryFor("2026-07-05");
+      const sql = sqlForTests();
+      const input = {
+        caseId: fixture.caseId,
+        expectedStatus: "Ready to file" as const,
+        reason: "NAR1 signature page rejected",
+        actorId: USER_AMY_ID,
+      };
+
+      await expect(repository.stepBackStatus({ ...input, actorId: USER_MEI_ID })).rejects.toThrow(
+        "只有管理員、所屬團隊經理或覆核人可以退回案件。",
+      );
+      await expect(
+        repository.stepBackStatus({ ...input, expectedStatus: "Signature pending" }),
+      ).rejects.toThrow("案件狀態已更改，請重新載入後再試。");
+
+      const [handoff] = await sql<{ id: string }[]>`
+        insert into package_handoffs
+          (case_id, manifest_sha256, manifest_payload, approved_by, released_by, delivery_fact)
+        values (${fixture.caseId}, ${"a".repeat(64)}, '{}', ${USER_AMY_ID}, ${USER_AMY_ID}, 'prepared')
+        returning id
+      `;
+      try {
+        await expect(repository.stepBackStatus(input)).rejects.toThrow(
+          "已有批准或已提交的套件。請先撤回未提交的套件，再退回案件。",
+        );
+        await sql`update package_handoffs set status = 'cancelled' where id = ${handoff.id}`;
+
+        const stepped = await repository.stepBackStatus(input);
+        expect(stepped.currentStatus).toBe("Signature pending");
+        const [event] = await sql<{ metadata: Record<string, unknown> }[]>`
+          select metadata from timeline_events
+          where case_id = ${fixture.caseId} and event_type = 'status_changed'
+          order by created_at desc limit 1
+        `;
+        expect(event.metadata).toEqual({
+          from: "Ready to file",
+          to: "Signature pending",
+          reason: input.reason,
+        });
+        await repository.stepBackStatus({ ...input, expectedStatus: "Signature pending" });
+        await expect(
+          repository.stepBackStatus({ ...input, expectedStatus: "NAR1 prepared" }),
+        ).rejects.toThrow("此狀態不能退回上一步。");
+      } finally {
+        await sql`delete from package_handoffs where id = ${handoff.id}`;
+      }
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "rejects case mutations after a case is locked",
     async () => {
       const fixture = await createMutableAnnualReturnFixture({

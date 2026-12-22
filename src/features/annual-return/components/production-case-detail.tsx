@@ -1,6 +1,6 @@
 import { isCaseCommandRefusal } from "../command-refusal";
 import { FILING_CONFIRMATION_CATEGORIES, PAYMENT_PROOF_CATEGORIES } from "../evidence-file-types";
-import { isAllowedStatusTransition } from "../workflow";
+import { stepBackTarget, isAllowedStatusTransition } from "../workflow";
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
 import { LoadingRows } from "@/components/ui/skeleton";
 import { userErrorMessage } from "@/lib/user-error-message";
@@ -215,6 +215,7 @@ function CaseDetail({
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>("Payment pending");
   const [paymentProofDocumentId, setPaymentProofDocumentId] = useState("");
   const [note, setNote] = useState("");
+  const [stepBackReason, setStepBackReason] = useState("");
   const noteSubmission = useRef<string | null>(null);
   const noteRecovering = useRef(false);
   const [noteRecovery, setNoteRecovery] = useState<"none" | "required" | "reading" | "checked">(
@@ -279,6 +280,15 @@ function CaseDetail({
     onSuccess: (updated) => {
       updateCaseCacheAndConfirm("已更新案件狀態。")(updated);
       setNextActionOpen(false);
+    },
+  });
+  const stepBackMutation = useMutation({
+    mutationKey: commandKey,
+    mutationFn: actions.stepBack,
+    retry: false,
+    onSuccess: (updated) => {
+      setStepBackReason("");
+      updateCaseCacheAndConfirm("已退回上一步。")(updated);
     },
   });
   const checklistMutation = useMutation({
@@ -797,6 +807,7 @@ function CaseDetail({
     </CaseInlineActionPanel>
   ) : undefined;
 
+  const stepBackStatus = stepBackTarget(caseItem.currentStatus);
   const caseOperations = locked ? null : (
     <section className="border-b pb-4">
       <h2 className="text-base font-semibold">案件操作</h2>
@@ -870,6 +881,41 @@ function CaseDetail({
           <MutationMessage error={statusMutation.error} />
         </div>
       </div>
+      {stepBackStatus ? (
+        <div className="mt-4 rounded-md border p-3">
+          <label className="block text-sm font-medium" htmlFor="step-back-reason">
+            退回原因
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            申報表須重做時使用，由管理員、所屬團隊經理或覆核人操作。原因會寫入審計記錄。
+          </p>
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            <Input
+              id="step-back-reason"
+              className="min-w-0 flex-1"
+              maxLength={500}
+              value={stepBackReason}
+              onChange={(event) => setStepBackReason(event.target.value)}
+            />
+            <Button
+              type="button"
+              disabled={
+                !stepBackReason.trim() || stepBackMutation.isPending || statusMutation.isPending
+              }
+              onClick={() =>
+                stepBackMutation.mutate({
+                  expectedStatus: caseItem.currentStatus,
+                  reason: stepBackReason.trim(),
+                })
+              }
+            >
+              <PendingIcon pending={stepBackMutation.isPending} />
+              退回至「{annualReturnStatusLabel(stepBackStatus)}」
+            </Button>
+          </div>
+          <MutationMessage error={stepBackMutation.error} />
+        </div>
+      ) : null}
     </section>
   );
 

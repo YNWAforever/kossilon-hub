@@ -609,6 +609,25 @@ export async function updateAnnualReturnStatusForActor(
   }
 }
 
+const stepBackInput = z.object({
+  caseId: z.string().guid(),
+  expectedStatus: annualReturnStatusSchema,
+  reason: z.string().trim().min(1, "請填寫退回原因。").max(500, "退回原因不能超過 500 字。"),
+});
+
+export async function stepBackAnnualReturnCaseForActor(
+  actor: AuthenticatedActor,
+  input: z.input<typeof stepBackInput>,
+  dependencies: AnnualReturnCaseCommandDependencies,
+) {
+  const data = stepBackInput.parse(input);
+  const actorId = requireStaffUserId(actor);
+  const current = await dependencies.repository.getCase(data.caseId);
+  if (!current) throw new Error("Annual return case not found.");
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), current);
+  return dependencies.repository.stepBackStatus({ ...data, actorId });
+}
+
 export async function updateAnnualReturnChecklistItemForActor(
   actor: AuthenticatedActor,
   input: {
@@ -1125,6 +1144,13 @@ export const updateAnnualReturnStatus = createServerFn({ method: "POST" })
   .handler(({ data }) =>
     withAnnualReturnActorRepository((repository, actor) =>
       updateAnnualReturnStatusForActor(actor, data, { repository }),
+    ),
+  );
+export const stepBackAnnualReturnCase = createServerFn({ method: "POST" })
+  .validator(stepBackInput)
+  .handler(({ data }) =>
+    withAnnualReturnActorRepository((repository, actor) =>
+      stepBackAnnualReturnCaseForActor(actor, data, { repository }),
     ),
   );
 export const recordAnnualReturnReminder = createServerFn({ method: "POST" })

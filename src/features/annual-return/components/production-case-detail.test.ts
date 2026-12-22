@@ -16,6 +16,7 @@ describe("createProductionCaseActions", () => {
     const commands = {
       assignOwner: vi.fn().mockResolvedValue(undefined),
       updateStatus: vi.fn().mockResolvedValue(undefined),
+      stepBack: vi.fn().mockResolvedValue(undefined),
       updateChecklist: vi.fn().mockResolvedValue(undefined),
       updatePayment: vi.fn().mockResolvedValue(undefined),
       addNote: vi.fn().mockResolvedValue(undefined),

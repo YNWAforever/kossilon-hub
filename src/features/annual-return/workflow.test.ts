@@ -15,6 +15,7 @@ import {
   offsetDateOnly,
   riskForCase,
   shouldGenerateCase,
+  stepBackTarget,
 } from "./workflow";
 import type { AnnualReturnCase, AnnualReturnChecklistItem } from "./types";
 
@@ -114,6 +115,15 @@ describe("annual return workflow", () => {
     expect(isAllowedStatusTransition("Payment pending", "Payment received")).toBe(true);
     expect(isAllowedStatusTransition("Payment received", "Documents pending")).toBe(false);
     expect(isAllowedStatusTransition("Completed", "Filed")).toBe(false);
+  });
+
+  it("steps back only while the return is being signed or readied", () => {
+    expect(stepBackTarget("Signature pending")).toBe("NAR1 prepared");
+    expect(stepBackTarget("Ready to file")).toBe("Signature pending");
+    for (const status of ANNUAL_RETURN_STATUSES.filter(
+      (item) => item !== "Signature pending" && item !== "Ready to file",
+    ))
+      expect(stepBackTarget(status)).toBeNull();
   });
 
   it("exposes the approved status lifecycle in order", () => {

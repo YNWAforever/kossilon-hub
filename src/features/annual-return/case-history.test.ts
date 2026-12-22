@@ -133,6 +133,7 @@ describe("describeCaseHistoryEntry", () => {
     update_payment: "已更新付款",
     update_filing_proof: "已更新遞交證明",
     change_status: "已更改狀態",
+    step_back: "已退回上一步",
     complete: "案件已完成",
   };
 
@@ -167,6 +168,10 @@ describe("describeCaseHistoryEntry", () => {
     ["Payment evidence record.", "已記錄付款證明。"],
     ["Payment evidence review.", "已覆核付款證明。"],
     ["Status changed from Signature pending to Ready to file.", "狀態由「待簽署」改為「可遞交」。"],
+    [
+      "Status returned from Ready to file to Signature pending. Reason: 簽署頁不符",
+      "狀態由「可遞交」退回「待簽署」。原因：簽署頁不符",
+    ],
     ["package_approved", "已批准交件套件。"],
     ["package_exported_not_submitted", "已匯出交件套件，尚未提交。"],
     ["manual_submission_attested_no_provider_receipt", "已記錄人手提交，未有系統收據。"],

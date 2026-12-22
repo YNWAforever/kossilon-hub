@@ -136,6 +136,7 @@ const AUDIT_ACTION_LABELS: Record<AnnualReturnAction, string> = {
   update_payment: "已更新付款",
   update_filing_proof: "已更新遞交證明",
   change_status: "已更改狀態",
+  step_back: "已退回上一步",
   complete: "案件已完成",
 };
 
@@ -153,6 +154,9 @@ const ASSIGNMENT_TARGET_LABELS: Record<string, string> = {
 // Matched against the known names because "Ready to file" itself contains " to ".
 const STATUS_NAMES = ANNUAL_RETURN_STATUSES.join("|");
 const STATUS_CHANGE = new RegExp(`^Status changed from (${STATUS_NAMES}) to (${STATUS_NAMES})\\.$`);
+const STATUS_STEP_BACK = new RegExp(
+  `^Status returned from (${STATUS_NAMES}) to (${STATUS_NAMES})\\. Reason: ([\\s\\S]+)$`,
+);
 
 /**
  * The repository writes audit summaries in English, and they stay that way:
@@ -170,6 +174,11 @@ const AUDIT_SUMMARY_PATTERNS: [RegExp, (...match: string[]) => string][] = [
     STATUS_CHANGE,
     (from, to) =>
       `狀態由「${annualReturnStatusLabel(from)}」改為「${annualReturnStatusLabel(to)}」。`,
+  ],
+  [
+    STATUS_STEP_BACK,
+    (from, to, reason) =>
+      `狀態由「${annualReturnStatusLabel(from)}」退回「${annualReturnStatusLabel(to)}」。原因：${reason}`,
   ],
   [
     /^Payment status changed to (.+)\.$/,
