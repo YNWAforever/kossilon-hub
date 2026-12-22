@@ -2,6 +2,7 @@ import { WORK_VIEWS, type WorkViewKey } from "./work-views";
 import { getSafeRedirectPath } from "@/features/auth/route-guard";
 import { defaultStringifySearch } from "@tanstack/react-router";
 import { parseEntityId } from "@/lib/entity-id";
+import { searchTextFromUrl } from "@/lib/search-text-from-url";
 export type DailyViewSearch = {
   view: WorkViewKey;
   q: string;
@@ -11,11 +12,12 @@ export type DailyViewSearch = {
   otherCursor?: string;
 };
 export function dailyViewSearch(input: Record<string, unknown>): DailyViewSearch {
+  const q = searchTextFromUrl(input.q);
   return {
     view: WORK_VIEWS.some((x) => x.key === input.view)
       ? (input.view as WorkViewKey)
       : "awaitingMyReview",
-    q: typeof input.q === "string" ? input.q.slice(0, 200) : "",
+    q: typeof q === "string" ? q.slice(0, 200) : "",
     sort: input.sort === "company" ? "company" : "deadline",
     ...(typeof input.cursor === "string" && input.cursor.length <= 2048
       ? { cursor: input.cursor }

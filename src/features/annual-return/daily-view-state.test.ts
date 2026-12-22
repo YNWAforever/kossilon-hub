@@ -43,7 +43,7 @@ describe("Today return search through the real router serializers", () => {
   });
 
   it("defaults an unqualified action home to the needs-you group", () => {
-    expect(dailyViewSearch({ view: "unknown", q: 4, sort: ["deadline"] })).toEqual({
+    expect(dailyViewSearch({ view: "unknown", q: { a: 4 }, sort: ["deadline"] })).toEqual({
       view: "awaitingMyReview",
       q: "",
       sort: "deadline",

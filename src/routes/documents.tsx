@@ -1,3 +1,4 @@
+import { searchTextFromUrl } from "@/lib/search-text-from-url";
 import { checklistItemText } from "@/lib/checklist-item-label";
 import { pageTitle } from "@/lib/page-title";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -58,10 +59,13 @@ type DocumentsSearch = {
 
 export const Route = createFileRoute("/documents")({
   head: () => ({ meta: [{ title: pageTitle("文件") }] }),
-  validateSearch: (search): DocumentsSearch => ({
-    caseId: search.caseId,
-    q: typeof search.q === "string" ? search.q.slice(0, 200) : undefined,
-  }),
+  validateSearch: (search): DocumentsSearch => {
+    const q = searchTextFromUrl(search.q);
+    return {
+      caseId: search.caseId,
+      q: typeof q === "string" ? q.slice(0, 200) : undefined,
+    };
+  },
   component: DocumentsRoute,
 });
 

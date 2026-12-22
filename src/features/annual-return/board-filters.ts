@@ -1,3 +1,4 @@
+import { searchTextFromUrl } from "@/lib/search-text-from-url";
 import { ANNUAL_RETURN_STATUSES, type AnnualReturnStatus, type RiskLevel } from "./types";
 
 const RISK_LEVELS: readonly RiskLevel[] = ["green", "yellow", "orange", "red"];
@@ -64,9 +65,10 @@ export function boardFiltersFromSearch(
 export function boardSearchFromUrl(search: Record<string, unknown>): AnnualReturnBoardSearch {
   const status = search.status as AnnualReturnStatus;
   const risk = search.risk as RiskLevel;
+  const q = searchTextFromUrl(search.q);
 
   return {
-    q: typeof search.q === "string" && search.q.length > 0 ? search.q : undefined,
+    q: typeof q === "string" && q.length > 0 ? q : undefined,
     status: ANNUAL_RETURN_STATUSES.includes(status) ? status : undefined,
     risk: RISK_LEVELS.includes(risk) ? risk : undefined,
     ownerId:

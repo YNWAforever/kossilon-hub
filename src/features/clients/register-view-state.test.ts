@@ -30,7 +30,7 @@ it("uses narrow defaults and excludes snapshots or unknown parameters from retur
 });
 it.each([
   { q: ["a", "b"] },
-  { q: 12 },
+  { q: { a: 1 } },
   { status: ["active", "inactive"] },
   { status: "unknown" },
   { team: [id] },
