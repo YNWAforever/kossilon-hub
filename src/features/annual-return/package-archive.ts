@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { sniffContentType } from "@/features/documents/analysis-checks";
 const uuid = z.string().guid(),
   hash = z.string().regex(/^[a-f0-9]{64}$/);
 const manifestSchema = z.object({
@@ -7,6 +8,7 @@ const manifestSchema = z.object({
     entries: z
       .array(
         z.object({
+          requirementKey: z.string().optional(),
           documentId: uuid.nullable(),
           documentVersionId: uuid.nullable(),
           contentSha256: hash.nullable(),
@@ -27,13 +29,35 @@ export type ArchiveEvidence = {
   documentId: string | null;
   versionId: string;
   checksum: string | null;
+  /** What the file is for. Only ever used, cleaned, in the archive's file names. */
+  purpose?: string;
 };
+const EXTENSIONS: Record<string, string> = {
+  "application/pdf": "pdf",
+  "image/png": "png",
+  "image/jpeg": "jpg",
+};
+/** Purpose for people, version id for the manifest, extension from the bytes themselves. */
+function archivePath(ref: ArchiveEvidence, bytes: Uint8Array) {
+  const purpose = (ref.purpose ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 60)
+    .replace(/^-+|-+$/g, "");
+  const extension = EXTENSIONS[sniffContentType(bytes) ?? ""] ?? "bin";
+  return `documents/${purpose || "document"}-${ref.versionId}.${extension}`;
+}
 export function manifestEvidence(payload: string): ArchiveEvidence[] {
   if (new TextEncoder().encode(payload).byteLength > 1024 * 1024)
     throw new Error("Manifest exceeds archive limit.");
   const p = manifestSchema.parse(JSON.parse(payload)),
     refs = new Map<string, ArchiveEvidence>();
-  function add(documentId: string | null, versionId: string | null, checksum: string | null) {
+  function add(
+    documentId: string | null,
+    versionId: string | null,
+    checksum: string | null,
+    purpose?: string,
+  ) {
     if (!versionId) return;
     const previous = refs.get(versionId);
     if (
@@ -46,13 +70,15 @@ export function manifestEvidence(payload: string): ArchiveEvidence[] {
       documentId: documentId ?? previous?.documentId ?? null,
       versionId,
       checksum: checksum ?? previous?.checksum ?? null,
+      purpose: previous?.purpose ?? purpose,
     });
   }
-  for (const e of p.manifest.entries) add(e.documentId, e.documentVersionId, e.contentSha256);
+  for (const e of p.manifest.entries)
+    add(e.documentId, e.documentVersionId, e.contentSha256, e.requirementKey);
   if (p.paymentEvidence) {
     const e = p.paymentEvidence;
-    add(e.proofDocumentId, e.proofVersionId, e.verifiedChecksum);
-    for (const r of e.receipts) add(null, r.proofVersionId, null);
+    add(e.proofDocumentId, e.proofVersionId, e.verifiedChecksum, "payment-proof");
+    for (const r of e.receipts) add(null, r.proofVersionId, null, "payment-proof");
   }
   if (refs.size > 200) throw new Error("Too many versions for one bounded archive.");
   return [...refs.values()].sort((a, b) => a.versionId.localeCompare(b.versionId));
@@ -130,7 +156,7 @@ export async function buildApprovedPackageArchive(
     {
       name: "README.txt",
       bytes: new TextEncoder().encode(
-        "Approved evidence archive. Export is not submission. documents/<version UUID>.bin maps to manifest versions. File safety does not prove external/regulatory acceptance.\n",
+        "Approved evidence archive. Export is not submission. Files are named documents/<requirement>-<version UUID>.<type>; the UUID is documentVersionId in manifest.json. File safety does not prove external/regulatory acceptance.\n",
       ),
     },
   ];
@@ -147,7 +173,7 @@ export async function buildApprovedPackageArchive(
       (ref.checksum && ref.checksum !== actual)
     )
       throw new Error("Approved version identity or checksum changed.");
-    const name = `documents/${ref.versionId}.bin`;
+    const name = archivePath(ref, bytes);
     total += bytes.length + name.length * 2 + 76;
     if (total > maxBytes) throw new Error("Archive exceeds byte limit.");
     files.push({ name, bytes });
