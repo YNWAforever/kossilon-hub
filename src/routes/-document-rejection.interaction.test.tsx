@@ -207,3 +207,52 @@ it("starts one upload for repeated submissions while the same file is pending", 
   }
   await waitFor(() => expect(f.finalize).toHaveBeenCalledTimes(1));
 });
+
+it("does not file the next upload under the requirement the last one answered", async () => {
+  await view();
+  await chooseFile();
+  fireEvent.click(screen.getByRole("button", { name: "安全上載" }));
+  await screen.findByText(/我們已收到您提供的 1 份文件，現正覆核/);
+  const next = new File(["%PDF-1.4 other"], "QA-other.pdf", { type: "application/pdf" });
+  Object.defineProperty(next, "arrayBuffer", {
+    value: async () => new TextEncoder().encode("%PDF-1.4 other").buffer,
+  });
+  fireEvent.change(screen.getByLabelText("要上載的文件"), { target: { files: [next] } });
+  await waitFor(() =>
+    expect((screen.getByRole("button", { name: "安全上載" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "安全上載" }));
+  await waitFor(() => expect(f.intent).toHaveBeenCalledTimes(2));
+  expect(f.intent.mock.calls[1][0].data.fileName).toBe("QA-other.pdf");
+  expect(f.intent.mock.calls[1][0].data).not.toHaveProperty("checklistItemId");
+});
+
+it("describes files and the invoice in the client's words", async () => {
+  const base = await f.cases();
+  f.cases.mockResolvedValue({
+    ...base,
+    checklist: [{ ...base.checklist[0], itemLabel: "Signed NAR1 form" }],
+    payment: {
+      invoiceNumber: "INV-1",
+      currency: "HKD",
+      amount: 3800,
+      status: "Payment pending",
+    },
+  });
+  saved = [
+    {
+      ...original,
+      checklistItemId: itemId,
+      uploadStatus: null,
+      reviewStatus: "pending",
+      rejectionReason: null,
+    },
+  ];
+  await view();
+  await screen.findByText("已收到，待我們核實");
+  expect(screen.getByText(/對應要求：已簽署的 NAR1 周年申報表（Signed NAR1 form）/)).toBeTruthy();
+  expect(screen.getByText(/HK\$3,800/)).toBeTruthy();
+  expect(screen.queryByText(/欠上載來源/)).toBeNull();
+});

@@ -10,18 +10,9 @@ import { formatDate } from "@/lib/format-date";
 import { labelValue } from "@/lib/format-label";
 import { userErrorMessage } from "@/lib/user-error-message";
 import { fetchDocumentFile, saveDocumentFile } from "./download-client";
+import { clientDocumentStatus } from "./client-document-status";
 import type { DocumentSummary } from "./repository";
 import { listDocumentPage } from "./server-fns";
-
-/** Where one file stands, said the way a client would ask about it. */
-function clientStatus(document: DocumentSummary) {
-  if (document.reviewStatus === "rejected") return { label: "已退回", tone: "red" as const };
-  if (document.uploadStatus === "rejected")
-    return { label: "未能通過安全檢查", tone: "red" as const };
-  if (document.reviewStatus === "verified" && document.uploadStatus === "available")
-    return { label: "已核實", tone: "green" as const };
-  return { label: "已收到，待我們核實", tone: "yellow" as const };
-}
 
 /**
  * 文件 for a signed-in client: their own companies' files and nothing else.
@@ -91,7 +82,7 @@ export function ClientDocumentList({ actorScope }: { actorScope: string }) {
       ) : (
         <ul className="divide-y rounded-xl border border-border bg-card px-4">
           {documents.map((document) => {
-            const status = clientStatus(document);
+            const status = clientDocumentStatus(document);
             return (
               <li
                 key={document.id}

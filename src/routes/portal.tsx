@@ -42,6 +42,8 @@ import {
   type UploadAttempt,
 } from "../features/documents/upload-resume";
 import { userErrorMessage } from "@/lib/user-error-message";
+import { formatHKD } from "@/lib/format-money";
+import { clientDocumentStatus } from "../features/documents/client-document-status";
 
 import {
   type AnnualReturnCase,
@@ -614,8 +616,8 @@ function ClientPortalCaseView({ caseItem }: { caseItem: ClientPortalCaseDetail }
         ) : null}
         {caseItem.payment ? (
           <p className="mt-3 text-sm text-muted-foreground">
-            發票 {caseItem.payment.invoiceNumber} — {caseItem.payment.currency}{" "}
-            {caseItem.payment.amount} · {paymentStatusLabel(caseItem.payment.status)}
+            發票 {caseItem.payment.invoiceNumber} — {formatHKD(caseItem.payment.amount)} ·{" "}
+            {paymentStatusLabel(caseItem.payment.status)}
           </p>
         ) : null}
         {caseItem.filingReference ? (
@@ -845,6 +847,9 @@ function ScopedDocumentPanel({
   const [outcomes, setOutcomes] = useState<Record<string, UploadOutcome>>({});
   const pendingFiles = useRef(new Set<string>());
   const batchPending = useRef(false);
+  // Files of the current selection still to be received. Once none are left the
+  // category and requirement reset, so the next file is not filed under them.
+  const unsettledFiles = useRef(new Set<string>());
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -923,6 +928,7 @@ function ScopedDocumentPanel({
     const key = fileKey(candidate);
     if (pendingFiles.current.has(key)) return;
     pendingFiles.current.add(key);
+    unsettledFiles.current.add(key);
     let attempt = resumeId
       ? journalEntries.find((row) => row.uploadRequestId === resumeId)
       : fileAttempts.current.get(key);
@@ -1030,6 +1036,7 @@ function ScopedDocumentPanel({
       // yet readable evidence, and saying so plainly is the difference between an
       // honest state and the one this phase exists to remove.
       setOutcomes((current) => ({ ...current, [key]: { state: "received" } }));
+      unsettledFiles.current.delete(key);
       // Both the batch and per-file retry must reread the saved document and
       // the client requirement projection; a toast cannot establish receipt.
       await Promise.all([
@@ -1083,6 +1090,10 @@ function ScopedDocumentPanel({
       for (const candidate of candidates) {
         if (!alive.current) break;
         await uploadOne(candidate);
+      }
+      if (alive.current && unsettledFiles.current.size === 0) {
+        setCategory("other");
+        setChecklistItemId("");
       }
     } finally {
       batchPending.current = false;
@@ -1160,7 +1171,10 @@ function ScopedDocumentPanel({
                 multiple
                 accept=".pdf,.png,.jpg,.jpeg"
                 aria-label="要上載的文件"
-                onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
+                onChange={(event) => {
+                  unsettledFiles.current.clear();
+                  setFiles(Array.from(event.target.files ?? []));
+                }}
               />
             </label>
             <Button
@@ -1276,7 +1290,7 @@ function ScopedDocumentPanel({
                     <span className="flex items-center gap-2">
                       <UploadOutcomeLabel outcome={outcome} />
                       {outcome?.state === "failed" ? (
-                        <Button size="sm" onClick={() => void uploadOne(candidate)} type="button">
+                        <Button size="sm" onClick={() => void uploadAll([candidate])} type="button">
                           重試
                         </Button>
                       ) : null}
@@ -1301,14 +1315,14 @@ function ScopedDocumentPanel({
                 <div>
                   <p className="font-medium">{document.fileName}</p>
                   <p className="text-xs text-muted-foreground">
-                    {document.uploadStatus
-                      ? labelValue(document.uploadStatus)
-                      : "只有文件登記，欠上載來源"}{" "}
-                    / {labelValue(document.reviewStatus)}
+                    {clientDocumentStatus(document).label}
                   </p>
                   {document.checklistItemId ? (
                     <p className="text-xs text-muted-foreground">
-                      對應要求：{labelById.get(document.checklistItemId) ?? "（已收到新提交）"}
+                      對應要求：
+                      {labelById.has(document.checklistItemId)
+                        ? checklistItemText(labelById.get(document.checklistItemId)!)
+                        : "（已收到新提交）"}
                       {document.reviewStatus === "rejected"
                         ? "（此為已退回的舊提交，保留作紀錄）"
                         : ""}
