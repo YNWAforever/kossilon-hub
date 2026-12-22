@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type postgres from "postgres";
 import type { SqlClient } from "@/server/db/client";
 import type { AuthenticatedActor } from "@/features/auth/types";
@@ -40,7 +42,12 @@ export async function prepareMissingEvidenceDraft(
   const templates =
     await db`select template_name,language_code,status,body,updated_at::text from whatsapp_templates where provider='woztell' and template_name='annual_return_manual_reminder' and language_code='en'`;
   return {
-    version: JSON.stringify({ version: draft.version, templates }),
+    // Stored with every preview and job item, so it carries a digest: an old
+    // template row can hold a real message to a client (approved-templates.ts).
+    version: JSON.stringify({
+      version: draft.version,
+      templates: createHash("sha256").update(JSON.stringify(templates)).digest("hex"),
+    }),
     output: { ...draft, kind: "follow_up_draft", status: "draft", approvalRequired: true },
   };
 }
