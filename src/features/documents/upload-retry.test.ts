@@ -32,10 +32,10 @@ const request = {
   category: "identity" as const,
   fileName: "UC150.pdf",
   contentType: "application/pdf",
-  sizeBytes: 4,
-  checksum: "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",
+  sizeBytes: 5,
+  checksum: "38523c087796e5d5dd1cf9bad1fb026781a838dd9dd2cf8af58b9f6502a46778",
 };
-const bytes = new Uint8Array([1, 2, 3, 4]);
+const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]); // "%PDF-"
 const intent: DocumentUploadIntent = {
   id: "98d2f4c9-0150-4150-8150-000000000006",
   companyId,
@@ -45,7 +45,7 @@ const intent: DocumentUploadIntent = {
   category: request.category,
   fileName: request.fileName,
   contentType: request.contentType,
-  expectedSizeBytes: 4,
+  expectedSizeBytes: 5,
   checksum: request.checksum,
   objectKey: "documents/UC150-opaque",
   status: "quarantined",
@@ -66,7 +66,7 @@ const document: PrivateDocument = {
   fileName: request.fileName,
   objectKey: intent.objectKey,
   contentType: request.contentType,
-  sizeBytes: 4,
+  sizeBytes: 5,
   checksum: request.checksum,
   uploadStatus: "quarantined",
   scanVerdictSource: null,
@@ -90,7 +90,7 @@ function dependencies(current: DocumentUploadIntent = { ...intent }) {
         objectKey: intent.objectKey,
         checksum: request.checksum,
         contentType: request.contentType,
-        sizeBytes: 4,
+        sizeBytes: 5,
       })),
       get: vi.fn(),
       head: vi.fn(),
@@ -165,7 +165,7 @@ describe("UC150 upload retry orchestration (pure unit, no native providers)", ()
     },
   );
   it("revalidates bytes, current membership, inactive and other actor even on an already committed receipt", async () => {
-    for (const body of [new Uint8Array([1]), new Uint8Array([4, 3, 2, 1])]) {
+    for (const body of [new Uint8Array([1]), new Uint8Array([5, 4, 3, 2, 1])]) {
       const d = dependencies();
       await expect(finalizeDocumentUploadForActor(actor, intent.id, body, d)).rejects.toThrow(
         /size|checksum/i,
@@ -197,7 +197,7 @@ describe("UC150 upload retry orchestration (pure unit, no native providers)", ()
     { category: "other" as const },
     { fileName: "other.pdf" },
     { contentType: "image/png" },
-    { sizeBytes: 5 },
+    { sizeBytes: 6 },
     { checksum: "a".repeat(64) },
     { objectKey: "another" },
     { currentVersionId: null },
@@ -285,7 +285,7 @@ const row = {
   category: request.category,
   file_name: request.fileName,
   content_type: request.contentType,
-  expected_size_bytes: 4,
+  expected_size_bytes: 5,
   checksum_sha256: request.checksum,
   object_key: intent.objectKey,
   expires_at: intent.expiresAt,
@@ -300,7 +300,7 @@ const row = {
 const repoInput = {
   ...request,
   requestedByAuthUserId: actor.authUserId,
-  expectedSizeBytes: 4,
+  expectedSizeBytes: 5,
   objectKey: intent.objectKey,
   expiresAt: "2099-01-01T00:00:00Z",
 };
@@ -353,7 +353,7 @@ describe("UC150 repository receipt policy with inert SQL fake", () => {
     { category: "other" },
     { file_name: "other.pdf" },
     { content_type: "image/png" },
-    { expected_size_bytes: 5 },
+    { expected_size_bytes: 6 },
     { checksum_sha256: "a".repeat(64) },
     { is_recovery: true },
   ])("refuses a request key collision with different payload/recovery %j", async (override) => {
@@ -371,7 +371,7 @@ describe("UC150 repository receipt policy with inert SQL fake", () => {
       file_name: request.fileName,
       storage_url: intent.objectKey,
       content_type: request.contentType,
-      expected_size_bytes: 4,
+      expected_size_bytes: 5,
       checksum_sha256: request.checksum,
       upload_status: "rejected",
       verification_status: "rejected",

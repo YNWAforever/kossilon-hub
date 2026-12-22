@@ -1,3 +1,4 @@
+import { EXTENSIONS_BY_CATEGORY } from "./types";
 import { assertClientCompanyAccess, assertStaffAccess } from "@/features/auth/authorization";
 import type { ClientCompanyMembership } from "@/features/auth/authorization";
 import type { AuthenticatedActor } from "@/features/auth/types";
@@ -210,16 +211,6 @@ const MIME_BY_EXTENSION: Record<string, readonly string[]> = {
   png: ["image/png"],
   jpg: ["image/jpeg"],
   jpeg: ["image/jpeg"],
-};
-const EXTENSIONS_BY_CATEGORY: Record<DocumentCategory, readonly string[]> = {
-  identity: ["pdf"],
-  registry: ["pdf"],
-  signature: ["pdf"],
-  payment: ["pdf", "png", "jpg", "jpeg"],
-  packet: ["pdf"],
-  submission: ["pdf"],
-  receipt: ["pdf"],
-  other: ["pdf", "png", "jpg", "jpeg"],
 };
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 

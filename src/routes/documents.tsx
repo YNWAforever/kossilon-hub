@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { searchTextFromUrl } from "@/lib/search-text-from-url";
 import { checklistItemText } from "@/lib/checklist-item-label";
 import { pageTitle } from "@/lib/page-title";
@@ -200,7 +201,10 @@ function DocumentsSession() {
     mutationKey: evidenceMutationKey,
     mutationFn: reviewAnnualReturnEvidenceAction,
     retry: false,
-    onSuccess: async ({ caseItem }) => {
+    onSuccess: async ({ caseItem }, { data }) => {
+      toast.success(
+        data.decision === "rejected" ? "已退回文件，客戶會看到退回原因。" : "已核對文件。",
+      );
       if (!active.current) return;
       queryClient.setQueryData(annualReturnQueryKeys.detail(caseItem.id), caseItem);
       await Promise.all([
@@ -815,7 +819,6 @@ function ProductionDocumentsSection({
               </option>
             ))}
           </Select>
-          <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium">Neon + R2</span>
         </div>
       </div>
       {error ? (
@@ -871,7 +874,10 @@ function ProductionDocumentsSection({
                   {labelValue(document.category)}
                 </p>
                 <p className="mt-1 break-all text-xs text-muted-foreground">
-                  當前版本：{document.currentVersionId ?? "未有版本"} · 上載來源：
+                  <span title={document.currentVersionId ?? undefined}>
+                    版本 {document.currentVersionId?.slice(0, 8) ?? "未有"}
+                  </span>{" "}
+                  · 上載來源：
                   {document.uploadSource === "client"
                     ? "客戶"
                     : document.uploadSource === "staff"
@@ -891,7 +897,7 @@ function ProductionDocumentsSection({
                 ) : (
                   <p className="text-xs text-muted-foreground">未關聯案件</p>
                 )}
-                {document.objectAvailability === "not_checked" ? (
+                {document.objectAvailability === "not_checked" && safety !== "verified" ? (
                   <p className="mt-1 text-xs text-muted-foreground">
                     儲存物件尚未核對；可用受控預覽核對缺口。
                   </p>
@@ -1001,7 +1007,11 @@ function SafetyBadge({ safety, status }: { safety: DocumentSafety; status: strin
         {label}
       </span>
       <span className="mt-1 block text-xs text-muted-foreground">
-        {status ? labelValue(status) : "只有文件登記，欠上載來源"}
+        {status === "rejected"
+          ? "已封鎖"
+          : status
+            ? labelValue(status)
+            : "只有文件登記，欠上載來源"}
       </span>
     </span>
   );

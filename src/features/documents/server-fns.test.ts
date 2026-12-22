@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthenticatedActor } from "@/features/auth/types";
@@ -51,6 +52,8 @@ const adminActor: AuthenticatedActor = {
   teamId: null,
   active: true,
 };
+// "%PDF-": the shortest body that really is what these uploads declare.
+const pdfHead = () => new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
 const intent: DocumentUploadIntent = {
   currentVersionId: "71000000-0000-4000-8000-000000000001",
   id: "30000000-0000-0000-0000-000000000001",
@@ -62,8 +65,8 @@ const intent: DocumentUploadIntent = {
   category: "identity",
   fileName: "passport.pdf",
   contentType: "application/pdf",
-  expectedSizeBytes: 4,
-  checksum: "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",
+  expectedSizeBytes: 5,
+  checksum: "38523c087796e5d5dd1cf9bad1fb026781a838dd9dd2cf8af58b9f6502a46778",
   objectKey: "documents/opaque",
   status: "created",
   scanProviderReference: null,
@@ -150,14 +153,14 @@ function dependencies(
         objectKey: intent.objectKey,
         checksum: intent.checksum,
         contentType: intent.contentType,
-        sizeBytes: 4,
+        sizeBytes: 5,
       })),
-      get: vi.fn(async () => ({ ...document, body: new Uint8Array([1, 2, 3, 4]).buffer })),
+      get: vi.fn(async () => ({ ...document, body: pdfHead().buffer })),
       head: vi.fn(async () => ({
         objectKey: intent.objectKey,
         checksum: intent.checksum,
         contentType: intent.contentType,
-        sizeBytes: 4,
+        sizeBytes: 5,
       })),
       delete: vi.fn(async () => undefined),
     } as DocumentStorage,
@@ -194,7 +197,7 @@ describe("document server orchestration", () => {
       category: "identity" as const,
       fileName: "replacement.pdf",
       contentType: "application/pdf",
-      sizeBytes: 4,
+      sizeBytes: 5,
       checksum: intent.checksum,
       recovery: {
         documentId: document.id,
@@ -235,7 +238,7 @@ describe("document server orchestration", () => {
           category: "identity",
           fileName: "passport.pdf",
           contentType: "application/pdf",
-          sizeBytes: 4,
+          sizeBytes: 5,
           checksum: intent.checksum,
           recovery,
         },
@@ -252,7 +255,7 @@ describe("document server orchestration", () => {
         category: "identity",
         fileName: "passport.pdf",
         contentType: "application/pdf",
-        sizeBytes: 4,
+        sizeBytes: 5,
         checksum: intent.checksum,
         recovery,
       },
@@ -295,7 +298,7 @@ describe("document server orchestration", () => {
         category: "identity",
         fileName: "passport.pdf",
         contentType: "application/pdf",
-        sizeBytes: 4,
+        sizeBytes: 5,
         checksum: intent.checksum,
       },
       deps,
@@ -320,9 +323,9 @@ describe("document server orchestration", () => {
       },
     });
 
-    await expect(
-      finalizeDocumentUploadForActor(actor, intent.id, new Uint8Array([1, 2, 3, 4]), deps),
-    ).rejects.toThrow("R2 unavailable");
+    await expect(finalizeDocumentUploadForActor(actor, intent.id, pdfHead(), deps)).rejects.toThrow(
+      "R2 unavailable",
+    );
     expect(deps.repository.finalizeUploadIntent).not.toHaveBeenCalled();
   });
 
@@ -381,7 +384,7 @@ describe("document server orchestration", () => {
     vi.mocked(d.repository.getDocument).mockResolvedValue(clean);
     vi.mocked(d.storage.get).mockResolvedValue({
       ...clean,
-      body: new Uint8Array([9, 9, 9, 9]).buffer,
+      body: new Uint8Array([9, 9, 9, 9, 9]).buffer,
     });
     await expect(downloadDocumentForActor(staffActor, document.id, d, "v1")).rejects.toThrow(
       /checksum/i,
@@ -459,18 +462,13 @@ describe("pilot operating profile for documents", () => {
         category: "identity",
         fileName: "pilot.pdf",
         contentType: "application/pdf",
-        sizeBytes: 4,
+        sizeBytes: 5,
         checksum: intent.checksum,
       },
       d,
     );
     expect(d.repository.createUploadIntent).toHaveBeenCalledTimes(1);
-    const stored = await finalizeDocumentUploadForActor(
-      actor,
-      intent.id,
-      new Uint8Array([1, 2, 3, 4]),
-      d,
-    );
+    const stored = await finalizeDocumentUploadForActor(actor, intent.id, pdfHead(), d);
     expect(stored.uploadStatus).toBe("quarantined");
     expect(d.storage.put).toHaveBeenCalledTimes(1);
 
@@ -492,15 +490,15 @@ describe("pilot operating profile for documents", () => {
           category: "identity",
           fileName: "blocked.pdf",
           contentType: "application/pdf",
-          sizeBytes: 4,
+          sizeBytes: 5,
           checksum: intent.checksum,
         },
         d,
       ),
     ).rejects.toThrow(/operating profile.*upload/i);
-    await expect(
-      finalizeDocumentUploadForActor(actor, intent.id, new Uint8Array([1, 2, 3, 4]), d),
-    ).rejects.toThrow(/operating profile.*upload/i);
+    await expect(finalizeDocumentUploadForActor(actor, intent.id, pdfHead(), d)).rejects.toThrow(
+      /operating profile.*upload/i,
+    );
     expect(d.authorizeDocument).not.toHaveBeenCalled();
     expect(d.repository.createUploadIntent).not.toHaveBeenCalled();
     expect(d.repository.finalizeUploadIntent).not.toHaveBeenCalled();
@@ -940,11 +938,11 @@ describe("chunked document download (Vercel 4.5 MB response cap)", () => {
       versionId: v1,
       fileName: "passport.pdf",
       contentType: "application/pdf",
-      sizeBytes: 4,
+      sizeBytes: 5,
       checksum: document.checksum,
       sliceIndex: 0,
       sliceCount: 1,
-      bodyBase64: "AQIDBA==",
+      bodyBase64: "JVBERi0=",
     });
   });
 
@@ -953,7 +951,7 @@ describe("chunked document download (Vercel 4.5 MB response cap)", () => {
     vi.mocked(d.repository.getDocument).mockResolvedValue(clean);
     vi.mocked(d.storage.get).mockResolvedValue({
       ...clean,
-      body: new Uint8Array([9, 9, 9, 9]).buffer,
+      body: new Uint8Array([9, 9, 9, 9, 9]).buffer,
     });
     await expect(
       downloadDocumentSliceForActor(staffActor, { documentId: document.id, sliceIndex: 0 }, d),
@@ -1031,4 +1029,20 @@ it("keeps document bytes out of browser and shared caches", async () => {
   expect(handler.slice(0, handler.indexOf("export const listDocuments"))).toContain(
     'setResponseHeader("Cache-Control", "private, no-store")',
   );
+});
+
+it("refuses a file whose bytes are not the declared type before storing it", async () => {
+  const body = new TextEncoder().encode("plain text");
+  const mismatched = {
+    ...intent,
+    expectedSizeBytes: body.byteLength,
+    checksum: createHash("sha256").update(body).digest("hex"),
+  };
+  const deps = dependencies();
+  vi.mocked(deps.repository.getUploadIntent).mockResolvedValue(mismatched);
+  await expect(finalizeDocumentUploadForActor(actor, intent.id, body, deps)).rejects.toThrow(
+    "Content type does not match the file contents.",
+  );
+  expect(deps.storage.put).not.toHaveBeenCalled();
+  expect(deps.repository.finalizeUploadIntent).not.toHaveBeenCalled();
 });

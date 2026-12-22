@@ -51,6 +51,7 @@ const LABELS: Record<string, string> = {
   requested: "已要求",
   verified: "已核對",
   quarantined: "隔離中",
+  available: "可供使用",
   unscanned: "未掃描",
   clean: "安全",
   unsafe: "不安全",

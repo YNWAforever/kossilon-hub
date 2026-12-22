@@ -28,6 +28,18 @@ export const DOCUMENT_CATEGORIES = [
 
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
+/** The formats each category takes; the upload form and the server read the same list. */
+export const EXTENSIONS_BY_CATEGORY: Record<DocumentCategory, readonly string[]> = {
+  identity: ["pdf"],
+  registry: ["pdf"],
+  signature: ["pdf"],
+  payment: ["pdf", "png", "jpg", "jpeg"],
+  packet: ["pdf"],
+  submission: ["pdf"],
+  receipt: ["pdf"],
+  other: ["pdf", "png", "jpg", "jpeg"],
+};
+
 export type PutDocumentInput = {
   objectKey: string;
   body: Uint8Array | ArrayBuffer;

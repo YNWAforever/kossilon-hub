@@ -29,6 +29,7 @@ const actor: AuthenticatedActor = {
 };
 
 const fileBytes = new Uint8Array(UPLOAD_CHUNK_BYTES * 2 + 3).map((_, index) => index % 253);
+fileBytes.set([0x25, 0x50, 0x44, 0x46, 0x2d]); // "%PDF-", as declared
 const checksum = createHash("sha256").update(fileBytes).digest("hex");
 const chunkAt = (index: number) =>
   fileBytes.slice(index * UPLOAD_CHUNK_BYTES, (index + 1) * UPLOAD_CHUNK_BYTES);

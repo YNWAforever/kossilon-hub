@@ -33,7 +33,11 @@ import {
 } from "../features/documents/server-fns";
 import { fetchDocumentFile, saveDocumentFile } from "../features/documents/download-client";
 import { sendFileInChunks, uploadProgressLabel } from "../lib/chunked-upload";
-import { DOCUMENT_CATEGORIES, type DocumentCategory } from "../features/documents/types";
+import {
+  DOCUMENT_CATEGORIES,
+  EXTENSIONS_BY_CATEGORY,
+  type DocumentCategory,
+} from "../features/documents/types";
 import {
   classifyUploadFailure,
   createUploadJournal,
@@ -1127,7 +1131,13 @@ function ScopedDocumentPanel({
         </p>
       ) : (
         <>
-          <div className="mt-4 grid gap-3 md:grid-cols-[180px_minmax(0,1fr)_auto] md:items-end">
+          <div
+            className={`mt-4 grid gap-3 md:items-end ${
+              requirements.length > 0
+                ? "md:grid-cols-2 xl:grid-cols-[180px_minmax(0,1fr)_minmax(0,1fr)_auto]"
+                : "md:grid-cols-[180px_minmax(0,1fr)_auto]"
+            }`}
+          >
             <label className="grid gap-1 text-sm">
               類別
               <Select
@@ -1169,7 +1179,9 @@ function ScopedDocumentPanel({
                 className="rounded-md border bg-background px-3 py-2"
                 type="file"
                 multiple
-                accept=".pdf,.png,.jpg,.jpeg"
+                accept={EXTENSIONS_BY_CATEGORY[category]
+                  .map((extension) => `.${extension}`)
+                  .join(",")}
                 aria-label="要上載的文件"
                 onChange={(event) => {
                   unsettledFiles.current.clear();
@@ -1194,7 +1206,11 @@ function ScopedDocumentPanel({
           ) : null}
 
           <p className="mt-3 text-sm text-muted-foreground">
-            中斷後可重新選取原檔並核對先前結果。檔案會由頭重傳；返回不會撤回已送出的檔案。
+            {EXTENSIONS_BY_CATEGORY[category].length > 1
+              ? "此類別接受 PDF、PNG 及 JPG，"
+              : "此類別只接受 PDF，"}
+            每個檔案不超過 10
+            MB。中斷後可重新選取原檔並核對先前結果。檔案會由頭重傳；返回不會撤回已送出的檔案。
           </p>
           {journalEntries.filter(isUnresolvedUploadAttempt).length > 0 ? (
             <div aria-label="未完成上載" className="mt-3 space-y-2 rounded-md border p-3">

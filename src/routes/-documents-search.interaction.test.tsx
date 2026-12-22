@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -664,4 +665,21 @@ it("M9: saves a download under its real file name and does not revoke it at clic
     click.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+it.each([
+  ["verified", "已核對文件。"],
+  ["rejected", "已退回文件，客戶會看到退回原因。"],
+] as const)("confirms a %s review", async (decision, message) => {
+  const success = vi.spyOn(toast, "success");
+  rpc.review.mockResolvedValue({ caseItem: { id: staffDocument.caseId } });
+  const client = await archive();
+  await screen.findByText("staff-proof.pdf");
+  if (decision === "verified") fireEvent.click(screen.getAllByRole("button", { name: "核對" })[0]);
+  else {
+    fireEvent.click(screen.getByRole("button", { name: "退回" }));
+    fireEvent.click(screen.getByRole("button", { name: "確認退回" }));
+  }
+  await waitFor(() => expect(success).toHaveBeenCalledWith(message));
+  client.clear();
 });

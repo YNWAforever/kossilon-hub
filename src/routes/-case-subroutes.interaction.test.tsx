@@ -7,7 +7,15 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  configure,
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import {
@@ -22,6 +30,8 @@ const rpc = vi.hoisted(() => ({
   incGet: vi.fn(),
   changeGet: vi.fn(),
 }));
+// Real router and lazy routes: the default 1 s wait is too short on a busy machine.
+configure({ asyncUtilTimeout: 5000 });
 vi.mock("@/features/incorporation/server-fns", () => ({
   listIncorporationCasePage: rpc.incList,
   getIncorporationCase: rpc.incGet,

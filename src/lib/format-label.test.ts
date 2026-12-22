@@ -15,7 +15,7 @@ describe("labelValue", () => {
   });
 
   it("title-cases a kebab-case value it has no label for", () => {
-    expect(labelValue("available")).toBe("Available");
+    expect(labelValue("some-new-state")).toBe("Some New State");
   });
 
   // These four are the regression. Each one used to throw inside .split(),

@@ -1,3 +1,4 @@
+import { sniffContentType } from "./analysis-checks";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { assertStaffAccess } from "@/features/auth/authorization";
@@ -464,6 +465,10 @@ export async function finalizeDocumentUploadForActor(
   }
   if (intent.status !== "created") throw new Error("Upload intent cannot be finalized.");
   if (Date.parse(intent.expiresAt) <= Date.now()) throw new Error("Upload intent expired.");
+  // The scanner refuses these bytes for good, long after the sender has left and
+  // with nobody told. Say so now, while they can still choose the right file.
+  if (sniffContentType(new Uint8Array(body).subarray(0, 16)) !== intent.contentType)
+    throw new Error("Content type does not match the file contents.");
   await dependencies.storage.put({
     objectKey: intent.objectKey,
     body,

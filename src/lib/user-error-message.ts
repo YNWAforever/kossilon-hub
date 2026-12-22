@@ -70,6 +70,10 @@ const KNOWN_SENTENCES: ReadonlyArray<
   [/^Uploaded checksum does not match intent\.?$/, "上載的檔案內容不完整，請重新上載。"],
   [/^Unsupported extension for .+ documents\.?$/, "此文件類別不支援這種檔案格式。"],
   [/^Content type does not match the file extension\.?$/, "檔案內容與副檔名的格式不符。"],
+  [
+    /^Content type does not match the file contents\.?$/,
+    "檔案內容與其格式不符，檔案可能已損壞或只更改了副檔名。",
+  ],
   [/^Document size must be .+$/, "檔案不能是空白，亦不能超過 10 MB。"],
   [/^Case does not belong to the company\.?$/, "所選案件不屬於此公司，請重新選擇。"],
   [/^Checklist item does not belong to the case\.?$/, "所選清單項目不屬於此案件，請重新選擇。"],
