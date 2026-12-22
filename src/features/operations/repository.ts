@@ -172,7 +172,8 @@ export type MaintenanceRunRepository = {
    * Two deployment records can agree on the commit while pointing at different
    * Neon branches; without this, "the scheduler is stale" is unactionable.
    * `branchId` is Neon's branch identifier when the platform exposes it, null
-   * otherwise. No hostname or credential is returned.
+   * otherwise. No hostname or credential is returned. `/api/health` is public
+   * and publishes only a fingerprint of this (`databaseFingerprint`).
    */
   databaseIdentity(): Promise<{ database: string; branchId: string | null }>;
   close(): Promise<void>;

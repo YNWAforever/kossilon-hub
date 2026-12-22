@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   defaultToleranceSeconds,
   maintenanceHealthOf,
@@ -70,6 +72,58 @@ export function schedulerCandidateFreshness(input: {
     toleranceSeconds: input.toleranceSeconds,
     unverified: latest.platformTriggerVerified !== true,
     failing: latest.outcome === "failed",
+  };
+}
+
+/**
+ * Which database this runtime reads, without naming it.
+ *
+ * The endpoint is public, so the database name and Neon branch id do not belong
+ * in it, but an operator still has to prove that a deployment points at the
+ * intended branch. They know that branch and can compute the same value:
+ * `printf '%s' '<database>:<branch id>' | sha256sum | cut -c1-16`.
+ */
+export function databaseFingerprint(identity: {
+  database: string;
+  branchId: string | null;
+}): string {
+  return createHash("sha256")
+    .update(`${identity.database}:${identity.branchId ?? ""}`)
+    .digest("hex")
+    .slice(0, 16);
+}
+
+/** How long one database read answers every anonymous caller of this instance. */
+export const HEALTH_READ_TTL_MS = 15_000;
+/** Shorter, so a recovery shows quickly; still long enough to spare a failing database. */
+export const HEALTH_FAILURE_TTL_MS = 5_000;
+
+/**
+ * Lets concurrent and repeated callers share one read.
+ *
+ * `/api/health` needs no sign-in and each answer costs several queries, so a
+ * monitor on a short interval, or anyone with a loop, could keep Neon compute
+ * awake and spend its quota. Only the rows are shared: the handler still judges
+ * them against the current time. A failure is shared as the same failure.
+ *
+ * A caller joins a running read for no longer than the success window, so one
+ * read that never returns cannot hold every later request.
+ */
+export function createSharedRead<T>(
+  read: () => Promise<T>,
+  options: { clock?: () => number } = {},
+): () => Promise<T> {
+  const clock = options.clock ?? Date.now;
+  let current: { promise: Promise<T>; expiresAt: number } | null = null;
+  return () => {
+    if (current && clock() < current.expiresAt) return current.promise;
+    const entry = { promise: read(), expiresAt: clock() + HEALTH_READ_TTL_MS };
+    current = entry;
+    entry.promise.then(
+      () => (entry.expiresAt = clock() + HEALTH_READ_TTL_MS),
+      () => (entry.expiresAt = clock() + HEALTH_FAILURE_TTL_MS),
+    );
+    return entry.promise;
   };
 }
 
@@ -155,7 +209,7 @@ export function createHealthHttpHandler(dependencies: HealthHttpDependencies) {
       return json(ok ? 200 : 503, {
         ok,
         checkedAt: now.toISOString(),
-        database: maintenance.database,
+        database: { fingerprint: databaseFingerprint(maintenance.database) },
         scheduler: {
           running: scheduler.state === "fresh",
           failing: scheduler.failing,

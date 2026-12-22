@@ -9,6 +9,7 @@ import {
   rateLimitKey,
   rateLimitResponse,
 } from "./features/auth/rate-limit";
+import type { HealthHttpDependencies } from "./features/operations/health-http";
 import { applySecurityHeaders, resolveSecurityHeaderMode } from "./server/security-headers";
 
 // Per-instance speed bump for auth POSTs (see rate-limit.ts for the limits of
@@ -20,6 +21,10 @@ const authRateLimiter = createMemoryRateLimiter({ limit: 30, windowMs: 5 * 60_00
 // client in, and importing the constant would pull the module. The pairing is
 // pinned by a test.
 const WHATSAPP_WEBHOOK_PATH = "/api/webhooks/whatsapp";
+
+// One per instance, so anonymous /api/health requests share a database read.
+// Created on first use: a cold start must not pull the database client in.
+let readHealthMaintenance: HealthHttpDependencies["readMaintenance"] | undefined;
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -202,7 +207,7 @@ export default {
       // is what the scheduled smoke job alerts on.
       if (pathname === "/api/health") {
         const [
-          { createHealthHttpHandler },
+          { createHealthHttpHandler, createSharedRead },
           { createMaintenanceRunRepository },
           { currentOperatingProfile },
         ] = await Promise.all([
@@ -210,23 +215,24 @@ export default {
           import("./features/operations/repository"),
           import("./features/runtime/operating-profile"),
         ]);
+        readHealthMaintenance ??= createSharedRead(async () => {
+          const repository = createMaintenanceRunRepository();
+          try {
+            const [runs, candidateRuns, lastScheduledSuccessAt, database] = await Promise.all([
+              repository.listRecentScheduledRuns(),
+              repository.listRecentScheduledCandidates(),
+              repository.lastScheduledSuccessAt(),
+              repository.databaseIdentity(),
+            ]);
+            return { runs, candidateRuns, lastScheduledSuccessAt, database };
+          } finally {
+            await repository.close();
+          }
+        });
         return createHealthHttpHandler({
           now: () => new Date(),
           operatingProfileId: () => currentOperatingProfile().id,
-          readMaintenance: async () => {
-            const repository = createMaintenanceRunRepository();
-            try {
-              const [runs, candidateRuns, lastScheduledSuccessAt, database] = await Promise.all([
-                repository.listRecentScheduledRuns(),
-                repository.listRecentScheduledCandidates(),
-                repository.lastScheduledSuccessAt(),
-                repository.databaseIdentity(),
-              ]);
-              return { runs, candidateRuns, lastScheduledSuccessAt, database };
-            } finally {
-              await repository.close();
-            }
-          },
+          readMaintenance: readHealthMaintenance,
         })(request);
       }
 

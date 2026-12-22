@@ -50,7 +50,7 @@ The actual merge/deploy procedure follows `releases.md` after approval. Record a
 
 1. **Identity**: `/api/version` returns the deployed commit SHA, `environment: production`, `dataMode: production` and a trusted attestation; Vercel deployment target is production.
 2. **Safety profile**: `/api/capabilities` reports `email-first-pilot`, valid, no outbound client channels, automatic reminder sweeps false, document scan release false and all approved emergency pauses true.
-3. **Infrastructure**: `/api/health` is healthy for the production scheduler or has an approved recovery reason; database identity refers to the intended production database/branch. Never print credentials.
+3. **Infrastructure**: `/api/health` is healthy for the production scheduler or has an approved recovery reason; `database.fingerprint` equals the value computed from the intended production database and branch (command in `releases.md`). Never print credentials.
 4. **Data safety**: named operator uses read-only checks to record active company reminders, queued customer reminders, outbox rows, contact changes and provider attempts. All remain zero/unchanged for shadow.
 5. **Application smoke**: named operator signs in and checks read-only `/today`, `/annual-returns`, `/clients`, `/operations`, `/pilot`, `/admin` and reporting pages. Record server/browser errors and compare with staging H4D expectations. Do not click send, invite, upload, pay, approval activation or destructive controls.
 6. **Isolation**: no real firm is invited; no real contact or outbound message is created. Production test facts stay as existing approved baseline or fictional internal-only records as approved.

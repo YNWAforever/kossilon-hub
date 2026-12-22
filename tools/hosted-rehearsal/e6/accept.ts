@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readXlsxWorkbook } from "@/features/nar-import/xlsx/workbook";
 import { readManagementReport } from "@/features/operations/reports/report-repository";
+import { databaseFingerprint } from "@/features/operations/health-http";
 import { EXPECTED_MIGRATIONS } from "@/features/operations/schema-health";
 import { createPlan } from "../guards.ts";
 import {
@@ -262,7 +263,13 @@ async function main(runId: string) {
         ["auth", "database", "documents", "firm"],
       );
       const health = await jsonCheck("/api/health", 503);
-      assert(health.database.branchId === host.branch && health.scheduler.running === false);
+      // Public health names the branch only as a fingerprint. A host deployed
+      // before that change still reports the raw branch id.
+      const expected = databaseFingerprint({ database: "neondb", branchId: host.branch });
+      assert(
+        (health.database.fingerprint === expected || health.database.branchId === host.branch) &&
+          health.scheduler.running === false,
+      );
       const login = async (email: string, secret: string) =>
         call("/api/auth/sign-in/email", {
           method: "POST",
