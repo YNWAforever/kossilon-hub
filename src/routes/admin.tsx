@@ -1,3 +1,4 @@
+import { formatDateTime } from "@/lib/format-date";
 import { ROLE_LABELS, roleLabel } from "@/features/auth/role-labels";
 import { pageTitle } from "@/lib/page-title";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -318,7 +319,7 @@ function UsersPanel({
                 </StatusPill>
               </td>
               <td className="px-4 py-3 text-muted-foreground">
-                {formatLastLogin(user.lastLoginAt)}
+                {formatDateTime(user.lastLoginAt)}
               </td>
               <td className="px-4 py-3">
                 <div className="flex flex-wrap gap-2">
@@ -437,13 +438,4 @@ function AuditPanel() {
       </table>
     </div>
   );
-}
-
-function formatLastLogin(value: string) {
-  return new Date(value).toLocaleString("zh-HK", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }

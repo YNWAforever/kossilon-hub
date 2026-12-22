@@ -340,7 +340,7 @@ export function StaffHandoverPanel({
         </Button>
       ) : null}
       {(["owner", "reviewer"] as const).map((role) => (
-        <label key={role} className="block">
+        <label key={role} className="flex flex-wrap items-center gap-2">
           {role === "owner" ? "負責接手人" : "覆核接手人"}
           <Select
             aria-label={role === "owner" ? "負責接手人" : "覆核接手人"}
@@ -376,6 +376,9 @@ export function StaffHandoverPanel({
           placeholder="請填寫至少5字的交接原因"
         />
       </label>
+      {reason.trim().length < 5 ? (
+        <p className="text-sm text-muted-foreground">填寫至少 5 個字的交接原因後，便可預覽。</p>
+      ) : null}
       <Button disabled={frozen || !valid || member.stateMismatch} onClick={() => void preview()}>
         預覽責任交接
       </Button>

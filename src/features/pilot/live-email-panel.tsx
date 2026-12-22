@@ -1,3 +1,4 @@
+import { formatDateTime } from "@/lib/format-date";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -67,13 +68,7 @@ const operationalBlockerLabels = {
   "quota-exhausted": "24 小時內已達五次供應商嘗試上限，暫不可建立新批准。",
 } as const;
 
-function clock(value: string) {
-  return new Date(value).toLocaleString("zh-HK", {
-    timeZone: "Asia/Hong_Kong",
-    dateStyle: "short",
-    timeStyle: "short",
-  });
-}
+const clock = formatDateTime;
 
 function resultMessage(result: LiveEmailActionResult): { text: string; attention: boolean } {
   if (!result.ok) {

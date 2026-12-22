@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatDateTime } from "@/lib/format-date";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import {
@@ -207,7 +208,7 @@ export function ClientRequestPanel() {
                     <td className="p-2">{item.companyName}</td>
                     <td className="p-2">{clientResponseKindLabels[item.kind]}</td>
                     <td className={`p-2 ${statusTones[status]}`}>{statusLabels[status]}</td>
-                    <td className="p-2">{item.expiresAt.slice(0, 10)}</td>
+                    <td className="p-2">{formatDateTime(item.expiresAt)}</td>
                     <td className="p-2">
                       {item.responseChoice ? (
                         <>

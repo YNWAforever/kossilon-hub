@@ -1,3 +1,4 @@
+import { formatDate } from "@/lib/format-date";
 import type { AnnualReturnCase } from "@/features/annual-return/types";
 import type { ReadinessBlocker } from "@/features/annual-return/readiness";
 
@@ -55,7 +56,7 @@ export function caseBusinessContext(
     blockers.unshift({
       code: "statutory_overdue",
       stage: "prepare",
-      message: `法定申報日 ${case_.filingDueDate} 已過，需跟進交件。`,
+      message: `法定申報日 ${formatDate(case_.filingDueDate)}已過，需跟進交件。`,
       action: `/annual-returns/${case_.id}`,
     });
   return {

@@ -26,6 +26,35 @@ const statusTone: Record<GuidedMigrationStatus, string> = {
   "owner-ambiguous": "text-status-red-text",
 };
 
+const issueLabel: Record<string, string> = {
+  "unsafe-cell": "欄數不符，或儲存格不是文字",
+  "invalid-identifier": "CR 或 BR 號碼不正確",
+  "invalid-text": "公司名稱、地址、秘書或負責人電郵缺漏或格式不符",
+  "invalid-date": "日期無效，或成立日期遲於基準日",
+  "invalid-filing": "申報三欄不完整，或不符基準日及 42 日到期規則",
+  "duplicate-cr": "CR 號碼重複",
+  "duplicate-br": "BR 號碼重複",
+};
+const describeIssues = (issues: string[]) =>
+  issues
+    .map((issue) => issueLabel[issue])
+    .filter(Boolean)
+    .join("；");
+
+function missingPastedHeaders(paste: string): string[] {
+  const present = new Set(
+    (
+      paste
+        .replace(/^\uFEFF/, "")
+        .split(/\r\n?|\n/)
+        .find((line) => line.trim()) ?? ""
+    )
+      .split("\t")
+      .map((name) => name.trim().toLowerCase()),
+  );
+  return GUIDED_MIGRATION_HEADERS.filter((name) => !present.has(name.toLowerCase()));
+}
+
 async function sourceFromFile(file: File): Promise<GuidedMigrationSource> {
   if (file.size > 1_048_576 || !file.name.toLowerCase().endsWith(".xlsx"))
     throw new Error("Invalid workbook");
@@ -61,9 +90,14 @@ export function GuidedMigrationPanel({ initialPaste = "" }: { initialPaste?: str
   }
   async function preview() {
     if (busy.current) return;
+    clearReview();
+    const missing = file ? [] : missingPastedHeaders(paste);
+    if (missing.length > 0) {
+      setError(`未能預覽。首列缺少欄名：${missing.join("、")}。`);
+      return;
+    }
     busy.current = true;
     setPending(true);
-    clearReview();
     try {
       const source = file ? await sourceFromFile(file) : { paste };
       const review = await previewGuidedMigration({ data: { source } });
@@ -233,6 +267,11 @@ export function GuidedMigrationPanel({ initialPaste = "" }: { initialPaste?: str
                       <td className="p-2">{item.ownerEmail}</td>
                       <td className={`p-2 ${statusTone[item.status]}`}>
                         {statusLabel[item.status]}
+                        {describeIssues(item.issues) ? (
+                          <span className="block text-xs text-muted-foreground">
+                            {describeIssues(item.issues)}
+                          </span>
+                        ) : null}
                       </td>
                     </tr>
                   ))}

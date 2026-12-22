@@ -157,6 +157,9 @@ function dateIssues(
   }
 }
 
+/** One invoice number shared by a whole sheet must not list every row on every row. */
+const MAX_LISTED_ROWS = 10;
+
 export function readNarSheet(sheet: WorkbookSheet, date1904: boolean): NarSheetReadResult {
   const sheetIssues: RowIssue[] = [];
   const rowNumbers = [...sheet.rows.keys()].sort((a, b) => a - b);
@@ -359,12 +362,14 @@ export function readNarSheet(sheet: WorkbookSheet, date1904: boolean): NarSheetR
       // different companies. Flagged for attention rather than treated as a
       // match, because the invoice number is not an identity.
       if (sameInvoice.length > 1) {
+        const others = sameInvoice.filter((candidate) => candidate !== row.rowNumber);
+        const listed = others.slice(0, MAX_LISTED_ROWS).join("、");
         row.issues.push({
           code: "duplicate-invoice-number",
           severity: "attention",
-          message: `發票 ${row.invoice.raw} 亦出現在第 ${sameInvoice
-            .filter((candidate) => candidate !== row.rowNumber)
-            .join("、")} 行。系統不會以發票編號配對記錄。`,
+          message: `發票 ${row.invoice.raw} 亦出現在第 ${listed}${
+            others.length > MAX_LISTED_ROWS ? ` 等 ${others.length}` : ""
+          } 行。系統不會以發票編號配對記錄。`,
         });
       }
     }

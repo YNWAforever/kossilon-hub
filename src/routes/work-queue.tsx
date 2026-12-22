@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { pageTitle } from "@/lib/page-title";
 import { describeWorkItemTitle } from "@/features/work-items/title";
 import { formatDate, formatDateTime } from "@/lib/format-date";
@@ -163,6 +164,7 @@ function WorkQueueSession() {
       if (!activeQueue.current) return;
       acknowledgementNeedsRead.current.delete(input.workItemId);
       setUncertainAcknowledgements(new Set(acknowledgementNeedsRead.current));
+      toast.success("已確認知悉升級提示。");
       setAcknowledgementItem((current) => (current?.id === input.workItemId ? null : current));
       void queryClient.invalidateQueries({ queryKey: ["work-queue"] });
     },
@@ -365,17 +367,17 @@ function WorkQueueSession() {
 
   return (
     <>
-      <main className="min-w-0 flex-1 p-4 md:p-6">
+      <main className="min-w-0 flex-1 space-y-5 p-4 md:p-6">
         <PageHeader title="工作" subtitle="工作隊列：分配、工作量及 SLA 管控" />
-        <div className="mt-5 grid grid-cols-2 border-y border-border md:grid-cols-4">
+        <div className="grid grid-cols-2 border-y border-border md:grid-cols-4">
           <Counter label="本頁今日到期" value={metrics.dueToday} />
           <Counter label="本頁有風險" value={metrics.atRisk} tone="warning" />
           <Counter label="本頁已逾時" value={metrics.breached} tone="danger" />
           <Counter label="本頁未分配" value={metrics.unassigned} />
         </div>
 
-        <div className="mt-5 grid gap-3 border-b border-border pb-4 lg:grid-cols-[auto_1fr_minmax(16rem,20rem)] lg:items-end">
-          <label className="text-sm">
+        <div className="grid gap-3 border-b border-border pb-4 lg:grid-cols-[auto_1fr_minmax(16rem,20rem)] lg:items-center">
+          <label className="flex items-center gap-2 whitespace-nowrap text-sm">
             排序
             <Select
               aria-label="工作排序"
@@ -389,7 +391,6 @@ function WorkQueueSession() {
                   },
                 })
               }
-              className="mt-1"
             >
               <option value="deadline">SLA 到期</option>
               <option value="priority">優先次序</option>
@@ -590,7 +591,7 @@ function WorkQueueSession() {
             ))}
           </section>
         ) : null}
-        <nav aria-label="工作隊列分頁" className="mt-4 flex flex-wrap items-center gap-3">
+        <nav aria-label="工作隊列分頁" className="flex flex-wrap items-center gap-3">
           <p className="w-full text-sm text-muted-foreground">
             本頁最多 50 項；排序及範圍變更後由第一頁重新讀取。
           </p>
@@ -634,6 +635,7 @@ function WorkQueueSession() {
           onAssigned={() => {
             assignmentsNeedingRead.current.delete(assignmentItem.id);
             setAssignmentItem(null);
+            toast.success("已分配工作項目。");
             void queryClient.invalidateQueries({ queryKey: ["work-queue"] });
           }}
         />
@@ -1139,6 +1141,7 @@ function QueueActions({
           disabled={readBlocked}
           size="icon"
           title="分配工作項目"
+          aria-label={`分配工作項目：${describeWorkItemTitle(item.title)}`}
           onClick={() => onAssign(item)}
         >
           <UserRoundPlus className="h-4 w-4" />
@@ -1149,6 +1152,7 @@ function QueueActions({
           disabled={readBlocked}
           size="icon"
           title="確認知悉升級"
+          aria-label={`確認知悉升級：${describeWorkItemTitle(item.title)}`}
           onClick={() => onAcknowledge(item)}
         >
           <Check className="h-4 w-4" />

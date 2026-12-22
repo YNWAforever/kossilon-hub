@@ -1,3 +1,4 @@
+import { formatDateTime } from "@/lib/format-date";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
@@ -163,7 +164,7 @@ export function NarApplyPanel({ batchId, rows, actorKey, onApplied }: Props) {
         </Select>
       </label>
       {mode === "client" ? (
-        <label className="block">
+        <label className="flex items-center gap-2">
           <input
             type="checkbox"
             checked={activate}
@@ -377,7 +378,7 @@ export function NarApplyPanel({ batchId, rows, actorKey, onApplied }: Props) {
             disabled={busy}
             onClick={() => setJobId(j.id)}
           >
-            {j.createdAt} · {narApplyStateLabel(j.state)}
+            {formatDateTime(j.createdAt)} · {narApplyStateLabel(j.state)}
           </Button>
         ))}
       {jobs.hasNextPage ? (
@@ -401,29 +402,32 @@ export function NarApplyPanel({ batchId, rows, actorKey, onApplied }: Props) {
           </p>
           {job.data.rows.map((r) => (
             <p key={r.row_id}>
-              {r.company_name} · 第{r.row_number}行 · {narApplyStateLabel(r.state)} {r.reason}
+              {r.company_name} · 第{r.row_number}行 · {narApplyStateLabel(r.state)}
+              {r.reason ? `：${narApplyRequirementLabel(r.reason)}` : ""}
             </p>
           ))}
-          <Button
-            type="button"
-            disabled={busy || !job.data.counts.pending}
-            onClick={() => resume.mutate()}
-          >
-            繼續處理最多100行
-          </Button>
-          <Button
-            type="button"
-            disabled={busy || !job.data.counts.pending}
-            onClick={() => cancel.mutate()}
-          >
-            取消待處理行
-          </Button>
-          <Button type="button" disabled={busy} onClick={() => void compensation.refetch()}>
-            預覽補償
-          </Button>
-          <Button type="button" disabled={busy} onClick={refresh}>
-            重新載入工作狀態
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              disabled={busy || !job.data.counts.pending}
+              onClick={() => resume.mutate()}
+            >
+              繼續處理最多100行
+            </Button>
+            <Button
+              type="button"
+              disabled={busy || !job.data.counts.pending}
+              onClick={() => cancel.mutate()}
+            >
+              取消待處理行
+            </Button>
+            <Button type="button" disabled={busy} onClick={() => void compensation.refetch()}>
+              預覽補償
+            </Button>
+            <Button type="button" disabled={busy} onClick={refresh}>
+              重新載入工作狀態
+            </Button>
+          </div>
           {compensation.isError ? <p role="alert">未能載入補償資料，請重新載入。</p> : null}
           {compensation.data ? (
             <div>

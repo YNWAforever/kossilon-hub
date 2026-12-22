@@ -3,19 +3,32 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/field";
 import { PRODUCT_NAME } from "@/lib/brand";
+import { formatDate, formatDateTime } from "@/lib/format-date";
 import {
   allowedClientResponseChoices,
   clientResponseChoiceLabels,
   clientResponseKindLabels,
+  clientResponseNeedsNote,
   clientResponseTokenSchema,
   type ClientResponseChoice,
   type PublicClientResponseState,
 } from "./client-requests";
 import { getPublicClientRequest, submitPublicClientResponse } from "./client-request-server";
 
+/**
+ * The link's token, kept in memory while the page is open. It leaves the address
+ * bar on entry, so a remount has nowhere else to read it from and would call a
+ * good link invalid.
+ */
+let openedToken = "";
+function forgetOpenedToken() {
+  openedToken = "";
+}
+
 type View =
   | { phase: "loading" }
   | { phase: "unavailable" }
+  | { phase: "missing" }
   | { phase: "submitted" }
   | { phase: "open"; request: Extract<PublicClientResponseState, { state: "open" }>["request"] };
 
@@ -46,11 +59,14 @@ export function ClientResponsePage() {
 
   useEffect(() => {
     let cancelled = false;
-    const raw = window.location.hash.slice(1);
+    // Outlives this mount on purpose: leaving the page is what forgets the token.
+    window.addEventListener("pagehide", forgetOpenedToken, { once: true });
+    openedToken = window.location.hash.slice(1) || openedToken;
+    const raw = openedToken;
     window.history.replaceState(null, "", window.location.pathname);
     token.current = raw;
     if (!clientResponseTokenSchema.safeParse(raw).success) {
-      setView({ phase: "unavailable" });
+      setView({ phase: raw ? "unavailable" : "missing" });
       return;
     }
     void getPublicClientRequest({ data: { token: raw } })
@@ -105,6 +121,11 @@ export function ClientResponsePage() {
           此連結無效、已過期或已撤銷。請聯絡事務所重新發送連結。
         </p>
       ) : null}
+      {view.phase === "missing" ? (
+        <p role="alert" className="mt-5 rounded-md border bg-card p-4">
+          為保護資料，重新整理後須再次開啟連結。請重新開啟事務所發給你的連結。
+        </p>
+      ) : null}
       {view.phase === "submitted" ? (
         <p role="status" className="mt-5 rounded-md border bg-card p-4">
           回覆已提交。事務所會另行跟進，你現在可以關閉此頁。
@@ -116,7 +137,7 @@ export function ClientResponsePage() {
             <h2 className="text-base font-semibold">{view.request.title}</h2>
             <p className="mt-1 text-muted-foreground">
               {clientResponseKindLabels[view.request.kind]} · 連結有效期至{" "}
-              {view.request.expiresAt.slice(0, 10)}
+              {formatDateTime(view.request.expiresAt)}
             </p>
           </div>
           <dl className="grid gap-2 rounded-md border p-3">
@@ -140,7 +161,7 @@ export function ClientResponsePage() {
                 <dt className="text-muted-foreground">周年申報期限</dt>
                 <dd>
                   {String(view.request.snapshot.returnYear)} 年度 ·{" "}
-                  {String(view.request.snapshot.filingDueDate)}
+                  {formatDate(String(view.request.snapshot.filingDueDate))}
                 </dd>
               </div>
             )}
@@ -181,10 +202,18 @@ export function ClientResponsePage() {
             </label>
             {error ? (
               <p role="alert" className="text-status-red-text">
-                未能提交。連結可能已失效或已提交，請重新載入或聯絡事務所。
+                未能提交。連結可能已失效或已提交，請重新開啟原來的連結，或聯絡事務所。
               </p>
             ) : null}
-            <Button disabled={pending || !name.trim() || !choice} onClick={() => void submit()}>
+            <Button
+              disabled={
+                pending ||
+                !name.trim() ||
+                !choice ||
+                (clientResponseNeedsNote(choice) && note.trim().length < 2)
+              }
+              onClick={() => void submit()}
+            >
               提交回覆
             </Button>
           </fieldset>

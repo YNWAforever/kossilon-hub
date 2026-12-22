@@ -187,4 +187,15 @@
     font-family: var(--font-display);
     letter-spacing: 0;
   }
+
+  /* A label wrapped around its field with no classes of its own: without this the
+     caption, the field and the next label all touch. */
+  label:not([class]) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    margin-block: 0.25rem;
+    margin-inline-end: 1rem;
+  }
 }

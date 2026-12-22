@@ -74,6 +74,11 @@ export function allowedClientResponseChoices(kind: ClientResponseKind): ClientRe
     : ["acknowledged", "delayed"];
 }
 
+/** 更正 and 延期 say nothing useful without the details. */
+export function clientResponseNeedsNote(choice: ClientResponseChoice | ""): boolean {
+  return choice === "correction" || choice === "delayed";
+}
+
 export async function hashClientResponseToken(token: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -147,7 +152,7 @@ export function normalizeClientResponseSubmission(
   const note = parsed.note.trim();
   if (!safeResponseText(name, 120, true) || !safeResponseText(note, 1000, true))
     throw new Error("Response text is invalid");
-  if ((parsed.choice === "correction" || parsed.choice === "delayed") && note.length < 2)
+  if (clientResponseNeedsNote(parsed.choice) && note.length < 2)
     throw new Error("An explanation is required");
   return { name, choice: parsed.choice, note: note.length ? note : null };
 }

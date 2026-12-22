@@ -1,3 +1,4 @@
+import { formatHKD } from "@/lib/format-money";
 import { checklistItemText } from "@/lib/checklist-item-label";
 import { caseReturnPath } from "@/features/annual-return/daily-view-state";
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
@@ -370,7 +371,7 @@ function IncorporationDetail({ caseId, backHref }: { caseId: string; backHref: s
           ["建議中文名稱", incorporationCase.proposedCompanyNameZh ?? "未提供"],
           ["註冊辦事處", incorporationCase.proposedRegisteredOffice],
           ["公司秘書", incorporationCase.proposedCompanySecretary],
-          ["註冊資本", `HKD ${incorporationCase.registeredCapital.toLocaleString("en-US")}`],
+          ["註冊資本", formatHKD(incorporationCase.registeredCapital)],
           ["業務性質", incorporationCase.businessNature],
           ["開立日期", formatDate(incorporationCase.createdAt)],
         ].map(([label, value]) => (

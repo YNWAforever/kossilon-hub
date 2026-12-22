@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   dataMode: "production" as "production" | "demo",
   list: vi.fn(),
   options: vi.fn(),
+  review: vi.fn(),
   createUpload: vi.fn(),
   chunk: vi.fn(),
   stage: vi.fn(),
@@ -44,7 +45,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 vi.mock("@/features/nar-import/server-fns", () => ({
   listNarImportBatches: mocks.list,
   getNarApplyOptions: mocks.options,
-  getNarImportBatchReview: vi.fn(),
+  getNarImportBatchReview: mocks.review,
   confirmNarBatchYear: vi.fn(),
   mapNarImportCompany: vi.fn(),
   stageNarImportBatch: mocks.stage,
@@ -179,4 +180,54 @@ it("sends a workbook over 4.5 MB as chunks bound to an upload session", async ()
   const staged = mocks.stage.mock.calls[0][0].data;
   expect(staged).toMatchObject({ sessionId });
   expect(staged).not.toHaveProperty("bodyBase64");
+});
+
+it("stops calling a row unmapped once its company is confirmed", async () => {
+  mocks.role = "Admin";
+  const row = {
+    id: "r1",
+    rowNumber: 3,
+    externalClientId: "X1",
+    companyName: "Mapped Ltd",
+    disposition: "needsCompanyMapping",
+    issues: [],
+    appliedAt: null,
+    matchedCompanyId: null,
+    currentMappingCompanyId: "c1",
+  };
+  mocks.list.mockResolvedValue([
+    {
+      id: "b1",
+      sourceFileName: "m.xlsx",
+      sheetName: "4.2026",
+      rowCount: 3,
+      createdAt: "2026-12-22T00:00:00Z",
+    },
+  ]);
+  mocks.options.mockResolvedValue({
+    companies: [{ id: "c1", companyName: "Mapped Ltd", crNumber: "3199001" }],
+  });
+  mocks.review.mockResolvedValue({
+    batch: {
+      id: "b1",
+      sourceFileName: "m.xlsx",
+      sheetName: "4.2026",
+      rowCount: 3,
+      returnYear: 2026,
+      parserVersion: "p",
+    },
+    counts: { new: 0, updated: 0, unchanged: 0, conflict: 0, invalid: 0, needsCompanyMapping: 3 },
+    rows: [
+      row,
+      { ...row, id: "r2", rowNumber: 4, externalClientId: "X2", currentMappingCompanyId: null },
+      { ...row, id: "r3", rowNumber: 5, externalClientId: "X3", appliedAt: "2026-12-22T00:00:00Z" },
+    ],
+  });
+  await mountImport();
+  fireEvent.click(await screen.findByRole("button", { name: /m\.xlsx/ }));
+  expect(await screen.findByText("已對應公司")).toBeTruthy();
+  expect(screen.getByText("已套用")).toBeTruthy();
+  expect(screen.getByText("未對應公司")).toBeTruthy();
+  expect(screen.getByText("未對應公司 1")).toBeTruthy();
+  expect((screen.getByLabelText("將客戶編號 X1 對應公司") as HTMLSelectElement).value).toBe("c1");
 });

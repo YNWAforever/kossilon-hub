@@ -1,3 +1,5 @@
+import { describeWorkItemTitle } from "@/features/work-items/title";
+import { formatDateTime } from "@/lib/format-date";
 import { LoadingRows } from "@/components/ui/skeleton";
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
@@ -223,7 +225,6 @@ function StaffRow({
           <label>
             帳戶角色
             <Select
-              className="ml-2"
               aria-label={`${member.displayName} 的帳戶角色`}
               value={role}
               onChange={(e) => setRole(e.target.value as typeof role)}
@@ -238,7 +239,6 @@ function StaffRow({
           <label>
             所屬團隊
             <Select
-              className="ml-2"
               aria-label={`${member.displayName} 的所屬團隊`}
               value={teamId}
               onChange={(e) => setTeamId(e.target.value)}
@@ -252,7 +252,7 @@ function StaffRow({
               ))}
             </Select>
           </label>
-          <label className="block">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               aria-label={`${member.displayName} 的帳戶有效狀態`}
@@ -273,26 +273,38 @@ function StaffRow({
               {preview.data.cases.map((c) => (
                 <p key={c.id}>
                   {c.caseType === "incorporation" ? (
-                    <Link to="/incorporation/$id" params={{ id: c.id }}>
+                    <Link
+                      className="underline underline-offset-2"
+                      to="/incorporation/$id"
+                      params={{ id: c.id }}
+                    >
                       公司註冊 · {c.companyName} ·{" "}
                       {(INCORPORATION_STATUS_LABELS as Record<string, string>)[c.status] ??
                         c.status}
                     </Link>
                   ) : c.caseType === "corporate_change" ? (
-                    <Link to="/corporate-changes/$id" params={{ id: c.id }}>
+                    <Link
+                      className="underline underline-offset-2"
+                      to="/corporate-changes/$id"
+                      params={{ id: c.id }}
+                    >
                       公司變更 · {c.companyName} ·{" "}
                       {(CORPORATE_CHANGE_STATUS_LABELS as Record<string, string>)[c.status] ??
                         c.status}
                     </Link>
                   ) : (
-                    <Link to="/annual-returns/$id" params={{ id: c.id }}>
+                    <Link
+                      className="underline underline-offset-2"
+                      to="/annual-returns/$id"
+                      params={{ id: c.id }}
+                    >
                       {c.companyName} · {annualReturnStatusLabel(c.status)}
                     </Link>
                   )}
                 </p>
               ))}
               {preview.data.workItems.map((w) => (
-                <p key={w.id}>{w.title}</p>
+                <p key={w.id}>{describeWorkItemTitle(w.title)}</p>
               ))}
               {preview.data.truncated ? (
                 <p>
@@ -300,6 +312,7 @@ function StaffRow({
                 </p>
               ) : null}
               <Link
+                className="underline underline-offset-2"
                 to="/work-queue"
                 search={{
                   view: "team",
@@ -345,8 +358,7 @@ function StaffRow({
                   : event.command === "staff_handover_cancelled"
                     ? `取消交接 · 操作 ${event.id}`
                     : event.event_type}{" "}
-                · {event.actor_name} ·{" "}
-                {new Date(event.created_at).toLocaleString("zh-HK", { timeZone: "Asia/Hong_Kong" })}
+                · {event.actor_name} · {formatDateTime(event.created_at)}
               </p>
             ))
           )}
