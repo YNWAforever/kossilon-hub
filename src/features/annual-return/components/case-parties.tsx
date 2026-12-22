@@ -1,3 +1,4 @@
+import { annualReturnQueryKeys } from "../query-keys";
 import { useRef, useState } from "react";
 import { LoadingRows } from "@/components/ui/skeleton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -63,6 +64,8 @@ function CasePartiesPanel({ caseId, locked }: { caseId: string; locked: boolean 
       await queryClient.invalidateQueries({
         queryKey: ["annual-return", "case-findings", caseId],
       });
+      // The case's own blockers and package version change with its people.
+      void queryClient.invalidateQueries({ queryKey: annualReturnQueryKeys.all });
       submitting.current = false;
     },
   });

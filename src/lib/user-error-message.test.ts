@@ -152,6 +152,32 @@ describe("userErrorMessage", () => {
       "案件資料已更新，請重新載入後再批准或準備套件。",
     ],
     ["Approved document version changed.", "已批准的文件有新版本，請重新覆核套件。"],
+    [
+      "Approval version changed; refresh preview.",
+      "案件資料剛有更新，已重新載入套件。請核對後再批准。",
+    ],
+    [
+      "Package evidence changed or is not ready for approval.",
+      "套件資料已更改或仍有事項未處理，請核對後再批准。",
+    ],
+    [
+      "An existing package is outstanding. Reconcile or withdraw it first.",
+      "已有未完成的套件，請先核對回件或撤回該套件。",
+    ],
+    [
+      "Approved package is stale. Re-review current evidence and approve again.",
+      "已批准的套件不再符合現時資料，請重新覆核及批准。",
+    ],
+    ["Package needs human reconciliation before release.", "套件交件結果未明，請先人手核對。"],
+    [
+      "Export the approved package before recording manual submission.",
+      "請先匯出已批准的套件，再記錄人工提交。",
+    ],
+    ["Only a current unsubmitted package can be withdrawn.", "只可撤回現時仍未提交的套件。"],
+    [
+      "Unmatched manifest needs investigation; it cannot be reconciled as matching.",
+      "回件清單與套件不符，請先查明原因。",
+    ],
     ["Owner and reviewer must be different users.", "負責同事及覆核人不能是同一人。"],
     ["Assignment version changed. Refresh preview.", "分配資料已更新，請重新載入。"],
     ["Staff user is inactive, inconsistent or ineligible.", "所選同事已停用或不符合資格。"],

@@ -3379,6 +3379,17 @@ export function createAnnualReturnRepository(
       on conflict do nothing
       returning id
     `;
+    // An officer who left before anyone confirmed them is no longer a candidate.
+    // Left in place they blocked the return until staff confirmed a departed
+    // person. Unconfirmed rows own no requirements; confirmed ones are kept.
+    await sql`
+      delete from case_parties p
+      using officers o, annual_return_cases c
+      where p.case_id = ${caseId} and o.id = p.officer_id and c.id = p.case_id
+        and o.cessation_date is not null
+        and p.confirmed_by is null and p.confirmed_at is null
+        and c.locked_at is null and c.completed_at is null
+    `;
     // Cases whose parties were confirmed before the whole checklist was covered.
     await withTransaction(sql, (tx) => ensureCaseRequirements(tx, caseId));
     return { created: rows.length };

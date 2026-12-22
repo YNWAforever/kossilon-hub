@@ -30,7 +30,7 @@ export function CaseHandoff({
   actorScope?: string;
 }) {
   const client = useQueryClient(),
-    key = ["annual-return", "handoff", caseId];
+    key = annualReturnQueryKeys.handoff(caseId);
   const workflow = useQuery({
     queryKey: key,
     queryFn: () => getCaseHandoffs({ data: { caseId } }),
@@ -60,15 +60,13 @@ export function CaseHandoff({
   }, [p?.sourceVersion]);
   const refresh = async () => {
     setConfirmed(false);
-    await Promise.all([
-      client.invalidateQueries({ queryKey: key }),
-      client.invalidateQueries({ queryKey: annualReturnQueryKeys.all }),
-    ]);
+    await client.invalidateQueries({ queryKey: annualReturnQueryKeys.all });
   };
   const command = useMutation({
     mutationFn: (input: Parameters<typeof runHandoffCommand>[0]["data"]) =>
       runHandoffCommand({ data: input }),
     onSuccess: refresh,
+    onError: refresh,
     retry: false,
   });
   const archive = useMutation({
@@ -178,12 +176,15 @@ export function CaseHandoff({
                 >
                   {data.handoffs.map((row) => (
                     <option key={row.id} value={row.id}>
-                      {handoffFactLabel(row.deliveryFact)} · {when(row.createdAt)}
+                      {row.status === "cancelled" ? "已撤回" : handoffFactLabel(row.deliveryFact)} ·{" "}
+                      {when(row.createdAt)}
                     </option>
                   ))}
                 </Select>
               </label>
-              <p className="text-sm">{handoffFactLabel(h?.deliveryFact ?? null)}</p>
+              <p className="text-sm">
+                {h?.status === "cancelled" ? "已撤回" : handoffFactLabel(h?.deliveryFact ?? null)}
+              </p>
               <p className="break-all text-xs">
                 核准清單：{h?.manifestSha256} · 批准人：{staffName(h?.approvedByName)}
               </p>

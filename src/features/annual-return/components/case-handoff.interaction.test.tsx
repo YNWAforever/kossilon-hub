@@ -163,6 +163,30 @@ describe("package records", () => {
     expect(screen.queryByText(/未能批准/)).toBeNull();
   });
 
+  it("tells a withdrawn package apart from the current one", async () => {
+    mocks.get.mockResolvedValue({
+      ...prepared,
+      handoffs: [{ ...prepared.handoffs[0], status: "cancelled", deliveryFact: "prepared" }],
+    });
+    show(true);
+    const picker = await screen.findByLabelText("交件套件");
+    expect(picker.textContent).toMatch(/^已撤回/);
+    expect(screen.queryByText("已批准套件，未提交")).toBeNull();
+  });
+
+  it("reloads the package after a refused command so the next attempt can succeed", async () => {
+    mocks.documents.mockResolvedValue([]);
+    mocks.get.mockResolvedValue(prepared);
+    mocks.command.mockRejectedValue(new Error("Approval version changed; refresh preview."));
+    show(false);
+    fireEvent.change(await screen.findByLabelText("撤回未提交套件原因"), {
+      target: { value: "reason" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "撤回此批准，重新覆核" }));
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("alert").textContent).toContain("已重新載入套件");
+  });
+
   it("fills in the package's own manifest number instead of asking staff to type 64 characters", async () => {
     mocks.documents.mockResolvedValue([]);
     mocks.get.mockResolvedValue({

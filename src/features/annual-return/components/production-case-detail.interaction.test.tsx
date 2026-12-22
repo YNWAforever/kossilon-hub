@@ -38,8 +38,9 @@ const documentServerFns = vi.hoisted(() => ({
 }));
 
 vi.mock("../server-fns", () => serverFns);
+const getCaseHandoffs = vi.hoisted(() => vi.fn());
 vi.mock("../handoff-server-fns", () => ({
-  getCaseHandoffs: vi.fn().mockResolvedValue({
+  getCaseHandoffs: getCaseHandoffs.mockResolvedValue({
     preview: { readyForApproval: false, sourceVersion: null, manifestSha256: null, blockers: [] },
     handoffs: [],
     returns: [],
@@ -658,6 +659,7 @@ it("steps a case back only with a reason", async () => {
   })) as HTMLButtonElement;
   expect(button.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("退回原因"), { target: { value: "簽署頁不符" } });
+  const packageReads = getCaseHandoffs.mock.calls.length;
   fireEvent.click(button);
   await waitFor(() =>
     expect(serverFns.stepBackAnnualReturnCase).toHaveBeenCalledWith({
@@ -665,6 +667,8 @@ it("steps a case back only with a reason", async () => {
     }),
   );
   await waitFor(() => expect(toast.success).toHaveBeenCalledWith("已退回上一步。"));
+  // Approval names the package version, so it must follow the case.
+  await waitFor(() => expect(getCaseHandoffs.mock.calls.length).toBeGreaterThan(packageReads));
 });
 
 it("offers no step back from a status that has none", async () => {

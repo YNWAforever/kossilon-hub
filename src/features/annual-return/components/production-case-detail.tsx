@@ -864,6 +864,7 @@ function CaseDetail({
               disabled={
                 locked ||
                 statusMutation.isPending ||
+                stepBackMutation.isPending ||
                 packetMutation.isPending ||
                 nextStatus === caseItem.currentStatus
               }

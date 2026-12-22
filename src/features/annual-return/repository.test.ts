@@ -3242,6 +3242,40 @@ describe.skipIf(!databaseUrl)("createCase", () => {
   );
 
   it(
+    "drops an unconfirmed candidate who has since left, but keeps a confirmed one",
+    async () => {
+      const fixture = await createMutableAnnualReturnFixture({ sequence: 78 });
+      const sql = sqlForTests();
+      await sql`
+        insert into officers (company_id, officer_type, name, appointment_date)
+        values
+          (${fixture.companyId}, 'director', 'Confirmed Then Left', '2021-07-01'),
+          (${fixture.companyId}, 'director', 'Left Unconfirmed', '2021-07-01'),
+          (${fixture.companyId}, 'secretary', 'Still Serving', '2021-07-01')
+      `;
+      const repository = repositoryFor("2026-07-13");
+      await repository.syncCasePartiesFromOfficers(fixture.caseId);
+      const confirmed = (await repository.listCaseParties(fixture.caseId)).find(
+        (party) => party.displayName === "Confirmed Then Left",
+      )!;
+      await repository.confirmCaseParty({
+        caseId: fixture.caseId,
+        partyId: confirmed.id,
+        confirmedByUserId: USER_AMY_ID,
+      });
+      await sql`
+        update officers set cessation_date = '2026-07-10'
+        where company_id = ${fixture.companyId} and name like '%Left%'
+      `;
+
+      await repository.syncCasePartiesFromOfficers(fixture.caseId);
+      const names = (await repository.listCaseParties(fixture.caseId)).map((p) => p.displayName);
+      expect(names.sort()).toEqual(["Confirmed Then Left", "Still Serving"]);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "creates a confirmed party's requirements in the same transaction as the confirmation",
     async () => {
       const fixture = await createMutableAnnualReturnFixture({ sequence: 45 });
