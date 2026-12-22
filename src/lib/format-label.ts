@@ -61,7 +61,7 @@ const LABELS: Record<string, string> = {
   payment: "付款",
   packet: "交件套件",
   submission: "遞交記錄",
-  receipt: "回條",
+  receipt: "遞交回條",
   other: "其他",
   "client-portal": "客戶入口",
   "staff-packet": "同事交件套件",

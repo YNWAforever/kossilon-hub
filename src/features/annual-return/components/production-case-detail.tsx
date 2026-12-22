@@ -1,4 +1,5 @@
 import { isCaseCommandRefusal } from "../command-refusal";
+import { FILING_CONFIRMATION_CATEGORIES, PAYMENT_PROOF_CATEGORIES } from "../evidence-file-types";
 import { isAllowedStatusTransition } from "../workflow";
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
 import { LoadingRows } from "@/components/ui/skeleton";
@@ -476,6 +477,12 @@ function CaseDetail({
     caseItem.lockedAt || caseItem.completedAt || caseItem.currentStatus === "Completed",
   );
 
+  // The server prepares a package from one status only.
+  const packetStatusReached = isAllowedStatusTransition(caseItem.currentStatus, "NAR1 prepared");
+  const packetPrepared =
+    ANNUAL_RETURN_STATUSES.indexOf(caseItem.currentStatus) >=
+    ANNUAL_RETURN_STATUSES.indexOf("NAR1 prepared");
+
   const guidance = buildAnnualCaseGuidance(caseItem);
 
   function nextChecklistStatus(item: AnnualReturnCase["checklist"][number]): ChecklistStatus {
@@ -671,7 +678,7 @@ function CaseDetail({
               id="next-payment-proof-document"
               label="下一步付款證明文件"
               caseId={caseItem.id}
-              categories={["payment", "receipt", "other"]}
+              categories={PAYMENT_PROOF_CATEGORIES}
               value={paymentProofDocumentId}
               onChange={setPaymentProofDocumentId}
               disabled={locked || paymentMutation.isPending}
@@ -729,7 +736,7 @@ function CaseDetail({
               id="next-confirmation-document"
               label="下一步已核對回條文件"
               caseId={caseItem.id}
-              categories={["receipt", "submission", "registry"]}
+              categories={FILING_CONFIRMATION_CATEGORIES}
               value={confirmationDocumentId}
               onChange={setConfirmationDocumentId}
               disabled={locked || receiptRecorded || receiptMutation.isPending}
@@ -928,7 +935,7 @@ function CaseDetail({
               id="payment-proof-document"
               label="付款證明文件"
               caseId={caseItem.id}
-              categories={["payment", "receipt", "other"]}
+              categories={PAYMENT_PROOF_CATEGORIES}
               value={paymentProofDocumentId}
               onChange={setPaymentProofDocumentId}
               disabled={locked || paymentMutation.isPending}
@@ -983,12 +990,18 @@ function CaseDetail({
         <p className="mt-3 text-sm text-muted-foreground">
           請使用上方「下一步」準備套件，避免重複更新案件狀態。
         </p>
+      ) : packetPrepared ? (
+        <p className="mt-3 text-sm text-muted-foreground">套件已準備，請於下方覆核及批准。</p>
       ) : (
         <>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button
               disabled={
-                locked || packetMutation.isPending || statusMutation.isPending || !packetReady
+                locked ||
+                packetMutation.isPending ||
+                statusMutation.isPending ||
+                !packetReady ||
+                !packetStatusReached
               }
               onClick={() => preparePacket(false)}
               type="button"
@@ -998,6 +1011,11 @@ function CaseDetail({
               準備交件套件
             </Button>
           </div>
+          {!locked && !packetStatusReached ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              案件狀態更新至「{annualReturnStatusLabel("Payment received")}」後，便可準備套件。
+            </p>
+          ) : null}
           <MutationMessage error={packetMutation.error} />
         </>
       )}
@@ -1007,6 +1025,9 @@ function CaseDetail({
   const receiptSection = inlineReceiptActive ? null : (
     <section className="pb-2">
       <h2 className="text-base font-semibold">接納遞交回條</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        先在客戶入口以「遞交回條」類別上載公司註冊處回條，掃描後到文件頁核對，便可在此選取。
+      </p>
       <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
         <label className="block min-w-0 self-end text-sm font-medium">
           遞交編號
@@ -1022,7 +1043,7 @@ function CaseDetail({
           id="confirmation-document"
           label="已核對回條文件"
           caseId={caseItem.id}
-          categories={["receipt", "submission", "registry"]}
+          categories={FILING_CONFIRMATION_CATEGORIES}
           value={confirmationDocumentId}
           onChange={setConfirmationDocumentId}
           disabled={locked || receiptRecorded || receiptMutation.isPending}
@@ -1226,8 +1247,8 @@ function CaseDetail({
       <h2 className="text-base font-semibold">WhatsApp 提醒</h2>
       {!reminderChannelConfigured ? (
         <p className="mt-2 text-sm text-muted-foreground">
-          未設定 WhatsApp 頻道，系統唔會發出訊息。請用你哋自己嘅 WhatsApp
-          聯絡客戶，並喺案件備註記錄已提醒。
+          未設定 WhatsApp 頻道，系統不會發出訊息。請使用貴公司的 WhatsApp
+          聯絡客戶，並在案件備註記錄已提醒。
         </p>
       ) : (
         <div className="mt-3 space-y-2">

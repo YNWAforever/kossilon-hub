@@ -1,4 +1,5 @@
 import { annualReturnStatusLabel, checklistStatusLabel, paymentStatusLabel } from "./labels";
+import { ANNUAL_RETURN_STATUSES } from "./types";
 import type { AnnualReturnAction, AnnualReturnActorRole } from "./permissions";
 
 // jsonb columns (audit_events.metadata, assignment_events.recommendation_factors)
@@ -149,6 +150,10 @@ const ASSIGNMENT_TARGET_LABELS: Record<string, string> = {
   reviewer: "覆核同事",
 };
 
+// Matched against the known names because "Ready to file" itself contains " to ".
+const STATUS_NAMES = ANNUAL_RETURN_STATUSES.join("|");
+const STATUS_CHANGE = new RegExp(`^Status changed from (${STATUS_NAMES}) to (${STATUS_NAMES})\\.$`);
+
 /**
  * The repository writes audit summaries in English, and they stay that way:
  * they are evidence, written once. The screen describes the known shapes in
@@ -162,7 +167,7 @@ const AUDIT_SUMMARY_PATTERNS: [RegExp, (...match: string[]) => string][] = [
     (target) => `已分配${ASSIGNMENT_TARGET_LABELS[target] ?? target}。`,
   ],
   [
-    /^Status changed from (.+) to (.+)\.$/,
+    STATUS_CHANGE,
     (from, to) =>
       `狀態由「${annualReturnStatusLabel(from)}」改為「${annualReturnStatusLabel(to)}」。`,
   ],
@@ -181,6 +186,12 @@ const AUDIT_SUMMARY_PATTERNS: [RegExp, (...match: string[]) => string][] = [
   [/^Filing reference and confirmation proof updated\.$/, () => "已更新遞交編號及回條證明。"],
   [/^Payment evidence record\.$/, () => "已記錄付款證明。"],
   [/^Payment evidence review\.$/, () => "已覆核付款證明。"],
+  [/^package_approved$/, () => "已批准交件套件。"],
+  [/^package_exported_not_submitted$/, () => "已匯出交件套件，尚未提交。"],
+  [/^manual_submission_attested_no_provider_receipt$/, () => "已記錄人手提交，未有系統收據。"],
+  [/^manual_return_recorded_not_reconciled$/, () => "已記錄回件，尚未核對。"],
+  [/^manual_return_reconciled_not_filing_accepted$/, () => "已核對回件，尚未接納為遞交回條。"],
+  [/^package_withdrawn: ([\s\S]+)$/, (note) => `已撤回交件套件：${note}`],
 ];
 
 function describeAuditSummary(summary: string): string {

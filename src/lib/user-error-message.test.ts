@@ -100,4 +100,86 @@ describe("userErrorMessage", () => {
       "案件已完成並鎖定，不能再更改。",
     );
   });
+
+  it.each([
+    [
+      "Only assigned staff, reviewers, team managers, or admins can update this case.",
+      "只有負責同事、覆核人、團隊經理或管理員可以更新此案件。",
+    ],
+    [
+      "Only admins, team managers, or assigned reviewers can complete annual return cases.",
+      "只有管理員、團隊經理或案件覆核人可以完成案件。",
+    ],
+    ["Inactive users cannot update annual return cases.", "此帳戶已停用，不能更新案件。"],
+    [
+      "This company already has a case for 2026. Complete it before opening the next annual return.",
+      "此客戶已有未完成的周年申報案件，請先完成該案件，再開立下一年度。",
+    ],
+    ["This company already has a case for 2026.", "此客戶已有同一年度的周年申報案件。"],
+    ["Actual positive fee and invoice reference are required.", "請輸入大於 0 的費用及發票編號。"],
+    ["Annual return case note cannot be empty.", "請先輸入備註內容。"],
+    ["Annual return case note cannot exceed 2000 characters.", "備註不能超過 2000 字。"],
+    [
+      "Verified checklist items require a document.",
+      "須先有屬於此案件並已核對的文件，才可核對此項。",
+    ],
+    [
+      "Payment received requires a payment proof document.",
+      "須先在付款頁記錄及批准涵蓋全數發票金額的付款憑證，才可標記為已付款。",
+    ],
+    ["Filing receipt has already been accepted.", "此案件已登記遞交回條，不能更改。"],
+    [
+      "Filing proof requires a same-case verified filing confirmation document.",
+      "回條文件須屬於此案件並已核對。",
+    ],
+    ["Document has already been reviewed.", "文件已由其他同事覆核，請重新載入。"],
+    [
+      "Document was submitted for a different checklist item.",
+      "此文件是為另一清單項目提交，請選擇相應項目。",
+    ],
+    ["Checklist evidence requires a checklist item.", "請先選擇此文件對應的清單項目。"],
+    [
+      "Document safety is unverified, so it cannot be approved or rejected until a genuine scan completes.",
+      "文件尚未完成安全掃描，暫不能覆核。",
+    ],
+    ["Document version changed or was superseded.", "文件已有新版本，請重新載入。"],
+    [
+      "Manual submission time must follow approval and cannot be in the future.",
+      "實際提交時間須在套件批准之後，且不能遲於現在。",
+    ],
+    [
+      "Case evidence changed or current preview is missing. Refresh before approval/preparation.",
+      "案件資料已更新，請重新載入後再批准或準備套件。",
+    ],
+    ["Approved document version changed.", "已批准的文件有新版本，請重新覆核套件。"],
+    ["Owner and reviewer must be different users.", "負責同事及覆核人不能是同一人。"],
+    ["Assignment version changed. Refresh preview.", "分配資料已更新，請重新載入。"],
+    ["Staff user is inactive, inconsistent or ineligible.", "所選同事已停用或不符合資格。"],
+    [
+      "A recovery is already pending or received; review that attempt first.",
+      "已有補傳正在處理，請先覆核該次補傳。",
+    ],
+    [
+      "Object is present; review its evidence before recovery.",
+      "檔案仍然存在，請先核對，毋須補傳。",
+    ],
+    [
+      "Checklist items cannot change after the request is Completed or Cancelled.",
+      "申請已完成或取消，不能再更改清單。",
+    ],
+    [
+      "Cannot transfer more shares than the transferor holds.",
+      "轉讓股數不能多於轉讓人持有的股數。",
+    ],
+    ["Closed work items cannot be assigned.", "已完結的工作不能再分配。"],
+    ["Queue changed; refresh this list before continuing.", "清單已更新，請重新載入後再繼續。"],
+    ["Escalation was already acknowledged.", "此升級提示已由其他同事確認。"],
+    ["Work item has no active escalation to acknowledge.", "此工作項目沒有待確認的升級提示。"],
+    [
+      "An override reason is required for a non-top or overloaded recommendation.",
+      "選擇非首選或工作量已滿的同事時，請填寫原因。",
+    ],
+  ])("explains %s", (message, expected) => {
+    expect(userErrorMessage(new Error(message))).toBe(expected);
+  });
 });

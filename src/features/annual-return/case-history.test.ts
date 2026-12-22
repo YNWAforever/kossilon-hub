@@ -166,6 +166,13 @@ describe("describeCaseHistoryEntry", () => {
     ["Filing reference and confirmation proof updated.", "已更新遞交編號及回條證明。"],
     ["Payment evidence record.", "已記錄付款證明。"],
     ["Payment evidence review.", "已覆核付款證明。"],
+    ["Status changed from Signature pending to Ready to file.", "狀態由「待簽署」改為「可遞交」。"],
+    ["package_approved", "已批准交件套件。"],
+    ["package_exported_not_submitted", "已匯出交件套件，尚未提交。"],
+    ["manual_submission_attested_no_provider_receipt", "已記錄人手提交，未有系統收據。"],
+    ["manual_return_recorded_not_reconciled", "已記錄回件，尚未核對。"],
+    ["manual_return_reconciled_not_filing_accepted", "已核對回件，尚未接納為遞交回條。"],
+    ["package_withdrawn: 客戶更正地址", "已撤回交件套件：客戶更正地址"],
   ])("describes the stored summary %j in Chinese", (summary, description) => {
     const [entry] = mergeCaseHistory([{ ...baseAuditRow, summary }], []);
 

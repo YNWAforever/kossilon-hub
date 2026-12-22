@@ -280,6 +280,8 @@ describe("ProductionAnnualReturnCaseDetail", () => {
   });
 
   it("clicks every production command with case-scoped payloads and refreshes cache", async () => {
+    const paidCase: AnnualReturnCase = { ...caseItem, currentStatus: "Payment received" };
+    serverFns.getAnnualReturnCase.mockResolvedValue(paidCase);
     const { queryClient, invalidateSpy } = renderDetail();
     await screen.findByRole("heading", { name: "Acme Company Limited" });
 
@@ -291,7 +293,7 @@ describe("ProductionAnnualReturnCaseDetail", () => {
     fireEvent.click(screen.getByRole("button", { name: "分配" }));
 
     fireEvent.change(screen.getByLabelText("案件狀態"), {
-      target: { value: "Client reminder sent" },
+      target: { value: "NAR1 prepared" },
     });
     fireEvent.click(screen.getByRole("button", { name: "更新" }));
 
@@ -341,7 +343,7 @@ describe("ProductionAnnualReturnCaseDetail", () => {
         data: { caseId, ownerId: nextOwnerId },
       });
       expect(serverFns.updateAnnualReturnStatus).toHaveBeenNthCalledWith(1, {
-        data: { caseId, nextStatus: "Client reminder sent", expectedVersion: "a".repeat(32) },
+        data: { caseId, nextStatus: "NAR1 prepared", expectedVersion: "a".repeat(32) },
       });
       expect(serverFns.updateAnnualReturnChecklistItem).toHaveBeenCalledWith({
         data: {
@@ -396,7 +398,7 @@ describe("ProductionAnnualReturnCaseDetail", () => {
     });
 
     expect(invalidateSpy).toHaveBeenCalled();
-    expect(queryClient.getQueryData(annualReturnQueryKeys.detail(caseId))).toEqual(caseItem);
+    expect(queryClient.getQueryData(annualReturnQueryKeys.detail(caseId))).toEqual(paidCase);
     await waitFor(() =>
       expect(vi.mocked(toast.success).mock.calls.map(([message]) => message)).toEqual(
         expect.arrayContaining([
@@ -1128,6 +1130,11 @@ async function failReadinessCommand(kind: "checklist" | "status" | "packet", cli
   if (kind === "checklist")
     serverFns.updateAnnualReturnChecklistItem.mockRejectedValue(new Error("lost response"));
   else serverFns.updateAnnualReturnStatus.mockRejectedValue(new Error("lost response"));
+  if (kind === "packet")
+    serverFns.getAnnualReturnCase.mockResolvedValue({
+      ...caseItem,
+      currentStatus: "Payment received",
+    });
   renderDetail(undefined, client);
   await screen.findByRole("heading", { name: "Acme Company Limited" });
   if (kind === "status") {
@@ -1593,6 +1600,43 @@ it("shows the immutable stored pair rather than an unsaved draft after backgroun
  * component fails the test rather than rendering a blank section.
  */
 describe("ProductionAnnualReturnCaseDetail guided next steps", () => {
+  // The server allows this step from 已付款 only.
+  it("does not offer to prepare a package that is already prepared", async () => {
+    serverFns.getAnnualReturnCase.mockResolvedValue({
+      ...caseItem,
+      currentStatus: "Signature pending",
+    });
+    renderDetail();
+    expect(await screen.findByText(/套件已準備/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "準備交件套件" })).toBeNull();
+  });
+  it("says which status comes before preparing the package", async () => {
+    serverFns.getAnnualReturnCase.mockResolvedValue({
+      ...caseItem,
+      currentStatus: "Documents pending",
+    });
+    renderDetail();
+    const prepare = await screen.findByRole("button", { name: "準備交件套件" });
+    expect((prepare as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/案件狀態更新至「已付款」後/)).toBeTruthy();
+  });
+  // The server accepts nothing else, so any other choice could only be refused.
+  it("offers only payment files as payment proof and only receipts as a filing receipt", async () => {
+    serverFns.getAnnualReturnCase.mockResolvedValue(caseItem);
+    const [example] = await documentServerFns.listDocuments();
+    documentServerFns.listDocuments.mockResolvedValue(
+      ["registry", "payment", "receipt"].map((category) => ({
+        ...example,
+        id: crypto.randomUUID(),
+        category,
+        fileName: `${category}-file.pdf`,
+      })),
+    );
+    renderDetail();
+    const receipt = await screen.findByLabelText("已核對回條文件");
+    await within(receipt).findByText(/receipt-file/);
+    expect(within(receipt).queryByText(/registry-file|payment-file/)).toBeNull();
+  });
   it("keeps the inline checklist open until the required item is verified", async () => {
     const pendingCase: AnnualReturnCase = {
       ...caseItem,

@@ -35,6 +35,7 @@ import {
 import { fetchDocumentFile, saveDocumentFile } from "../features/documents/download-client";
 import { sendFileInChunks, uploadProgressLabel } from "../lib/chunked-upload";
 import {
+  CLIENT_UPLOAD_CATEGORIES,
   DOCUMENT_CATEGORIES,
   EXTENSIONS_BY_CATEGORY,
   type DocumentCategory,
@@ -839,7 +840,15 @@ function ScopedDocumentPanel({
   actorScope: string;
 }) {
   const queryClient = useQueryClient();
+  const { actor } = Route.useRouteContext();
   const [category, setCategory] = useState<DocumentCategory>("other");
+  // An interrupted upload keeps the category it was started with.
+  const uploadCategories = DOCUMENT_CATEGORIES.filter(
+    (item) =>
+      actor?.role !== "Client" ||
+      item === category ||
+      (CLIENT_UPLOAD_CATEGORIES as readonly DocumentCategory[]).includes(item),
+  );
   // Which requirement this upload answers. Optional: an upload that names none
   // is real, and lands as unassigned evidence for staff to map rather than being
   // refused or guessed at.
@@ -1147,7 +1156,7 @@ function ScopedDocumentPanel({
                 value={category}
                 onChange={(event) => setCategory(event.target.value as DocumentCategory)}
               >
-                {DOCUMENT_CATEGORIES.map((item) => (
+                {uploadCategories.map((item) => (
                   <option key={item} value={item}>
                     {labelValue(item)}
                   </option>

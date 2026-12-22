@@ -106,9 +106,17 @@ export function buildAnnualCaseGuidance(
   const statusLabel = annualReturnStatusLabel(caseItem.currentStatus);
 
   const days = daysBetween(options.today ?? hongKongBusinessDate(), caseItem.filingDueDate);
+  // A finished filing has no deadline left to miss.
+  const finished = caseItem.currentStatus === "Completed";
   const urgency: ActionUrgency =
-    days < 0 ? "overdue" : days === 0 ? "today" : days <= 7 ? "soon" : "normal";
-  const dueLabel = days < 0 ? `已逾期 ${-days} 日` : days === 0 ? "今日到期" : `尚餘 ${days} 日`;
+    finished || days > 7 ? "normal" : days < 0 ? "overdue" : days === 0 ? "today" : "soon";
+  const dueLabel = finished
+    ? ""
+    : days < 0
+      ? `已逾期 ${-days} 日`
+      : days === 0
+        ? "今日到期"
+        : `尚餘 ${days} 日`;
 
   let kind: AnnualGuidanceKind;
   let title: string;

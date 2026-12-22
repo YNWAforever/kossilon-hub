@@ -173,126 +173,131 @@ function CaseFindingsPanel({ caseId, locked }: { caseId: string; locked: boolean
       ) : findingsQuery.isError ? null : views.length === 0 ? (
         <p className="mt-3 text-sm text-muted-foreground">此案件尚未收到文件。</p>
       ) : (
-        <div className="mt-3 divide-y border-y">
-          {views.map((view) => (
-            <div key={view.documentVersionId} className="py-3">
-              <div className="flex items-center gap-2">
-                <FileSearch aria-hidden className="h-4 w-4 text-muted-foreground" />
-                <p className="truncate text-sm font-medium">{view.fileName}</p>
-              </div>
-              {view.document ? (
-                <div className="mt-2">
-                  <SafeDocumentPreview
-                    document={view.document}
-                    label="查看引用文件的當前版本"
-                    title="引用文件預覽"
-                  />
+        <>
+          <p className="mt-2 text-xs text-muted-foreground">
+            AI 建議須由人手核對引用；標記已處理只記錄覆核，文件及交件批准仍須完成各自程序。
+          </p>
+          <div className="mt-3 divide-y border-y">
+            {views.map((view) => (
+              <div key={view.documentVersionId} className="py-3">
+                <div className="flex items-center gap-2">
+                  <FileSearch aria-hidden className="h-4 w-4 text-muted-foreground" />
+                  <p className="truncate text-sm font-medium">{view.fileName}</p>
                 </div>
-              ) : null}
-              <p className="mt-2 text-xs text-muted-foreground">
-                AI 建議須由人手核對引用；標記已處理只記錄覆核，文件及交件批准仍須完成各自程序。
-              </p>
-              {view.provenance ? (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  模型：
-                  {typeof view.provenance.model === "string"
-                    ? view.provenance.model
-                    : "供應商未提供"}
-                  ；成本：
-                  {typeof view.provenance.cost === "number" ? view.provenance.cost : "供應商未提供"}
-                  。{view.evidence?.method === "manual" ? "文字未能讀取，需要人工查閱。" : null}
-                </p>
-              ) : null}
+                {view.document ? (
+                  <div className="mt-2">
+                    <SafeDocumentPreview
+                      document={view.document}
+                      label="查看引用文件的當前版本"
+                      title="引用文件預覽"
+                    />
+                  </div>
+                ) : null}
+                {view.provenance ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    模型：
+                    {typeof view.provenance.model === "string"
+                      ? view.provenance.model
+                      : "供應商未提供"}
+                    ；成本：
+                    {typeof view.provenance.cost === "number"
+                      ? view.provenance.cost
+                      : "供應商未提供"}
+                    。{view.evidence?.method === "manual" ? "文字未能讀取，需要人工查閱。" : null}
+                  </p>
+                ) : null}
 
-              {view.findings.length === 0 ? (
-                // The whole point. A document nothing has analysed says so, in
-                // words, rather than showing the same blank space as a clean one.
-                <p
-                  className={`mt-2 text-xs ${
-                    isSilenceMeaningful(view.state)
-                      ? "text-muted-foreground"
-                      : "text-status-yellow-text"
-                  }`}
-                >
-                  {describeSilence(view.state)}
-                </p>
-              ) : (
-                <ul className="mt-2 space-y-2">
-                  {view.findings.map((entry) => {
-                    const cited = citationLabel(entry.finding);
-                    return (
-                      <li
-                        key={entry.id}
-                        className="flex flex-wrap items-start justify-between gap-2 rounded-md border px-3 py-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[11px] ${outcomeTone(entry.finding)}`}
-                            >
-                              {outcomeLabel(entry.finding)}
-                            </span>
-                            {/* A model's observation is labelled as one. It is
+                {view.findings.length === 0 ? (
+                  // The whole point. A document nothing has analysed says so, in
+                  // words, rather than showing the same blank space as a clean one.
+                  <p
+                    className={`mt-2 text-xs ${
+                      isSilenceMeaningful(view.state)
+                        ? "text-muted-foreground"
+                        : "text-status-yellow-text"
+                    }`}
+                  >
+                    {describeSilence(view.state)}
+                  </p>
+                ) : (
+                  <ul className="mt-2 space-y-2">
+                    {view.findings.map((entry) => {
+                      const cited = citationLabel(entry.finding);
+                      return (
+                        <li
+                          key={entry.id}
+                          className="flex flex-wrap items-start justify-between gap-2 rounded-md border px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] ${outcomeTone(entry.finding)}`}
+                              >
+                                {outcomeLabel(entry.finding)}
+                              </span>
+                              {/* A model's observation is labelled as one. It is
                                 advisory and cannot hold a filing back, and a
                                 reviewer should be able to see which is which
                                 without reading the rule key. */}
-                            {entry.finding.tier === "provider" ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                                <Sparkles aria-hidden className="h-3 w-3" />
-                                AI 觀察（僅供參考）
-                              </span>
-                            ) : null}
-                            {cited ? (
-                              <span className="text-[11px] text-muted-foreground">{cited}</span>
-                            ) : null}
-                            {entry.resolvedByUserId ? (
-                              <span className="text-[11px] text-muted-foreground">已處理</span>
-                            ) : null}
-                          </div>
-                          {/* Plain text. Never rendered as markup, never read
+                              {entry.finding.tier === "provider" ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                                  <Sparkles aria-hidden className="h-3 w-3" />
+                                  AI 觀察（僅供參考）
+                                </span>
+                              ) : null}
+                              {cited ? (
+                                <span className="text-[11px] text-muted-foreground">{cited}</span>
+                              ) : null}
+                              {entry.resolvedByUserId ? (
+                                <span className="text-[11px] text-muted-foreground">已處理</span>
+                              ) : null}
+                            </div>
+                            {/* Plain text. Never rendered as markup, never read
                               back as an instruction: this string can come from a
                               model that read a document an uploader wrote. */}
-                          <p className="mt-1 text-sm text-foreground">{entry.finding.detail}</p>
-                          {entry.finding.evidence?.spans.map((span, index) => (
-                            <blockquote
-                              key={`${span.page}-${span.start}-${index}`}
-                              className="mt-2 whitespace-pre-wrap border-l-2 pl-2 text-xs text-muted-foreground"
-                            >
-                              第 {span.page} 頁：「{span.quote}」
-                            </blockquote>
-                          ))}
-                        </div>
+                            <p className="mt-1 text-sm text-foreground">{entry.finding.detail}</p>
+                            {entry.finding.evidence?.spans.map((span, index) => (
+                              <blockquote
+                                key={`${span.page}-${span.start}-${index}`}
+                                className="mt-2 whitespace-pre-wrap border-l-2 pl-2 text-xs text-muted-foreground"
+                              >
+                                第 {span.page} 頁：「{span.quote}」
+                              </blockquote>
+                            ))}
+                          </div>
 
-                        {entry.resolvedByUserId ? null : (
-                          <Button
-                            size="sm"
-                            disabled={locked || resolveMutation.isPending}
-                            onClick={() => {
-                              // The pending render cannot guard two same-turn clicks.
-                              if (locked || submitting.current || findingsQuery.isFetching) return;
-                              submitting.current = true;
-                              resolveMutation.mutate({
-                                findingId: entry.id,
-                                expectedDocumentVersionId: view.documentVersionId,
-                              });
-                            }}
-                          >
-                            {entry.finding.outcome === "uncertain" ? (
-                              <CircleHelp aria-hidden className="h-3.5 w-3.5" />
-                            ) : (
-                              <AlertTriangle aria-hidden className="h-3.5 w-3.5" />
-                            )}
-                            標記為已處理
-                          </Button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          ))}
-        </div>
+                          {entry.resolvedByUserId ? null : (
+                            <Button
+                              size="sm"
+                              disabled={locked || resolveMutation.isPending}
+                              onClick={() => {
+                                // The pending render cannot guard two same-turn clicks.
+                                if (locked || submitting.current || findingsQuery.isFetching)
+                                  return;
+                                submitting.current = true;
+                                resolveMutation.mutate({
+                                  findingId: entry.id,
+                                  expectedDocumentVersionId: view.documentVersionId,
+                                });
+                              }}
+                            >
+                              {entry.finding.outcome === "uncertain" ? (
+                                <CircleHelp aria-hidden className="h-3.5 w-3.5" />
+                              ) : (
+                                <AlertTriangle aria-hidden className="h-3.5 w-3.5" />
+                              )}
+                              標記為已處理
+                            </Button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
       )}
     </section>
   );

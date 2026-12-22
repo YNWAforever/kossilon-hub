@@ -18,6 +18,13 @@ const REFUSALS = [
   /^Payment proof needs current\b/,
   /^Payment not found in case\b/,
   /^Returned proof requires\b/,
+  /^Only (?:assigned staff|admins)\b/,
+  /^Inactive users cannot\b/,
+  /^Owner and reviewer must be different\b/,
+  /^Assignment version changed\b/,
+  /^Staff user is inactive\b/,
+  /^Annual return case note cannot\b/,
+  /^Case evidence changed\b/,
   /^(?:Annual return case|Checklist item) not found\b/,
 ];
 

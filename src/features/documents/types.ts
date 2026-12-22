@@ -28,6 +28,15 @@ export const DOCUMENT_CATEGORIES = [
 
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
+/** What a client sends us. The rest are the firm's own filing records. */
+export const CLIENT_UPLOAD_CATEGORIES = [
+  "identity",
+  "registry",
+  "signature",
+  "payment",
+  "other",
+] as const satisfies readonly DocumentCategory[];
+
 /** The formats each category takes; the upload form and the server read the same list. */
 export const EXTENSIONS_BY_CATEGORY: Record<DocumentCategory, readonly string[]> = {
   identity: ["pdf"],

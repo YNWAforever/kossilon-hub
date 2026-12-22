@@ -24,9 +24,9 @@ import {
   previewDocumentFile,
   saveDocumentFile,
 } from "../features/documents/download-client";
+import { evidenceKindOf } from "../features/annual-return/evidence-file-types";
 import { reviewAnnualReturnEvidenceAction } from "../features/annual-return/evidence-server-fns";
 import { annualReturnQueryKeys } from "../features/annual-return/query-keys";
-import { CHECKLIST_EVIDENCE_FILE_TYPES } from "../features/annual-return/evidence-file-types";
 import { getAnnualReturnCase, listAnnualReturnCases } from "../features/annual-return/server-fns";
 import {
   canReturnDocument,
@@ -793,11 +793,6 @@ function ProductionDocumentsSection({
   pendingDocumentIds: string[];
 }) {
   const [checklistItemIds, setChecklistItemIds] = useState<Record<string, string>>({});
-  // Was a hardcoded set that had already drifted from the server guard: it omitted
-  // "packet" and the legacy "annual-return-evidence", so a document the server
-  // would happily accept as checklist evidence never offered the item selector.
-  const checklistCategories = new Set(CHECKLIST_EVIDENCE_FILE_TYPES);
-
   return (
     <section className="rounded-lg border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -845,7 +840,7 @@ function ProductionDocumentsSection({
       ) : null}
       <div className="mt-4 divide-y">
         {documents.map((document) => {
-          const isChecklistEvidence = checklistCategories.has(document.category);
+          const isChecklistEvidence = evidenceKindOf(document.category) === "checklist";
           // `caseItem?.` guards a missing case but not a case whose checklist is
           // absent, which is what a row written before the checklist existed looks
           // like. The optional chain has to reach the array itself or SSR throws

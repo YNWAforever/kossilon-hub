@@ -283,4 +283,20 @@ describe("stage-specific current evidence readiness", () => {
     });
     expect(computeReadiness(value).readyForApproval).toBe(true);
   });
+  it("states one missing company document once, not at every stage", () => {
+    const value = input();
+    value.case_.checklist[0] = {
+      ...value.case_.checklist[0],
+      status: "Missing",
+      documentId: null,
+      receivedAt: null,
+      verifiedAt: null,
+    };
+    value.requirements[0].documentIds = [];
+    const readiness = computeReadiness(value);
+    expect(readiness.readyForApproval).toBe(false);
+    expect(
+      readiness.blockers.filter((blocker) => blocker.stage !== "transmit").map(({ code }) => code),
+    ).toEqual(["required_document_missing"]);
+  });
 });

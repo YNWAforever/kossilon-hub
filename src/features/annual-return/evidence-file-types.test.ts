@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { DOCUMENT_CATEGORIES } from "@/features/documents/types";
 import {
   CHECKLIST_EVIDENCE_FILE_TYPES,
+  evidenceKindOf,
   FILING_CONFIRMATION_FILE_TYPES,
   isKnownEvidenceFileType,
   LEGACY_EVIDENCE_FILE_TYPES,
@@ -61,6 +62,19 @@ describe("annual-return evidence file types", () => {
     );
 
     expect(shared, `these satisfy both guards: ${shared.join(", ")}`).toEqual([]);
+  });
+
+  // The review service refused "submission" and the filing proof refused
+  // "receipt", so no uploaded file could pass both and no case could complete.
+  it("lets staff review every category its evidence set accepts", () => {
+    const targets = { checklist: "checklist", payment: "payment", filing: "filing" } as const;
+    for (const [kind, accepted] of Object.entries(EVIDENCE_SETS)) {
+      for (const category of DOCUMENT_CATEGORIES.filter((value) => accepted.includes(value))) {
+        expect(evidenceKindOf(category), category).toBe(targets[kind as keyof typeof targets]);
+      }
+    }
+    expect(evidenceKindOf("receipt")).toBe("filing");
+    expect(evidenceKindOf("submission")).toBe("filing");
   });
 
   it("recognises every accepted value as either a category or a legacy value", () => {

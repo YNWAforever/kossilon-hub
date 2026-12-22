@@ -99,7 +99,11 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
     add("party_applicability_unknown", "prepare", "案件人士及文件適用性尚未確認，先由人手核對。");
   if (!case_.checklist.length || !input.requirements.length)
     add("requirements_unknown", "prepare", "未有完整文件需求，不能視為齊件。");
+  // A document that has not arrived would otherwise be reported by the checklist,
+  // by its requirement and twice more by the package it is missing from.
+  const reportedItems = new Set<string>();
   for (const item of case_.checklist.filter((item) => item.required)) {
+    const blockersBefore = blockers.length;
     const instances = input.requirements.filter(
       (requirement) => requirement.instance.checklistItemId === item.id,
     );
@@ -138,6 +142,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
         `${checklistItemText(item.itemLabel)} 欠當前版本、安全掃描或人手覆核證據。`,
         `/documents?caseId=${case_.id}`,
       );
+    if (blockers.length > blockersBefore) reportedItems.add(item.id);
     // With no instances at all, the case-level line above already says so.
     if (
       input.requirements.length &&
@@ -184,6 +189,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
       Boolean(authorizedBy) ||
       !optionalItems.has(instance.checklistItemId),
   );
+  const missingEvidence = new Set<string>();
   const candidates: ManifestCandidateEntry[] = owed.map((requirement) => {
     const instance = requirement.instance;
     const waived = instance.applicability !== "required";
@@ -201,7 +207,12 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
     const document = requirement.documentIds
       .map((id) => documents.get(id))
       .find((doc) => usable(doc, case_));
-    if (!waived && !document) {
+    if (!waived && !document) missingEvidence.add(describeRequirement(instance));
+    if (
+      !waived &&
+      !document &&
+      (instance.partyId || !reportedItems.has(instance.checklistItemId))
+    ) {
       const received = requirement.documentIds.some(
         (id) => documents.get(id)?.reviewStatus === "pending",
       );
@@ -253,7 +264,8 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
     entries: candidates,
   });
   if (manifest.kind === "blocked")
-    for (const blocker of manifest.blockers)
+    for (const blocker of manifest.blockers) {
+      if (missingEvidence.has(blocker.requirement)) continue;
       add(
         blocker.kind,
         "approval",
@@ -269,6 +281,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
         }`,
         `/documents?caseId=${case_.id}`,
       );
+    }
   const proof = documents.get(case_.payment?.paymentProofDocumentId ?? "");
   const citedVersionIds = new Set(
     [
