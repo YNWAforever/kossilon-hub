@@ -221,7 +221,7 @@ export function QuickSearchDialog({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [query, setQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [selection, setSelection] = useState<{ resultsKey: string; index: number } | null>(null);
   const [recents, setRecents] = useState<QuickSearchRecentEntry[]>([]);
 
   const trimmedQuery = query.trim();
@@ -237,7 +237,7 @@ export function QuickSearchDialog({
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    setActiveIndex(-1);
+    setSelection(null);
     setRecents(sessionId ? readQuickSearchRecents(sessionId) : []);
   }, [open, sessionId]);
 
@@ -527,10 +527,13 @@ export function QuickSearchDialog({
   const flatKeySignature = flatResults.map((result) => result.key).join("|");
 
   // The first result is highlighted whenever the results change, so Enter opens
-  // it without an arrow key first (the usual command-palette behaviour).
-  useEffect(() => {
-    setActiveIndex(flatKeySignature ? 0 : -1);
-  }, [flatKeySignature, trimmedQuery]);
+  // it without an arrow key first (the usual command-palette behaviour). This is
+  // derived, not set in an effect: an effect runs after the results are on
+  // screen, and an Enter in between was ignored or used the old position.
+  const resultsKey = `${trimmedQuery}\n${flatKeySignature}`;
+  const activeIndex =
+    flatResults.length === 0 ? -1 : selection?.resultsKey === resultsKey ? selection.index : 0;
+  const selectIndex = (index: number) => setSelection({ resultsKey, index });
 
   useEffect(() => {
     if (activeIndex < 0 || !open) return;
@@ -582,26 +585,17 @@ export function QuickSearchDialog({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (flatResults.length === 0) return;
-      setActiveIndex((current) =>
-        current < 0 ? 0 : Math.min(current + 1, flatResults.length - 1),
-      );
+      selectIndex(Math.min(activeIndex + 1, flatResults.length - 1));
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
       if (flatResults.length === 0) return;
-      setActiveIndex((current) =>
-        current < 0 ? flatResults.length - 1 : Math.max(current - 1, 0),
-      );
+      selectIndex(Math.max(activeIndex - 1, 0));
       return;
     }
     if (event.key === "Enter") {
-      const selected =
-        activeIndex >= 0
-          ? flatResults[activeIndex]
-          : flatResults.length === 1
-            ? flatResults[0]
-            : null;
+      const selected = flatResults[activeIndex];
       if (!selected) return;
       event.preventDefault();
       openResult(selected);
@@ -627,9 +621,7 @@ export function QuickSearchDialog({
             aria-controls="quick-search-results"
             aria-autocomplete="list"
             aria-activedescendant={
-              activeIndex >= 0 && activeIndex < flatResults.length
-                ? `quick-search-option-${activeIndex}`
-                : undefined
+              activeIndex >= 0 ? `quick-search-option-${activeIndex}` : undefined
             }
             className="h-11 min-w-0 flex-1 border-0 bg-transparent px-0 text-base shadow-none focus-visible:ring-0"
             maxLength={120}
@@ -647,7 +639,7 @@ export function QuickSearchDialog({
               className="h-11 w-11 shrink-0"
               onClick={() => {
                 setQuery("");
-                setActiveIndex(-1);
+                setSelection(null);
                 inputRef.current?.focus();
               }}
             >
@@ -748,7 +740,7 @@ export function QuickSearchDialog({
                         result={result}
                         index={index}
                         active={index === activeIndex}
-                        onHover={setActiveIndex}
+                        onHover={selectIndex}
                         onSelect={openResult}
                       />
                     );
