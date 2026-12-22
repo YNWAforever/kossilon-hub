@@ -292,6 +292,14 @@ function PaymentEvidenceContextRow({
   }
   if (caseQuery.isPending)
     return <LoadingRows label={`${document.fileName}：正在載入案件資料…`} rows={1} />;
+  // Staff see their team's documents but open only their own cases, and the
+  // server answers a case outside that scope with null.
+  if (!readBlocked && caseQuery.isSuccess && caseQuery.data === null)
+    return (
+      <p className="p-4 text-sm text-muted-foreground">
+        {document.fileName}：此案件由其他同事負責，請由該案件的負責同事、覆核人或經理核對。
+      </p>
+    );
   if (
     readBlocked ||
     caseQuery.isError ||
