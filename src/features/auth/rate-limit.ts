@@ -1,3 +1,5 @@
+import { plainAuthPath } from "./auth-path";
+
 export type RateLimitDecision =
   | { allowed: true; remaining: number }
   | { allowed: false; retryAfterSeconds: number };
@@ -62,8 +64,13 @@ const SENSITIVE_AUTH_PATHS = [
 export function isRateLimitedAuthRequest(request: Request): boolean {
   if (request.method.toUpperCase() !== "POST") return false;
   const pathname = new URL(request.url).pathname;
+  // The proxy serves only this literal prefix, however the rest is spelled.
   if (!pathname.startsWith("/api/auth/")) return false;
-  return SENSITIVE_AUTH_PATHS.some((path) => pathname.endsWith(path));
+  const plain = plainAuthPath(pathname);
+  if (plain === null) return true;
+  return [plain.segments, plain.resolved].some((segments) =>
+    SENSITIVE_AUTH_PATHS.some((path) => `/${segments.join("/")}`.endsWith(path)),
+  );
 }
 
 export function rateLimitResponse(retryAfterSeconds: number): Response {
