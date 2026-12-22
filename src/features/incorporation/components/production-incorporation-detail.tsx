@@ -240,6 +240,7 @@ function IncorporationDetail({ caseId, backHref }: { caseId: string; backHref: s
       updateIncorporationCaseStatus({ data: { caseId, status } }),
     onSuccess: () => {
       setNextActionOpen(false);
+      toast.success("已更新案件狀態。");
       invalidate();
     },
     onError: () => toast.error("未能更新案件狀態，請再試一次。"),
@@ -349,7 +350,7 @@ function IncorporationDetail({ caseId, backHref }: { caseId: string; backHref: s
               <StatusPill tone={statusTone[item.status]}>
                 {CHECKLIST_ITEM_STATUS_LABELS[item.status]}
               </StatusPill>
-              {inlineChecklistActive ? null : (
+              {inlineChecklistActive || incorporationCase.status === "Completed" ? null : (
                 <ChecklistStatusControl
                   item={item}
                   onSaved={checklistSaved}

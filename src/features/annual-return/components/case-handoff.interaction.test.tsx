@@ -124,6 +124,66 @@ describe("human package approval and manual submission UI", () => {
   });
 });
 
+describe("package records", () => {
+  const prepared = {
+    preview: {
+      readyForApproval: false,
+      sourceVersion: "v1",
+      manifestSha256: "a".repeat(64),
+      blockers: [{ code: "closed", stage: "approval", message: "closed", action: "/" }],
+    },
+    handoffs: [
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        manifestSha256: "a".repeat(64),
+        status: "prepared",
+        deliveryFact: "exported",
+        exportedAt: "2026-10-02T03:45:10Z",
+        createdAt: "2026-10-02T03:45:05Z",
+      },
+    ],
+    returns: [],
+    connectorConfigured: false,
+  };
+  const show = (locked: boolean) =>
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <CaseHandoff caseId="11111111-1111-4111-8111-111111111111" locked={locked} />
+      </QueryClientProvider>,
+    );
+
+  it("shows a closed case's packages without any form or outstanding warning", async () => {
+    mocks.get.mockResolvedValue(prepared);
+    show(true);
+    expect(await screen.findByLabelText("交件套件")).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.queryAllByRole("textbox")).toEqual([]);
+    expect(screen.queryByText(/未能批准/)).toBeNull();
+  });
+
+  it("fills in the package's own manifest number instead of asking staff to type 64 characters", async () => {
+    mocks.documents.mockResolvedValue([]);
+    mocks.get.mockResolvedValue({
+      ...prepared,
+      handoffs: [
+        {
+          ...prepared.handoffs[0],
+          status: "submitted",
+          manualRecordedAt: "2026-10-02T04:00:00Z",
+          manualOccurredAt: "2026-10-02T03:59:00Z",
+        },
+      ],
+    });
+    show(false);
+    fireEvent.click(await screen.findByRole("button", { name: "使用此套件的清單編號" }));
+    expect((screen.getByLabelText(/回件指向的清單 SHA256/) as HTMLInputElement).value).toBe(
+      "a".repeat(64),
+    );
+  });
+});
+
 describe("approval blockers", () => {
   it("summarises what blocks approval and points at the full list instead of repeating it", async () => {
     mocks.get.mockResolvedValue({

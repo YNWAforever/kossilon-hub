@@ -85,6 +85,18 @@ async function advanceToFiled(
   }
 }
 
+/** Most tests are about what completion does, not the document check that guards it. */
+async function completeVerified(
+  repository: ReturnType<typeof createCorporateChangeRequestRepository>,
+  input: { requestId: string; actorId: string },
+) {
+  await sqlForTests()`
+    update corporate_change_checklist_items set status = 'Verified'
+    where request_id = ${input.requestId}
+  `;
+  return repository.completeRequest(input);
+}
+
 describe.skipIf(!databaseUrl)("corporate change request repository", () => {
   beforeEach(cleanupCorporateChangeFixtures);
   afterEach(cleanupCorporateChangeFixtures);
@@ -320,6 +332,31 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
   );
 
   it(
+    "refuses to complete while a required document is unverified",
+    async () => {
+      const companyId = await seedTestCompany();
+      const repository = createCorporateChangeRequestRepository(databaseUrl!);
+      const created = await repository.createRequest({
+        changeType: "address_change",
+        companyId,
+        quotedFee: 2800,
+        newRegisteredOffice: "77 Unverified Road, Hong Kong",
+        actorId: USER_AMY_ID,
+      });
+      await advanceToFiled(repository, created.id);
+      await expect(
+        repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID }),
+      ).rejects.toThrow("尚有 3 項所需文件未核對，未能完成申請。");
+      const [company] = await sqlForTests()`
+        select registered_office from companies where id = ${companyId}
+      `;
+      expect(company.registered_office).not.toBe("77 Unverified Road, Hong Kong");
+      await repository.close();
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "refuses checklist edits once the request is Completed or Cancelled",
     async () => {
       const companyId = await seedTestCompany();
@@ -350,7 +387,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
         actorId: USER_AMY_ID,
       });
       await advanceToFiled(repository, completed.id);
-      await repository.completeRequest({ requestId: completed.id, actorId: USER_AMY_ID });
+      await completeVerified(repository, { requestId: completed.id, actorId: USER_AMY_ID });
       await expect(
         repository.updateChecklistItemStatus({
           requestId: completed.id,
@@ -428,7 +465,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
         actorId: USER_AMY_ID,
       });
 
-      const completed = await repository.completeRequest({
+      const completed = await completeVerified(repository, {
         requestId: created.id,
         actorId: USER_AMY_ID,
       });
@@ -484,7 +521,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
         actorId: USER_AMY_ID,
       });
 
-      await repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID });
+      await completeVerified(repository, { requestId: created.id, actorId: USER_AMY_ID });
 
       const clients = createClientRepository(databaseUrl!);
       const detail = await clients.getClient(companyId);
@@ -547,7 +584,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
         actorId: USER_AMY_ID,
       });
 
-      await repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID });
+      await completeVerified(repository, { requestId: created.id, actorId: USER_AMY_ID });
 
       const clientsAfter = createClientRepository(databaseUrl!);
       const detailAfter = await clientsAfter.getClient(companyId);
@@ -609,7 +646,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
         actorId: USER_AMY_ID,
       });
 
-      await repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID });
+      await completeVerified(repository, { requestId: created.id, actorId: USER_AMY_ID });
 
       const clientsAfter = createClientRepository(databaseUrl!);
       const detailAfter = await clientsAfter.getClient(companyId);
@@ -671,7 +708,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
         actorId: USER_AMY_ID,
       });
 
-      await repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID });
+      await completeVerified(repository, { requestId: created.id, actorId: USER_AMY_ID });
 
       const clientsAfter = createClientRepository(databaseUrl!);
       const detail = await clientsAfter.getClient(companyId);
@@ -733,7 +770,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
         toStatus: "Filed with Registrar",
         actorId: USER_AMY_ID,
       });
-      await repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID });
+      await completeVerified(repository, { requestId: created.id, actorId: USER_AMY_ID });
 
       const clientsAfter = createClientRepository(databaseUrl!);
       const detail = await clientsAfter.getClient(companyId);
@@ -811,7 +848,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
         actorId: USER_AMY_ID,
       });
 
-      await repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID });
+      await completeVerified(repository, { requestId: created.id, actorId: USER_AMY_ID });
 
       const clientsAfter = createClientRepository(databaseUrl!);
       const detail = await clientsAfter.getClient(companyId);
@@ -932,9 +969,9 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
       await advanceToFiled(repository, first.id);
       await advanceToFiled(repository, second.id);
 
-      await repository.completeRequest({ requestId: first.id, actorId: USER_AMY_ID });
+      await completeVerified(repository, { requestId: first.id, actorId: USER_AMY_ID });
       await expect(
-        repository.completeRequest({ requestId: second.id, actorId: USER_AMY_ID }),
+        completeVerified(repository, { requestId: second.id, actorId: USER_AMY_ID }),
       ).rejects.toThrow(/has ceased/);
 
       const sql = sqlForTests();
@@ -968,7 +1005,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
         actorId: USER_AMY_ID,
       });
       await advanceToFiled(repository, created.id);
-      await repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID });
+      await completeVerified(repository, { requestId: created.id, actorId: USER_AMY_ID });
 
       const [buyer] = await sqlForTests()<{ share_class: string }[]>`
         select share_class from shareholdings
@@ -993,7 +1030,7 @@ describe.skipIf(!databaseUrl)("corporate change request repository", () => {
       });
 
       await expect(
-        repository.completeRequest({ requestId: created.id, actorId: USER_AMY_ID }),
+        completeVerified(repository, { requestId: created.id, actorId: USER_AMY_ID }),
       ).rejects.toThrow(/must be Filed with Registrar/);
 
       await repository.close();

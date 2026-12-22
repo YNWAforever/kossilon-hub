@@ -251,19 +251,17 @@ describe("ProductionCorporateChangeDetail", () => {
     });
   });
 
-  it("disables Cancel request once the request is Completed", async () => {
-    serverFns.getCorporateChangeRequest.mockResolvedValue({
-      ...baseRequest,
-      status: "Completed",
-    });
-
-    renderDetail();
-
-    const cancelButton = (await screen.findByRole("button", {
-      name: "取消申請",
-    })) as HTMLButtonElement;
-    expect(cancelButton.disabled).toBe(true);
-  });
+  it.each(["Completed", "Cancelled"] as const)(
+    "shows a %s request as a record, with nothing left to change",
+    async (status) => {
+      serverFns.getCorporateChangeRequest.mockResolvedValue({ ...baseRequest, status });
+      renderDetail();
+      expect(await screen.findByText("所需文件")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "取消申請" })).toBeNull();
+      expect(screen.queryByRole("combobox")).toBeNull();
+      expect(screen.getByText("已核對")).toBeTruthy();
+    },
+  );
 
   it("shows the summary fields and checklist, and updates a checklist item's status", async () => {
     renderDetail();

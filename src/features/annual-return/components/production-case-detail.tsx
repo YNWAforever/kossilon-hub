@@ -797,7 +797,7 @@ function CaseDetail({
     </CaseInlineActionPanel>
   ) : undefined;
 
-  const caseOperations = (
+  const caseOperations = locked ? null : (
     <section className="border-b pb-4">
       <h2 className="text-base font-semibold">案件操作</h2>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
@@ -891,7 +891,7 @@ function CaseDetail({
               </p>
               <p className="text-xs text-muted-foreground">{checklistStatusLabel(item.status)}</p>
             </div>
-            {inlineDocumentsActive ? null : (
+            {inlineDocumentsActive || locked ? null : (
               <Button
                 disabled={locked || pendingChecklistItemIds.includes(item.id)}
                 onClick={() => submitChecklistItem(item, false)}
@@ -911,7 +911,11 @@ function CaseDetail({
   const paymentSection = (
     <section className="border-b pb-4">
       <h2 className="text-base font-semibold">付款</h2>
-      {inlinePaymentActive ? (
+      {locked ? (
+        <p className="mt-3 text-sm">
+          {paymentStatusLabel(caseItem.payment?.status ?? "Not invoiced")}
+        </p>
+      ) : inlinePaymentActive ? (
         <p className="mt-3 text-sm text-muted-foreground">
           請使用上方「下一步」確認付款資料，避免重複更新。
         </p>
@@ -960,7 +964,7 @@ function CaseDetail({
     </section>
   );
 
-  const packetSection = (
+  const packetSection = locked ? null : (
     <section className="border-b pb-4">
       <h2 className="text-base font-semibold">交件套件</h2>
       <p className="mt-1 text-sm text-muted-foreground">
@@ -1022,7 +1026,12 @@ function CaseDetail({
     </section>
   );
 
-  const receiptSection = inlineReceiptActive ? null : (
+  const receiptSection = inlineReceiptActive ? null : locked ? (
+    <section className="border-b pb-4">
+      <h2 className="text-base font-semibold">遞交回條</h2>
+      <p className="mt-2 break-words text-sm">遞交編號：{caseItem.filingReference ?? "未有登記"}</p>
+    </section>
+  ) : (
     <section className="pb-2">
       <h2 className="text-base font-semibold">接納遞交回條</h2>
       <p className="mt-1 text-sm text-muted-foreground">
@@ -1079,30 +1088,34 @@ function CaseDetail({
   const notesSection = (
     <section className="border-b pb-4">
       <h2 className="text-base font-semibold">備註</h2>
-      <Textarea
-        aria-label="案件備註"
-        className="mt-3 min-h-24 w-full resize-y"
-        value={note}
-        onChange={(event) => {
-          setNote(event.target.value);
-          if (noteRecovery === "checked") setNoteRecovery("none");
-        }}
-      />
-      <Button
-        className="mt-2"
-        disabled={locked || noteBlocked || noteMutation.isPending || !note.trim()}
-        onClick={() => {
-          if (locked || noteBlocked || noteSubmission.current !== null || !note.trim()) return;
-          noteSubmission.current = note;
-          setNoteRecovery("none");
-          noteMutation.mutate(note.trim());
-        }}
-        type="button"
-      >
-        <PendingIcon pending={noteMutation.isPending} />
-        <MessageSquarePlus aria-hidden className="h-4 w-4" />
-        加入備註
-      </Button>
+      {locked ? null : (
+        <>
+          <Textarea
+            aria-label="案件備註"
+            className="mt-3 min-h-24 w-full resize-y"
+            value={note}
+            onChange={(event) => {
+              setNote(event.target.value);
+              if (noteRecovery === "checked") setNoteRecovery("none");
+            }}
+          />
+          <Button
+            className="mt-2"
+            disabled={locked || noteBlocked || noteMutation.isPending || !note.trim()}
+            onClick={() => {
+              if (locked || noteBlocked || noteSubmission.current !== null || !note.trim()) return;
+              noteSubmission.current = note;
+              setNoteRecovery("none");
+              noteMutation.mutate(note.trim());
+            }}
+            type="button"
+          >
+            <PendingIcon pending={noteMutation.isPending} />
+            <MessageSquarePlus aria-hidden className="h-4 w-4" />
+            加入備註
+          </Button>
+        </>
+      )}
       {noteBlocked ? (
         <div role="alert" className="mt-2 space-y-2 text-sm text-destructive">
           <p>{userErrorMessage(noteMutation.error, "未能儲存備註。")}</p>

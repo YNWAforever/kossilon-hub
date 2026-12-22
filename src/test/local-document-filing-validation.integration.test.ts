@@ -1061,6 +1061,16 @@ describe.skipIf(!databaseUrl)("local document, filing and corporate workflow val
         ).toBe(status);
       }
 
+      for (const item of incorporation.checklist) {
+        await incorporationRepository.updateChecklistItem({
+          caseId: incorporation.id,
+          itemId: item.id,
+          status: "Verified",
+          note: null,
+          actorId: fixture.caseOwner.userId,
+        });
+      }
+
       const incorporatedNumber = String(randomInt(10_000_000, 89_000_000));
       const completedIncorporation = await incorporationRepository.completeCase({
         caseId: incorporation.id,

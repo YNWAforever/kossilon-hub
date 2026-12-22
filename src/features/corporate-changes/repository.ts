@@ -576,6 +576,12 @@ export function createCorporateChangeRequestRepository(
           `Cannot complete a request from status ${current.status}; it must be Filed with Registrar.`,
         );
       }
+      // Completion rewrites the company record, so the document check cannot
+      // rest on the screen that offers the button.
+      const unverified = current.checklistItems.filter(
+        (item) => item.required && item.status !== "Verified",
+      ).length;
+      if (unverified > 0) throw new Error(`尚有 ${unverified} 項所需文件未核對，未能完成申請。`);
 
       if (current.changeType === "name_change") {
         await tx`

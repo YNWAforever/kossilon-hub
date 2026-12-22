@@ -521,7 +521,7 @@ type WhatsAppIntegrationStatusData = {
 
 export function WhatsAppIntegrationStatus({ status }: { status: WhatsAppIntegrationStatusData }) {
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex w-full flex-wrap items-center justify-between gap-3">
       <StatusPill tone={status.deliveryMode === "live" ? "green" : "yellow"}>
         {status.deliveryMode === "live"
           ? "已設定"

@@ -103,12 +103,16 @@ export function CaseHandoff({
   return (
     <section className="space-y-4 border-b pb-4">
       <h2 className="text-base font-semibold">套件批准、交件及回件</h2>
-      <p className="text-sm text-muted-foreground">
-        匯出不等於提交。人工紀錄是操作員陳述；目的地收據亦不等於監管已受理。所有寫入重新核對權限及當前版本。
-      </p>
-      <p className="text-sm text-status-yellow-text">
-        未配置外部交件連接器；現時只提供人工流程，未驗證系統傳送。
-      </p>
+      {locked ? null : (
+        <>
+          <p className="text-sm text-muted-foreground">
+            匯出不等於提交。人工紀錄是操作員陳述；目的地收據亦不等於監管已受理。所有寫入重新核對權限及當前版本。
+          </p>
+          <p className="text-sm text-status-yellow-text">
+            未配置外部交件連接器；現時只提供人工流程，未驗證系統傳送。
+          </p>
+        </>
+      )}
       {workflow.isPending ? (
         <p>載入交件紀錄…</p>
       ) : workflow.error ? (
@@ -118,44 +122,46 @@ export function CaseHandoff({
           {data?.handoffs.length === 0 && data.returns.length === 0 ? (
             <p className="text-sm">未有人工交件或回件紀錄；這不代表外部沒有異常。</p>
           ) : null}
-          <div className="space-y-2 rounded-md border p-3">
-            <p className="break-all text-xs">
-              當前清單 SHA256：{p?.manifestSha256 ?? "未有可批准套件"}
-            </p>
-            {/* The packet section lists every blocker with a link to fix it;
-                repeating the list here doubled the page. */}
-            {openBlockers > 0 ? (
-              <p className="text-sm text-status-yellow-text">
-                尚有 {openBlockers} 項事項須先處理，未能批准。
-                <a href="#case-blockers" className="ml-1 underline">
-                  查看交件阻礙事項
-                </a>
+          {locked ? null : (
+            <div className="space-y-2 rounded-md border p-3">
+              <p className="break-all text-xs">
+                當前清單 SHA256：{p?.manifestSha256 ?? "未有可批准套件"}
               </p>
-            ) : null}
-            <label className="flex gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
-                disabled={disabled || !p?.readyForApproval}
-              />
-              已核對當前文件、付款及清單，批准此版本
-            </label>
-            <Button
-              type="button"
-              disabled={disabled || !confirmed || !p?.sourceVersion || !p.manifestSha256}
-              onClick={() =>
-                command.mutate({
-                  command: "approve",
-                  caseId,
-                  expectedVersion: p!.sourceVersion!,
-                  manifestSha256: p!.manifestSha256!,
-                })
-              }
-            >
-              批准當前套件
-            </Button>
-          </div>
+              {/* The packet section lists every blocker with a link to fix it;
+                repeating the list here doubled the page. */}
+              {openBlockers > 0 ? (
+                <p className="text-sm text-status-yellow-text">
+                  尚有 {openBlockers} 項事項須先處理，未能批准。
+                  <a href="#case-blockers" className="ml-1 underline">
+                    查看交件阻礙事項
+                  </a>
+                </p>
+              ) : null}
+              <label className="flex gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                  disabled={disabled || !p?.readyForApproval}
+                />
+                已核對當前文件、付款及清單，批准此版本
+              </label>
+              <Button
+                type="button"
+                disabled={disabled || !confirmed || !p?.sourceVersion || !p.manifestSha256}
+                onClick={() =>
+                  command.mutate({
+                    command: "approve",
+                    caseId,
+                    expectedVersion: p!.sourceVersion!,
+                    manifestSha256: p!.manifestSha256!,
+                  })
+                }
+              >
+                批准當前套件
+              </Button>
+            </div>
+          )}
           {data?.handoffs.length ? (
             <>
               <label className="block text-sm">
@@ -188,20 +194,22 @@ export function CaseHandoff({
                   {h.manualReference} · {h.manualNote}
                 </p>
               ) : null}
-              <Button
-                type="button"
-                disabled={
-                  disabled ||
-                  !current ||
-                  !p?.sourceVersion ||
-                  ["unknown"].includes(h?.deliveryFact ?? "") ||
-                  ["cancelled", "failed"].includes(h?.status ?? "")
-                }
-                onClick={() => archive.mutate()}
-              >
-                匯出已批准 ZIP（未提交）
-              </Button>
-              {h?.status === "prepared" ? (
+              {locked ? null : (
+                <Button
+                  type="button"
+                  disabled={
+                    disabled ||
+                    !current ||
+                    !p?.sourceVersion ||
+                    ["unknown"].includes(h?.deliveryFact ?? "") ||
+                    ["cancelled", "failed"].includes(h?.status ?? "")
+                  }
+                  onClick={() => archive.mutate()}
+                >
+                  匯出已批准 ZIP（未提交）
+                </Button>
+              )}
+              {!locked && h?.status === "prepared" ? (
                 <>
                   <form
                     className="space-y-3 rounded-md border p-3"
@@ -306,7 +314,7 @@ export function CaseHandoff({
                   </Button>
                 </>
               ) : null}
-              {h?.manualRecordedAt || h?.providerAccepted ? (
+              {!locked && (h?.manualRecordedAt || h?.providerAccepted) ? (
                 <form
                   className="space-y-3 rounded-md border p-3"
                   onSubmit={(e) => {
@@ -354,6 +362,13 @@ export function CaseHandoff({
                       onChange={(e) => setReturnHash(e.target.value)}
                     />
                   </label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setReturnHash(h?.manifestSha256 ?? "")}
+                  >
+                    使用此套件的清單編號
+                  </Button>
                   <label className="block text-sm">
                     回件參考
                     <Input
@@ -434,6 +449,8 @@ export function CaseHandoff({
                   已人手核對：{when(r.reconciledAt)} · {r.reconciliationNote}
                   ；拒收／部分回件仍需處理。
                 </p>
+              ) : locked ? (
+                <p className="text-sm">未核對</p>
               ) : (
                 <>
                   <label className="block text-sm">

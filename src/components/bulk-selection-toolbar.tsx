@@ -317,7 +317,7 @@ function SelectionControls({
         </>
       ) : null}
       <p>
-        每頁{pageSize}；已載入{page.length}；全部{total ?? "未知"}
+        每頁{pageSize}；已載入{page.length}；{total === null ? "總數未載入" : `全部${total}`}
       </p>
       <div className="flex flex-wrap gap-3">
         <Button

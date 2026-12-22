@@ -195,6 +195,20 @@ describe.skipIf(!databaseUrl)("incorporation intake integration", () => {
       const crNumber = `CR-INC-${crypto.randomUUID().slice(0, 8)}`;
       const brNumber = `BR-INC-${crypto.randomUUID().slice(0, 8)}`;
 
+      const completion = {
+        caseId: created.id,
+        crNumber,
+        brNumber,
+        incorporationDate: "2026-08-01",
+        actorId: owner.id,
+      };
+      await expect(repository.completeCase(completion)).rejects.toThrow(
+        /尚有 \d+ 項所需文件未核對，未能完成案件。/,
+      );
+      await setupSql`
+        update incorporation_checklist_items set status = 'Verified' where case_id = ${created.id}
+      `;
+
       const completed = await repository.completeCase({
         caseId: created.id,
         crNumber,
@@ -206,6 +220,17 @@ describe.skipIf(!databaseUrl)("incorporation intake integration", () => {
       expect(completed.status).toBe("Completed");
       expect(completed.companyId).not.toBeNull();
       companyId = completed.companyId!;
+
+      // The checklist of a finished case is its record.
+      await expect(
+        repository.updateChecklistItem({
+          caseId: created.id,
+          itemId: completed.checklist[0].id,
+          status: "Missing",
+          note: null,
+          actorId: owner.id,
+        }),
+      ).rejects.toThrow("案件已完成，文件清單不能再更改。");
 
       const companyRows = await setupSql<{ annual_return_basis_date: string }[]>`
         select annual_return_basis_date::text from companies where id = ${companyId}
@@ -282,6 +307,10 @@ describe.skipIf(!databaseUrl)("incorporation intake integration", () => {
         status: "Filed with Registrar",
         actorId: owner.id,
       });
+
+      await setupSql`
+        update incorporation_checklist_items set status = 'Verified' where case_id = ${created.id}
+      `;
 
       // Two independent connections racing to complete the SAME case
       // concurrently — this is what actually exercises the `for update` lock

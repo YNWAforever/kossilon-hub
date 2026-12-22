@@ -1,3 +1,4 @@
+import { formatDate } from "@/lib/format-date";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
@@ -169,7 +170,7 @@ function PreviewTable(input: {
                 <td className="px-2 py-2 text-muted-foreground">
                   {KIND_LABEL[row.kind]} · {reminderMilestoneLabel(row.milestone)}
                 </td>
-                <td className="px-2 py-2 tabular-nums">{row.dueDate}</td>
+                <td className="px-2 py-2 tabular-nums">{formatDate(row.dueDate)}</td>
                 {input.showDecision ? (
                   <>
                     <td className="px-2 py-2">

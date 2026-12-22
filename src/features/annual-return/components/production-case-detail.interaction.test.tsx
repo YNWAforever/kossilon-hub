@@ -682,12 +682,11 @@ it("hides cached case commands after a denied refresh and respects a newly locke
     finish({ ...caseItem, lockedAt: "2026-10-27T00:00:00Z" });
   });
   await screen.findByRole("heading", { name: "Acme Company Limited" });
-  for (const name of ["更新", "準備交件套件", "分配"])
-    expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+  for (const name of ["更新", "準備交件套件", "分配", "接納回條", "加入備註"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "案件備註" })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "付款" }));
-  expect((screen.getByRole("button", { name: "更新付款" }) as HTMLButtonElement).disabled).toBe(
-    true,
-  );
+  expect(screen.queryByRole("button", { name: "更新付款" })).toBeNull();
   expectNoCaseCommands();
 });
 
@@ -1215,9 +1214,7 @@ it("deduplicates pending readback and ignores cache changes until the independen
   expect(screen.queryByRole("button", { name: "更新" })).toBeNull();
   await act(async () => resolve({ ...caseItem, lockedAt: "2026-10-27T00:00:00Z" }));
   await screen.findByRole("heading", { name: "Acme Company Limited" });
-  expect((screen.getByRole("button", { name: "標記為缺少" }) as HTMLButtonElement).disabled).toBe(
-    true,
-  );
+  expect(screen.queryByRole("button", { name: "標記為缺少" })).toBeNull();
   expect(serverFns.updateAnnualReturnStatus).toHaveBeenCalledTimes(1);
 });
 
@@ -1387,9 +1384,8 @@ it("keeps owner writes blocked during independent readback despite cache updates
   });
   expect(screen.queryByRole("button", { name: "分配" })).toBeNull();
   await act(async () => resolve({ ...caseItem, lockedAt: "2026-10-27T00:00:00Z" }));
-  const picker = await screen.findByLabelText("負責同事");
-  expect((picker as HTMLSelectElement).value).toBe(ownerId);
-  expect((screen.getByRole("button", { name: "分配" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(await screen.findByText(caseItem.ownerName)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "分配" })).toBeNull();
   expect(serverFns.assignAnnualReturnCaseOwner).toHaveBeenCalledTimes(1);
 });
 
@@ -1560,11 +1556,9 @@ it("keeps receipt recovery pending through cache changes and honors a fresh comp
       confirmationDocumentId: receiptId,
     }),
   );
-  await screen.findByLabelText("遞交編號");
-  expect((screen.getByRole("button", { name: "接納回條" }) as HTMLButtonElement).disabled).toBe(
-    true,
-  );
-  expect((screen.getByRole("button", { name: "分配" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(await screen.findByText("遞交編號：SAVED")).toBeTruthy();
+  for (const name of ["接納回條", "分配"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
   expect(serverFns.updateAnnualReturnFilingProof).toHaveBeenCalledTimes(1);
 });
 

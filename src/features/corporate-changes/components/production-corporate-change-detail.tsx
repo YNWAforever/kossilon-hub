@@ -2,6 +2,7 @@ import { isIssuedAfterFiling } from "../workflow";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 import { checklistItemText } from "@/lib/checklist-item-label";
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
@@ -127,7 +128,7 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
       toast.success("公司變更申請已完成。");
       invalidate();
     },
-    onError: () => toast.error("未能完成此申請，請再試一次。"),
+    onError: (error) => toast.error(userErrorMessage(error, "未能完成此申請，請再試一次。")),
   });
 
   const cancel = useMutation({
@@ -299,7 +300,7 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
                   </span>
                 ) : null}
               </span>
-              {inlineChecklistActive ? (
+              {inlineChecklistActive || !canCancel ? (
                 <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
                   {CHECKLIST_ITEM_STATUS_LABELS[item.status]}
                 </span>
@@ -361,23 +362,25 @@ function CorporateChangeDetail({ requestId, backHref }: { requestId: string; bac
       subtitle={`${request.companyName} · ${CORPORATE_CHANGE_TYPE_LABELS[request.changeType] ?? request.changeType}`}
       backHref={backHref}
       headerActions={
-        <ConfirmAction
-          title={`取消這宗${CORPORATE_CHANGE_TYPE_LABELS[request.changeType] ?? "公司變更"}申請？`}
-          description="申請會標記為已取消，清單及文件會保留作紀錄，但不能再遞交或完成。"
-          undoNote="取消後不能復原；如仍需辦理，要重新開立申請。"
-          confirmLabel="確認取消申請"
-          onConfirm={() => cancel.mutate()}
-          trigger={
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11"
-              disabled={!canCancel || cancel.isPending}
-            >
-              {cancel.isPending ? "處理中…" : "取消申請"}
-            </Button>
-          }
-        />
+        canCancel ? (
+          <ConfirmAction
+            title={`取消這宗${CORPORATE_CHANGE_TYPE_LABELS[request.changeType] ?? "公司變更"}申請？`}
+            description="申請會標記為已取消，清單及文件會保留作紀錄，但不能再遞交或完成。"
+            undoNote="取消後不能復原；如仍需辦理，要重新開立申請。"
+            confirmLabel="確認取消申請"
+            onConfirm={() => cancel.mutate()}
+            trigger={
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11"
+                disabled={cancel.isPending}
+              >
+                {cancel.isPending ? "處理中…" : "取消申請"}
+              </Button>
+            }
+          />
+        ) : undefined
       }
       meta={
         <>
