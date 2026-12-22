@@ -21,6 +21,7 @@ const authRateLimiter = createMemoryRateLimiter({ limit: 30, windowMs: 5 * 60_00
 // client in, and importing the constant would pull the module. The pairing is
 // pinned by a test.
 const WHATSAPP_WEBHOOK_PATH = "/api/webhooks/whatsapp";
+const RESEND_WEBHOOK_PATH = "/api/webhooks/resend";
 
 // One per instance, so anonymous /api/health requests share a database read.
 // Created on first use: a cold start must not pull the database client in.
@@ -380,6 +381,29 @@ export default {
         return createWhatsAppWebhookHandler({
           webhookSecret,
           createRepository: () => createWhatsAppRepository(),
+        })(request);
+      }
+
+      if (pathname === RESEND_WEBHOOK_PATH) {
+        const [
+          { createResendWebhookHandler },
+          { createResendWebhookRepository },
+          { getResendWebhookSecret },
+        ] = await Promise.all([
+          import("./features/notifications/resend-webhook"),
+          import("./features/notifications/resend-webhook-repository"),
+          import("./server/runtime-env"),
+        ]);
+        const runtimeEnv = env && typeof env === "object" ? (env as Record<string, unknown>) : {};
+
+        return createResendWebhookHandler({
+          webhookSecret: getResendWebhookSecret({
+            ...process.env,
+            ...Object.fromEntries(
+              Object.entries(runtimeEnv).filter(([, value]) => typeof value === "string"),
+            ),
+          }),
+          createRepository: () => createResendWebhookRepository(),
         })(request);
       }
 
