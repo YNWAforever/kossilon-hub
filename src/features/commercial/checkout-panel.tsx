@@ -89,6 +89,8 @@ export function InvoiceCheckout({
   );
   const settled = currentHistory.find((item) => item.status === "settled");
   const active = open ?? settled;
+  // A refund or chargeback can leave a settled invoice payable again.
+  const canStart = checkout.enabled && payable > 0 && !open;
   if (!history.length && (!checkout.enabled || !payable)) return null;
 
   async function start() {
@@ -124,7 +126,7 @@ export function InvoiceCheckout({
   const actions: SimulatedKind[] = open
     ? ["payment.succeeded", "payment.failed"]
     : ["refund.succeeded", "chargeback"];
-  const showStripeStart = stripeMode && checkout.enabled && payable > 0 && !active;
+  const showStripeStart = stripeMode && canStart;
   const showStripeResume =
     stripeMode &&
     checkout.enabled &&
@@ -156,7 +158,7 @@ export function InvoiceCheckout({
             繼續 Stripe 測試付款
           </Button>
         ) : null}
-        {!stripeMode && checkout.enabled && payable > 0 && !active ? (
+        {!stripeMode && canStart ? (
           <Button size="sm" disabled={pending} onClick={() => void start()}>
             開始模擬付款
           </Button>

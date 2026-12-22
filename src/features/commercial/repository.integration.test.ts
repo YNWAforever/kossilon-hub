@@ -544,6 +544,20 @@ describe.skipIf(!database)("H4A commercial checkout", () => {
         "refund",
       ]);
       expect(state.entitlement.blocksWrites).toBe(false);
+
+      // The reversed balance can be collected again, and both settlements count.
+      const again = await repository.checkout(admin, { ...start, idempotencyKey: randomUUID() });
+      await repository.checkout(admin, {
+        action: "simulate",
+        kind: "payment.succeeded",
+        sessionId: again.id!,
+      });
+      expect((await repository.status(admin)).invoices[0].summary).toMatchObject({
+        outstandingCents: 0,
+        simulatedCents: 16000,
+        reversedCents: 8000,
+        status: "paid",
+      });
     });
   });
 });

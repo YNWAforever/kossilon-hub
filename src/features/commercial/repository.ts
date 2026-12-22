@@ -886,16 +886,14 @@ export function createCommercialRepository(options: RepositoryOptions = {}) {
         `;
         const invoiceIds = invoiceRows.map((row) => row.id);
         const checkout = await readCheckout(tx, workspaceId, invoiceIds, billing.mode, current);
-        const settled = new Map(
-          checkout?.sessions
-            .filter((session) => session.status === "settled" && session.provider === "mock")
-            .map((session) => [session.invoiceId, session.amountCents]),
-        );
-        const providerTestSettled = new Map(
-          checkout?.sessions
-            .filter((session) => session.status === "settled" && session.provider === "stripe")
-            .map((session) => [session.invoiceId, session.amountCents]),
-        );
+        // Added up: an invoice reopened by a refund can have settled more than once.
+        const settled = new Map<string, number>();
+        const providerTestSettled = new Map<string, number>();
+        for (const session of checkout?.sessions ?? []) {
+          if (session.status !== "settled") continue;
+          const totals = session.provider === "stripe" ? providerTestSettled : settled;
+          totals.set(session.invoiceId, (totals.get(session.invoiceId) ?? 0) + session.amountCents);
+        }
         // Refunds and chargebacks, capped per session at what it settled.
         const reversedSettled = new Map<string, number>();
         for (const session of checkout?.sessions ?? []) {

@@ -302,6 +302,67 @@ describe("Admin billing simulation", () => {
   });
 });
 
+describe("invoice reopened by a refund", () => {
+  it.each([
+    ["stripe_test", "stripe", "test", "前往 Stripe 測試付款"],
+    ["mock", "mock", "mock", "開始模擬付款"],
+  ] as const)(
+    "offers a new %s checkout for the reopened balance",
+    async (mode, provider, providerMode, label) => {
+      const state = configuredStatus([
+        {
+          ...openInvoice,
+          summary: {
+            ...openInvoice.summary,
+            reversedCents: 3000,
+            outstandingCents: 3000,
+            availableToRecordCents: 3000,
+            status: "partially_refunded",
+          },
+        },
+      ]);
+      state.checkout = {
+        enabled: true,
+        mode,
+        sessions: [
+          {
+            id: "77777777-7777-4777-8777-777777777777",
+            invoiceId: openInvoice.id,
+            invoiceNumber: openInvoice.invoiceNumber,
+            amountCents: 8000,
+            status: "settled",
+            provider,
+            providerMode,
+            providerSessionId: null,
+            providerPaymentId: null,
+            createdBy: "Admin One",
+            createdAt: "2026-12-16T03:30:00.000Z",
+            expiresAt: "2026-12-16T04:00:00.000Z",
+            reversedCents: 3000,
+            providerExpiryState: null,
+            providerExpiryError: null,
+          },
+        ],
+        receipts: [],
+        exceptions: [],
+      };
+      renderPanel(state);
+      api.changeCommercialCheckout.mockResolvedValue({ ok: true, outcome: "checkout-started" });
+      fireEvent.click(await screen.findByRole("button", { name: label }));
+      await waitFor(() =>
+        expect(api.changeCommercialCheckout).toHaveBeenCalledWith({
+          data: {
+            action: "start",
+            invoiceId: openInvoice.id,
+            expectedCents: 3000,
+            idempotencyKey: expect.any(String),
+          },
+        }),
+      );
+    },
+  );
+});
+
 describe("won Stripe dispute", () => {
   it("shows the win for review and never offers it to the mock simulator", async () => {
     const state = configuredStatus([openInvoice]);

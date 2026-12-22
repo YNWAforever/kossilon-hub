@@ -119,6 +119,8 @@ Supported financial events normalize to payment succeeded or failed, refund, cha
 
 A refund or a dispute subtracts its amount from what the invoice counts as received (migration 0100) and opens a review exception. `charge.dispute.closed` with status `won` adds that dispute's amount back (migration 0102) and opens an exception for a person to check, because the client may have paid again in the meantime. It works in either arrival order and never changes the checkout status or a refund. `lost`, `warning_closed` and other outcomes are acknowledged and change nothing. Until 0102 is applied a win is answered 503, so Stripe resends it.
 
+The balance a refund or dispute reopens can be collected with a new checkout (migration 0103). The settled session stays as history and both payments count. Before 0103 the start is refused by the database.
+
 Non-financial events such as `payment_intent.succeeded` are acknowledged and ignored to avoid double settlement with the canonical Checkout Session event.
 
 Stripe keeps a hosted Checkout open when a card attempt is declined. A valid `payment_intent.payment_failed` event for an open Checkout is therefore recorded as a failed receipt without closing the local session or opening an exception. The customer can retry the same Checkout, and a later `checkout.session.completed` can settle it. Only a terminal `checkout.session.async_payment_failed` (or a failed authoritative lookup) closes the local session as failed.
