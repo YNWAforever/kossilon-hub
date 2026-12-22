@@ -21,7 +21,12 @@ import type {
   DocumentUploadIntent,
   PrivateDocument,
 } from "./repository";
-import { assertDocumentServable, canApproveDocument, documentSafetyOf } from "./safety";
+import {
+  assertDocumentServable,
+  canApproveDocument,
+  canReturnDocument,
+  documentSafetyOf,
+} from "./safety";
 import { createDeterministicDocumentScanner } from "./scanner";
 import { DOCUMENT_CATEGORIES, type DocumentStorage, type IdentifiedDocumentScanner } from "./types";
 import {
@@ -975,7 +980,10 @@ export const reviewDocument = createServerFn({ method: "POST" })
       // An approval is what later releases a file to a client and into a filing
       // package, so it requires genuine scan evidence. A verdict from the
       // deterministic test scanner is not evidence, however long ago it landed.
-      if (!canApproveDocument(documentSafetyOf(document))) {
+      if (
+        !canApproveDocument(documentSafetyOf(document)) &&
+        !(data.decision === "rejected" && canReturnDocument(document))
+      ) {
         throw new Error(
           "Document safety is unverified, so it cannot be approved or rejected until a genuine scan completes.",
         );

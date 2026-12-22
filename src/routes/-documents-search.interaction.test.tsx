@@ -246,7 +246,8 @@ it("hides cached document review and recovery controls during a denied refresh a
   fireEvent.click(screen.getByRole("button", { name: "重新載入正式文件" }));
   await screen.findByText("staff-proof.pdf");
   expect(screen.queryByRole("button", { name: "核對" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "退回" })).toBeNull();
+  // An infected file can only be sent back to the client.
+  expect(screen.getByRole("button", { name: "退回" })).toBeTruthy();
   expectNoDocumentCommands();
   client.clear();
 });
@@ -681,5 +682,28 @@ it.each([
     fireEvent.click(screen.getByRole("button", { name: "確認退回" }));
   }
   await waitFor(() => expect(success).toHaveBeenCalledWith(message));
+  client.clear();
+});
+
+it.each([
+  ["infected", { uploadStatus: "rejected" }, /未能通過安全檢查/],
+  [
+    "unreadable",
+    { uploadStatus: "quarantined", scanVerdictSource: null, scanFailure: "unreadable" },
+    /檔案損壞、不完整或有密碼/,
+  ],
+])("offers only a return for an %s file", async (_name, state, message) => {
+  rpc.page.mockResolvedValue({ documents: [{ ...staffDocument, ...state }], nextCursor: null });
+  const client = await archive();
+  await screen.findByText("staff-proof.pdf");
+  expect(screen.getByText(message)).toBeTruthy();
+  expect(screen.queryByText("等待掃描")).toBeNull();
+  for (const name of ["核對", "開啟原件", "下載"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "退回" }));
+  fireEvent.click(screen.getByRole("button", { name: "確認退回" }));
+  await waitFor(() =>
+    expect(rpc.review.mock.calls[0][0].data).toMatchObject({ decision: "rejected" }),
+  );
   client.clear();
 });

@@ -355,6 +355,37 @@ describe("annual return evidence service", () => {
     ).rejects.toThrow("Document safety is unverified");
   });
 
+  // Otherwise the requirement stays "received" and the client is never asked again.
+  it.each([
+    ["infected", { uploadStatus: "rejected" as const }],
+    [
+      "unreadable",
+      {
+        uploadStatus: "quarantined" as const,
+        scanVerdictSource: null,
+        scanFailure: "unreadable" as const,
+      },
+    ],
+  ])("lets staff return an %s file but not approve it", async (_name, state) => {
+    const harness = createHarness({ ...baseDocument, category: "registry", ...state });
+    const input = {
+      expectedDocumentVersionId: baseDocument.currentVersionId!,
+      caseId,
+      documentId,
+      checklistItemId,
+      actorId,
+    };
+    await expect(
+      harness.service.reviewEvidence({ ...input, decision: "verified" }),
+    ).rejects.toThrow();
+    expect(harness.documents.reviewDocument).not.toHaveBeenCalled();
+    await harness.service.reviewEvidence({ ...input, decision: "rejected" });
+    expect(harness.documents.reviewDocument).toHaveBeenCalled();
+    expect(harness.annualReturns.updateChecklistItem).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "Rejected" }),
+    );
+  });
+
   /**
    * requirement_evidence_links had exactly one writer in the repository -- the
    * one-shot backfill inside migration 0026 -- so every instance created at

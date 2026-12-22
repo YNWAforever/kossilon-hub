@@ -1,3 +1,4 @@
+import { rejectionReasonText } from "../features/documents/rejection-reasons";
 import { checklistItemText } from "@/lib/checklist-item-label";
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
 import { pageTitle } from "@/lib/page-title";
@@ -1347,7 +1348,7 @@ function ScopedDocumentPanel({
                   {document.reviewStatus === "rejected" ? (
                     <p className="mt-1 whitespace-pre-wrap break-words text-sm text-status-orange-text">
                       {document.rejectionReason
-                        ? `退回原因：${document.rejectionReason}`
+                        ? `退回原因：${rejectionReasonText(document.rejectionReason)}`
                         : "退回原因未有記錄，請聯絡負責同事確認需補正的內容。"}
                     </p>
                   ) : null}

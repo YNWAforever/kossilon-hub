@@ -1,3 +1,4 @@
+import { rejectionReasonText } from "./rejection-reasons";
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -102,7 +103,7 @@ export function ClientDocumentList({ actorScope }: { actorScope: string }) {
                   {document.reviewStatus === "rejected" ? (
                     <p className="whitespace-pre-wrap break-words text-status-orange-text">
                       {document.rejectionReason
-                        ? `退回原因：${document.rejectionReason}`
+                        ? `退回原因：${rejectionReasonText(document.rejectionReason)}`
                         : "退回原因未有記錄，請聯絡您的公司秘書。"}
                     </p>
                   ) : null}

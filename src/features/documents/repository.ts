@@ -1,3 +1,4 @@
+import { isUnusableFile, scanFailureOf, type ScanFailure } from "./safety";
 import { EXTENSIONS_BY_CATEGORY } from "./types";
 import { assertClientCompanyAccess, assertStaffAccess } from "@/features/auth/authorization";
 import type { ClientCompanyMembership } from "@/features/auth/authorization";
@@ -125,6 +126,8 @@ export type PrivateDocument = {
    * find out, and the one that forgot would serve an unscanned file.
    */
   scanVerdictSource: ScanVerdictSource | null;
+  /** Set once the scan has given up for good; null while one may still run. */
+  scanFailure?: ScanFailure | null;
   reviewStatus: "pending" | "verified" | "rejected";
   uploadedBy: string | null;
   uploadedAt: string;
@@ -292,6 +295,7 @@ type DocumentRow = {
   intent_id?: string | null;
   verified_checksum_sha256?: string | null;
   version_token?: string;
+  scan_failure_code?: string | null;
 };
 
 type AccessSubjectRow = {
@@ -366,6 +370,7 @@ function mapDocument(row: DocumentRow): PrivateDocument {
     checksum: row.checksum_sha256,
     uploadStatus: row.upload_status,
     scanVerdictSource: row.scan_verdict_source,
+    scanFailure: scanFailureOf(row.scan_failure_code),
     reviewStatus:
       row.reviewed_document_version_id === row.current_version_id && row.current_version_id
         ? row.verification_status
@@ -410,6 +415,7 @@ function mapDocumentSummary(row: DocumentRow): DocumentSummary {
     checksum: row.checksum_sha256,
     uploadStatus: row.upload_status,
     scanVerdictSource: row.scan_verdict_source,
+    scanFailure: scanFailureOf(row.scan_failure_code),
     reviewStatus:
       row.reviewed_document_version_id === row.current_version_id && row.current_version_id
         ? row.verification_status
@@ -598,6 +604,11 @@ export function createDocumentRepository(
       select d.*, co.company_name, d.uploaded_at::text as cursor_uploaded_at, i.content_type, i.expected_size_bytes, i.checksum_sha256, i.status upload_status,
         i.scan_verdict_source,i.scan_document_version_id,v.id current_version_id,i.id intent_id,v.verified_checksum_sha256,i.checklist_item_id,
         review.rejection_reason,
+        case when i.status='quarantined' then (
+          select case when j.status='failed' and j.attempt_count>=j.max_attempts
+            then coalesce(j.last_error_code,'unknown') end
+          from document_scan_jobs j where j.intent_id=i.id order by j.created_at desc,j.id desc limit 1
+        ) end scan_failure_code,
         md5(jsonb_build_object('document',to_jsonb(d),'version',to_jsonb(v),'intent',to_jsonb(i))::text) version_token
       from page d join companies co on co.id=d.company_id
       left join lateral (
@@ -1201,7 +1212,17 @@ export function createDocumentRepository(
           row.case_id !== initial.case_id
         )
           throw new DocumentVersionConflictError();
-        if (availabilityOf(row) !== "available")
+        if (
+          availabilityOf(row) !== "available" &&
+          !(
+            input.decision === "rejected" &&
+            isUnusableFile({
+              uploadStatus: row.upload_status,
+              scanVerdictSource: row.scan_verdict_source,
+              scanFailure: scanFailureOf(row.scan_failure_code),
+            })
+          )
+        )
           throw new Error("Only current genuinely scanned documents may be reviewed.");
         const [scope] = await tx<
           AccessSubjectRow[]

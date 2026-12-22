@@ -4,7 +4,11 @@ import {
   type DocumentRepository,
   type PrivateDocument,
 } from "@/features/documents/repository";
-import { canApproveDocument, documentSafetyOf } from "@/features/documents/safety";
+import {
+  canApproveDocument,
+  canReturnDocument,
+  documentSafetyOf,
+} from "@/features/documents/safety";
 import { DocumentVersionConflictError } from "@/features/documents/version-conflict";
 import { getSqlClient, type SqlClient } from "@/server/db/client";
 import { createAnnualReturnRepository, type AnnualReturnRepository } from "./repository";
@@ -58,6 +62,7 @@ function requireDocumentForCase(
   document: PrivateDocument | null,
   caseItem: AnnualReturnCase | null,
   caseId: string,
+  returning = false,
 ): { document: PrivateDocument; caseItem: AnnualReturnCase } {
   if (!document) {
     throw new Error("Document not found.");
@@ -68,7 +73,7 @@ function requireDocumentForCase(
   if (document.caseId !== caseId || document.companyId !== caseItem.companyId) {
     throw new Error("Document does not belong to this annual return case.");
   }
-  if (document.uploadStatus !== "available") {
+  if (document.uploadStatus !== "available" && !(returning && canReturnDocument(document))) {
     throw new Error("Only available documents may be reviewed.");
   }
 
@@ -121,7 +126,8 @@ export function createAnnualReturnEvidenceService(
             annualReturns.getCase(input.caseId),
           ]);
 
-          const validated = requireDocumentForCase(document, caseItem, input.caseId);
+          const returning = input.decision === "rejected";
+          const validated = requireDocumentForCase(document, caseItem, input.caseId, returning);
           if (
             !input.expectedDocumentVersionId ||
             validated.document.currentVersionId !== input.expectedDocumentVersionId
@@ -146,7 +152,10 @@ export function createAnnualReturnEvidenceService(
            * Checked before `assertCanMutateCase` and before any write, so a
            * refusal changes nothing.
            */
-          if (!canApproveDocument(documentSafetyOf(validated.document))) {
+          if (
+            !canApproveDocument(documentSafetyOf(validated.document)) &&
+            !(returning && canReturnDocument(validated.document))
+          ) {
             throw new Error(
               "Document safety is unverified, so it cannot be approved or rejected until a genuine scan completes.",
             );

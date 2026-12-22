@@ -28,7 +28,13 @@ import { reviewAnnualReturnEvidenceAction } from "../features/annual-return/evid
 import { annualReturnQueryKeys } from "../features/annual-return/query-keys";
 import { CHECKLIST_EVIDENCE_FILE_TYPES } from "../features/annual-return/evidence-file-types";
 import { getAnnualReturnCase, listAnnualReturnCases } from "../features/annual-return/server-fns";
-import { documentSafetyOf, type DocumentSafety } from "../features/documents/safety";
+import {
+  canReturnDocument,
+  documentSafetyOf,
+  isUnusableFile,
+  type DocumentSafety,
+  type ScanFailure,
+} from "../features/documents/safety";
 import {
   DOCUMENT_REJECTION_REASONS,
   composeRejectionReason,
@@ -860,7 +866,7 @@ function ProductionDocumentsSection({
             isUuid(document.caseId ?? undefined) &&
             (!isChecklistEvidence ||
               (caseItem?.id === document.caseId && isUuid(checklistItemId))) &&
-            safety === "verified";
+            canReturnDocument(document);
           const pending = pendingDocumentIds.includes(document.id);
 
           return (
@@ -897,13 +903,17 @@ function ProductionDocumentsSection({
                 ) : (
                   <p className="text-xs text-muted-foreground">未關聯案件</p>
                 )}
-                {document.objectAvailability === "not_checked" && safety !== "verified" ? (
+                {document.objectAvailability === "not_checked" && safety === "unknown" ? (
                   <p className="mt-1 text-xs text-muted-foreground">
                     儲存物件尚未核對；可用受控預覽核對缺口。
                   </p>
                 ) : null}
               </div>
-              <SafetyBadge safety={documentSafetyOf(document)} status={document.uploadStatus} />
+              <SafetyBadge
+                safety={safety}
+                status={document.uploadStatus}
+                scanFailure={document.scanFailure ?? null}
+              />
               <div>
                 <span>{labelValue(document.reviewStatus)}</span>
                 {isChecklistEvidence && document.reviewStatus === "pending" ? (
@@ -993,14 +1003,27 @@ function Field({
  * scanner. Those are different facts and a reviewer has to be able to tell them
  * apart before deciding anything.
  */
-function SafetyBadge({ safety, status }: { safety: DocumentSafety; status: string | null }) {
+function SafetyBadge({
+  safety,
+  status,
+  scanFailure,
+}: {
+  safety: DocumentSafety;
+  status: string | null;
+  scanFailure: ScanFailure | null;
+}) {
   const presentation: Record<DocumentSafety, { label: string; className: string }> = {
     verified: { label: "已掃描安全", className: "bg-status-green-soft text-status-green-text" },
     pending: { label: "等待掃描", className: "bg-status-yellow-soft text-status-yellow-text" },
     unknown: { label: "安全未經核實", className: "bg-status-orange-soft text-status-orange-text" },
     unsafe: { label: "掃描拒絕", className: "bg-status-red-soft text-status-red-text" },
   };
-  const { label, className } = presentation[safety];
+  const { label, className } = scanFailure
+    ? {
+        label: scanFailure === "unreadable" ? "檔案無法檢查" : "未能完成掃描",
+        className: "bg-status-red-soft text-status-red-text",
+      }
+    : presentation[safety];
   return (
     <span className="min-w-0">
       <span className={`inline-block rounded-md px-2 py-1 text-xs font-medium ${className}`}>
@@ -1088,17 +1111,14 @@ function ReviewActions({
     );
   }
 
-  if (safety === "unsafe") {
+  const unusable = isUnusableFile(record);
+  if (safety === "pending" && !unusable) {
     return (
-      <p className="text-sm text-status-red-text md:text-right">
-        掃描拒絕，不能開啟。請要求客戶重新提供。
+      <p className="text-sm text-muted-foreground md:text-right">
+        {record.scanFailure
+          ? "掃描服務多次未能完成檢查，檔案本身未必有問題。請聯絡管理員處理。"
+          : "等待掃描完成後才可預覽及覆核。"}
       </p>
-    );
-  }
-
-  if (safety === "pending") {
-    return (
-      <p className="text-sm text-muted-foreground md:text-right">等待掃描完成後才可預覽及覆核。</p>
     );
   }
 
@@ -1118,39 +1138,53 @@ function ReviewActions({
 
   return (
     <div className="flex flex-col gap-2 md:items-end">
+      {unusable ? (
+        <p className="text-sm text-status-red-text md:text-right">
+          {safety === "unsafe"
+            ? "未能通過安全檢查，不能開啟。"
+            : "檔案損壞、不完整或有密碼，不能開啟。"}
+          {record.reviewStatus === "pending" ? "請退回，讓客戶重新提供。" : null}
+        </p>
+      ) : null}
       <div className="flex flex-wrap justify-start gap-2 md:justify-end">
-        <Button
-          onClick={() =>
-            onPreview(record.id, record.fileName, record.currentVersionId ?? undefined)
-          }
-          type="button"
-        >
-          <Eye /> 開啟原件
-        </Button>
-        <Button
-          onClick={() => onDownload(record.id, record.currentVersionId ?? undefined)}
-          type="button"
-        >
-          <Download /> 下載
-        </Button>
-        {record.reviewStatus === "pending" ? (
+        {unusable ? null : (
           <>
             <Button
-              variant="primary"
-              disabled={!canReview || !record.currentVersionId || pending}
               onClick={() =>
-                onReview({
-                  caseId: record.caseId!,
-                  documentId: record.id,
-                  expectedDocumentVersionId: record.currentVersionId!,
-                  checklistItemId: isChecklistEvidence ? checklistItemId : undefined,
-                  decision: "verified",
-                })
+                onPreview(record.id, record.fileName, record.currentVersionId ?? undefined)
               }
               type="button"
             >
-              {pending ? "覆核中…" : "核對"}
+              <Eye /> 開啟原件
             </Button>
+            <Button
+              onClick={() => onDownload(record.id, record.currentVersionId ?? undefined)}
+              type="button"
+            >
+              <Download /> 下載
+            </Button>
+          </>
+        )}
+        {record.reviewStatus === "pending" ? (
+          <>
+            {unusable ? null : (
+              <Button
+                variant="primary"
+                disabled={!canReview || !record.currentVersionId || pending}
+                onClick={() =>
+                  onReview({
+                    caseId: record.caseId!,
+                    documentId: record.id,
+                    expectedDocumentVersionId: record.currentVersionId!,
+                    checklistItemId: isChecklistEvidence ? checklistItemId : undefined,
+                    decision: "verified",
+                  })
+                }
+                type="button"
+              >
+                {pending ? "覆核中…" : "核對"}
+              </Button>
+            )}
             <Button
               disabled={!canReview || !record.currentVersionId || pending}
               onClick={() => setRejecting((current) => !current)}
@@ -1215,10 +1249,12 @@ function ReviewActions({
           </Button>
         </div>
       ) : null}
-      <DocumentRecoveryPanel
-        documentId={record.id}
-        onRecovered={() => void queryClient.invalidateQueries({ queryKey: ["documents"] })}
-      />
+      {unusable ? null : (
+        <DocumentRecoveryPanel
+          documentId={record.id}
+          onRecovered={() => void queryClient.invalidateQueries({ queryKey: ["documents"] })}
+        />
+      )}
     </div>
   );
 }

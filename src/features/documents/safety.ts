@@ -73,3 +73,42 @@ export function assertDocumentServable(actor: AuthenticatedActor, safety: Docume
 export function canApproveDocument(safety: DocumentSafety): boolean {
   return safety === "verified";
 }
+
+/**
+ * Why a scan gave up for good. "unreadable" is about the file (truncated,
+ * password-protected, not what it claims to be) and only a new file fixes it;
+ * "unavailable" is about the scanning service, so the file may be fine.
+ */
+export type ScanFailure = "unreadable" | "unavailable";
+
+const UNREADABLE_CODES = new Set([
+  "pdf-incomplete",
+  "pdf-unreadable",
+  "stored-content-type-mismatch",
+  "stored-object-empty",
+]);
+
+export function scanFailureOf(errorCode: string | null | undefined): ScanFailure | null {
+  if (!errorCode) return null;
+  return UNREADABLE_CODES.has(errorCode) ? "unreadable" : "unavailable";
+}
+
+type ReturnableFile = Parameters<typeof documentSafetyOf>[0] & {
+  scanFailure?: ScanFailure | null;
+};
+
+/** Infected or unreadable: no later scan can make this file usable. */
+export function isUnusableFile(input: ReturnableFile): boolean {
+  return documentSafetyOf(input) === "unsafe" || input.scanFailure === "unreadable";
+}
+
+/**
+ * Whether staff may send this file back to the client.
+ *
+ * Wider than approval: an unusable file can never be approved, but until it is
+ * returned its requirement stays "received" and nobody asks for another one.
+ * A file still waiting for a scan is neither.
+ */
+export function canReturnDocument(input: ReturnableFile): boolean {
+  return canApproveDocument(documentSafetyOf(input)) || isUnusableFile(input);
+}

@@ -133,11 +133,12 @@ async function chooseFile() {
 }
 it("shows the actionable returned reason to the client, including after fresh-cache reopen", async () => {
   await view();
-  await screen.findByText(reason, { exact: false });
+  await screen.findByText(reason.replace("missing-signature: ", ""), { exact: false });
+  expect(document.body.textContent).not.toContain("missing-signature");
   cleanup();
   clients.splice(0).forEach((client) => client.clear());
   await view();
-  await screen.findByText(reason, { exact: false });
+  await screen.findByText(reason.replace("missing-signature: ", ""), { exact: false });
 });
 it("does not reuse an old reason for a pending replacement", async () => {
   saved = [{ ...original, reviewStatus: "pending", rejectionReason: "Old private instruction" }];
