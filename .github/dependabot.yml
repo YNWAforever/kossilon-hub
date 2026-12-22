@@ -43,6 +43,9 @@ updates:
       # Newer minors reformat existing files, so upgrade in a formatting-only PR.
       - dependency-name: "prettier"
         update-types: ["version-update:semver-minor"]
+      # typescript-eslint 8 supports TypeScript below 6.1 only.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
       # Types must not run ahead of the Node versions CI tests (22 and 24).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]

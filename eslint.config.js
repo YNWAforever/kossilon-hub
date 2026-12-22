@@ -21,6 +21,13 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      // New in eslint-plugin-react-hooks 7, for React Compiler, which this app does
+      // not use. Existing code has 58 findings, including in sign-in. Turn these on
+      // one at a time, each with its own fixes and tests.
+      "react-hooks/immutability": "off",
+      "react-hooks/preserve-manual-memoization": "off",
+      "react-hooks/refs": "off",
+      "react-hooks/set-state-in-effect": "off",
       "no-restricted-imports": [
         "error",
         {
