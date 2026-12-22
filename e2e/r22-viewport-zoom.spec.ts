@@ -150,7 +150,7 @@ test("LOCAL R22 fixed viewport: keyboard demo boundary, case, reload, return and
       await page.goto(`${origin}/login?redirect=%2F`);
       await activate(page, page.getByRole("button", { name: new RegExp(persona.name) }));
       await expect(
-        page.getByRole("heading", { level: 1, name: "今日工作", exact: true }),
+        page.getByRole("heading", { level: 1, name: "主頁", exact: true }),
       ).toBeVisible();
       await checkpoint(`${persona.role}-overview`);
       const nav = await openNavigation(page);
@@ -240,7 +240,7 @@ test("LOCAL R22 fixed viewport: keyboard demo boundary, case, reload, return and
         main.getByRole("button", { name: "遞交交件套件", exact: true }),
         main.getByRole("button", { name: "接納回條", exact: true }),
         main.getByRole("textbox", { name: "新增備註", exact: true }),
-        main.getByRole("link", { name: "返回", exact: true }),
+        main.getByRole("link", { name: "返回周年申報", exact: true }),
       ])
         await assertReadable(target);
       await checkpoint(`${persona.role}-case`);
@@ -251,7 +251,7 @@ test("LOCAL R22 fixed viewport: keyboard demo boundary, case, reload, return and
       await page.reload();
       expect(await assertReadonlyDelta(page)).toEqual(before);
       await checkpoint(`${persona.role}-reload`);
-      const back = main.getByRole("link", { name: "返回", exact: true });
+      const back = main.getByRole("link", { name: "返回周年申報", exact: true });
       await expect(back).toHaveAttribute("href", "/annual-returns");
       await activate(page, back);
       await expect(page).toHaveURL(/\/annual-returns$/);

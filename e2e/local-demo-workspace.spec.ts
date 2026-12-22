@@ -35,7 +35,7 @@ async function openDemoAsAdmin(page: Page) {
   await page.goto("/login");
   await page.getByRole("button", { name: /Amy Chan/ }).click();
   await expect(page).toHaveURL(/\/today(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "今日工作", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "主頁", exact: true })).toBeVisible();
 }
 
 async function navigateTo(page: Page, name: string, url: RegExp): Promise<Locator> {
@@ -82,9 +82,7 @@ test("Phase J1 simplifies the action home, company workspace and primary navigat
     await expect(page.getByRole("dialog", { name: "導覽", exact: true })).not.toBeVisible();
   }
 
-  await expect(
-    page.getByRole("heading", { level: 1, name: "今日工作", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "主頁", exact: true })).toBeVisible();
   await expect(page.getByText(/所有提醒保持暫停/)).toBeVisible();
   expect(await page.getByRole("tab").allTextContents()).toEqual([
     "今天需要你",
@@ -167,7 +165,7 @@ test("Phase J2 keeps guided case workspaces read-only with accessible focused ta
   await expect(nextStep).toContainText("確認付款");
   await expect(nextStep).toContainText("準備及批准套件");
   await expect(nextStep).toContainText("接納回條");
-  const annualBack = main.getByRole("link", { name: "返回", exact: true });
+  const annualBack = main.getByRole("link", { name: "返回客戶", exact: true });
   await expect(annualBack).toHaveAttribute("href", /^\/clients\/c-crestview\?returnTo=/);
   await expect(annualBack).toHaveAttribute("href", "/clients/c-crestview?returnTo=%2Ftoday");
 
@@ -190,7 +188,7 @@ test("Phase J2 keeps guided case workspaces read-only with accessible focused ta
 
   await annualBack.click();
   await expect(page).toHaveURL(/\/clients\/c-crestview(?:\?|$)/);
-  await expect(page.getByRole("link", { name: "返回今日工作", exact: true })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "返回主頁", exact: true })).toHaveAttribute(
     "href",
     "/today",
   );
@@ -203,7 +201,7 @@ test("Phase J2 keeps guided case workspaces read-only with accessible focused ta
   await expect(page.getByRole("heading", { level: 1, name: "公司變更申請" })).toBeVisible();
   const changeNext = page.getByRole("region", { name: "下一步", exact: true });
   await expect(changeNext).toContainText("核對所需文件");
-  const changeBack = page.getByRole("main").getByRole("link", { name: "返回", exact: true });
+  const changeBack = page.getByRole("main").getByRole("link", { name: "返回工作", exact: true });
   const changeBackUrl = new URL((await changeBack.getAttribute("href"))!, ORIGIN);
   expect(changeBackUrl.pathname).toBe("/work-queue");
   expect(changeBackUrl.searchParams.get("view")).toBe("team");
@@ -242,7 +240,7 @@ test("Phase J2 keeps guided case workspaces read-only with accessible focused ta
     "推進至「已遞交公司註冊處」",
   );
   await expect(
-    page.getByRole("main").getByRole("link", { name: "返回", exact: true }),
+    page.getByRole("main").getByRole("link", { name: "返回公司註冊", exact: true }),
   ).toHaveAttribute("href", "/incorporation");
   const incorporationWorkTab = page.getByRole("tab", { name: "現在要做", exact: true });
   await incorporationWorkTab.focus();
@@ -251,7 +249,7 @@ test("Phase J2 keeps guided case workspaces read-only with accessible focused ta
     "aria-selected",
     "true",
   );
-  await expect(page.getByText("HKD 10,000", { exact: true })).toBeVisible();
+  await expect(page.getByText("HK$10,000", { exact: true })).toBeVisible();
   await page.keyboard.press("ArrowLeft");
   await expect(incorporationWorkTab).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: /推進至/ })).toHaveCount(0);
@@ -313,7 +311,7 @@ test("Phase J3 provides unified quick search with keyboard access, context resum
   );
 
   // Active-descendant keyboard movement stays on the listbox options.
-  await input.press("ArrowDown");
+  // The first result is highlighted without an arrow key.
   await expect(input).toHaveAttribute("aria-activedescendant", "quick-search-option-0");
   await input.press("ArrowDown");
   await expect(input).toHaveAttribute("aria-activedescendant", "quick-search-option-1");
@@ -343,7 +341,7 @@ test("Phase J3 provides unified quick search with keyboard access, context resum
   await companySearchInput.fill("Crestview");
   await quickSearch.locator('[role="option"][data-kind="annual-return"]').click();
   await expect(page).toHaveURL(/\/annual-returns\/ar-crestview\?returnTo=/);
-  await page.getByRole("link", { name: "返回", exact: true }).click();
+  await page.getByRole("link", { name: "返回客戶", exact: true }).click();
   await expect(page).toHaveURL(/\/clients\/c-crestview\?returnTo=%2Ftoday/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Crestview Logistics Limited", exact: true }),
@@ -373,7 +371,7 @@ test("Phase J3 provides unified quick search with keyboard access, context resum
   await expect(
     page.getByRole("heading", { level: 1, name: "Crestview Logistics Limited", exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "返回", exact: true }).click();
+  await page.getByRole("link", { name: "返回客戶", exact: true }).click();
   await expect(page).toHaveURL(/\/clients\/c-crestview\?returnTo=%2Ftoday/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Crestview Logistics Limited", exact: true }),
@@ -407,7 +405,7 @@ test("Phase J4 guides work queue triage, filters, workload and case return conte
   await openDemoAsAdmin(page);
   await navigateTo(page, "工作", /\/work-queue(?:\?|$)/);
 
-  await expect(page.getByRole("heading", { name: "工作隊列", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "工作", exact: true })).toBeVisible();
   const triage = page.getByRole("region", { name: "團隊分流", exact: true });
   await expect(triage).toBeVisible();
   await expect(triage.getByRole("button", { name: /未分配/ })).toHaveAttribute(
@@ -454,7 +452,7 @@ test("Phase J4 guides work queue triage, filters, workload and case return conte
 
   await page.getByRole("link", { name: "追收更新重要控制人登記冊", exact: true }).click();
   await expect(page).toHaveURL(/\/annual-returns\/ar-delta\?returnTo=/);
-  const back = page.getByRole("main").getByRole("link", { name: "返回", exact: true });
+  const back = page.getByRole("main").getByRole("link", { name: "返回工作", exact: true });
   const backHref = await back.getAttribute("href");
   expect(backHref).toBeTruthy();
   const returnUrl = new URL(backHref!, ORIGIN);
@@ -510,7 +508,7 @@ test("Admin reviews the local demo filters and cross-module links without produc
   await expect(page.getByText("CR DEMO-CR-1004 · BR DEMO-BR-1004")).toBeVisible();
 
   await navigateTo(page, "工作", /\/work-queue(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "工作隊列", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "工作", exact: true })).toBeVisible();
   await expect(page.getByText(/以下是示範工作隊列/)).toBeVisible();
   await page.getByRole("link", { name: "內部覆核周年申報", exact: true }).click();
   await expect(page).toHaveURL(/\/annual-returns\/ar-crestview(?:\?|$)/);
@@ -534,7 +532,7 @@ test("Admin reviews the local demo filters and cross-module links without produc
   await expect(page.getByRole("heading", { name: "公司變更申請", exact: true })).toBeVisible();
   await expect(page.getByText("Aurora Trading Limited").first()).toBeVisible();
   await expect(page.getByText("股份轉讓").first()).toBeVisible();
-  await expect(page.getByText("HKD 4,500")).toBeVisible();
+  await expect(page.getByText("HK$4,500")).toBeVisible();
   await expect(page.getByText("1,000 股")).toBeVisible();
   await expect(page.getByText(/轉讓文書/)).toBeVisible();
   await expect(page.getByRole("button", { name: "完成", exact: true })).toHaveCount(0);

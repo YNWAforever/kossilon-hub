@@ -53,7 +53,7 @@ test("LOCAL R22: keyboard demo boundaries, seeded annual-return reload/return an
       await page.goto("/login?redirect=%2F", { waitUntil: "networkidle" });
       await activate(page, page.getByRole("button", { name: new RegExp(persona.name) }));
       await expect(
-        page.getByRole("heading", { level: 1, name: "今日工作", exact: true }),
+        page.getByRole("heading", { level: 1, name: "主頁", exact: true }),
       ).toBeVisible();
       const nav = await openNavigation(page);
       const account = page.getByRole("button", { name: "登出", exact: true }).locator("..");
@@ -149,7 +149,7 @@ test("LOCAL R22: keyboard demo boundaries, seeded annual-return reload/return an
         path: info.outputPath(`${persona.role}-reload-640.png`),
         fullPage: true,
       });
-      const back = page.getByRole("main").getByRole("link", { name: "返回", exact: true });
+      const back = page.getByRole("main").getByRole("link", { name: "返回周年申報", exact: true });
       await expect(back).toHaveAttribute("href", "/annual-returns");
       await activate(page, back);
       await expect(page).toHaveURL(/\/annual-returns$/);
@@ -169,7 +169,7 @@ test("LOCAL R22: keyboard demo boundaries, seeded annual-return reload/return an
         await activate(page, nav.getByRole("link", { name: "管理", exact: true }));
         await expect(page).toHaveURL(/\/admin$/);
         await expect(
-          page.getByRole("heading", { level: 1, name: "用戶管理", exact: true }),
+          page.getByRole("heading", { level: 1, name: "管理", exact: true }),
         ).toBeVisible();
         const amy = page.getByRole("row").filter({ hasText: "Amy Chan" });
         await expect(amy.getByRole("combobox", { name: "Amy Chan 的角色" })).toHaveValue("Admin");

@@ -9,7 +9,7 @@ test("Admin daily entry, all links, keyboard drawer, readable settings and touch
   await page.goto("/login");
   await page.getByRole("button", { name: /Amy Chan/ }).click();
   await expect(page).toHaveURL(/\/today(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "今日工作", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "主頁", exact: true })).toBeVisible();
   const mobile = info.project.name === "mobile390",
     trigger = page.getByRole("button", { name: "開啟導覽選單" });
   if (mobile) {

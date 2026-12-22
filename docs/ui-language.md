@@ -52,8 +52,6 @@ sidebar is 客戶 → 文件 · 客戶入口.
 - **Back links say where they go** (返回主頁, 返回客戶, 返回工作, 返回文件…), derived from
   the `returnTo` path, not a fixed 「返回工作列表」.
 
-- Dates use `formatDate` / `formatDueDate` from `src/lib/format-date.ts`.
-
 ## Glossary
 
 | English                          | 繁中                       |
