@@ -100,7 +100,7 @@ export type SlashDate = { iso: string; note?: string; ambiguous: boolean };
  * for the payment's status.
  */
 export function parseSlashDateText(value: string): SlashDate | null {
-  const match = /^\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{2,4})\s*(.*)$/.exec(value);
+  const match = /^\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d+)\s*(.*)$/.exec(value);
   if (!match) return null;
 
   const day = Number(match[1]);
@@ -110,7 +110,7 @@ export function parseSlashDateText(value: string): SlashDate | null {
 
   // A two-digit year is a guess whichever way it is resolved, so it is refused
   // rather than windowed into a century.
-  if (match[3].length < 4) return null;
+  if (match[3].length !== 4) return null;
   if (!isRealCalendarDate(year, month, day)) return null;
 
   const iso = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(

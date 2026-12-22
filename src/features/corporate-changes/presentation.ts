@@ -1,11 +1,13 @@
 import type { CaseGuidanceKind, CaseWorkspaceStep } from "@/features/workspace/case-workspace";
 import { CORPORATE_CHANGE_STATUS_LABELS } from "./labels";
+import { isIssuedAfterFiling } from "./workflow";
 import type {
   CorporateChangeChecklistItem,
   CorporateChangeRequest,
   CorporateChangeRequestDetail,
   CorporateChangeStatus,
 } from "./types";
+import { formatHKD } from "@/lib/format-money";
 
 const OFFICER_ACTION_LABELS = {
   appoint: "委任",
@@ -48,16 +50,17 @@ export function corporateChangeSpecificDetails(
   if (request.changeType === "name_change") {
     add("現有名稱", request.currentNameEn ?? request.currentNameZh);
     add("新名稱", request.newNameEn ?? request.newNameZh);
+    if (request.newNameEn) add("新中文名稱", request.newNameZh);
   }
   if (request.changeType === "share_transfer") {
     if (request.sharesTransferred !== null) {
       add("轉讓股份", `${request.sharesTransferred.toLocaleString("en-US")} 股`);
     }
     if (request.consideration !== null) {
-      add("代價", `HKD ${request.consideration.toLocaleString("en-US")}`);
+      add("代價", formatHKD(request.consideration));
     }
     if (request.stampDutyAmount !== null) {
-      add("印花稅", `HKD ${request.stampDutyAmount.toLocaleString("en-US")}`);
+      add("印花稅", formatHKD(request.stampDutyAmount));
     }
     add("承讓人", request.transfereeNewShareholderName ?? request.transfereeShareholdingId);
   }
@@ -95,10 +98,12 @@ export function buildCorporateChangeGuidance(
   request: Pick<CorporateChangeRequestDetail, "status" | "checklistItems">,
 ): CorporateChangeGuidance {
   const requiredItems = request.checklistItems.filter((item) => item.required);
-  const pendingRequired = requiredItems.filter((item) => item.status !== "Verified");
-  const docsReady = requiredItems.length > 0 && pendingRequired.length === 0;
   const nextStatus = nextCorporateChangeStatus(request.status);
   const filed = request.status === "Filed with Registrar";
+  const pendingRequired = requiredItems.filter(
+    (item) => item.status !== "Verified" && (filed || !isIssuedAfterFiling(item.itemLabel)),
+  );
+  const docsReady = requiredItems.length > 0 && pendingRequired.length === 0;
   const completed = request.status === "Completed";
   const cancelled = request.status === "Cancelled";
   const canComplete = filed && docsReady;
@@ -107,7 +112,7 @@ export function buildCorporateChangeGuidance(
     { label: "開立申請", state: "done" },
     {
       label: "核對所需文件",
-      state: docsReady || completed ? "done" : cancelled ? "upcoming" : "current",
+      state: docsReady || filed || completed ? "done" : cancelled ? "upcoming" : "current",
     },
     {
       label: "遞交公司註冊處",
@@ -116,7 +121,7 @@ export function buildCorporateChangeGuidance(
     },
     {
       label: "完成申請",
-      state: completed ? "done" : canComplete ? "current" : "upcoming",
+      state: completed ? "done" : filed ? "current" : "upcoming",
     },
   ];
 
@@ -172,7 +177,9 @@ export function buildCorporateChangeGuidance(
     return {
       kind: "checklist",
       title: "核對所需文件",
-      description: `尚有 ${pendingRequired.length} 項所需文件尚未核對。`,
+      description: filed
+        ? `已遞交。尚有 ${pendingRequired.length} 項所需文件尚未核對，核對後便可完成申請。`
+        : `尚有 ${pendingRequired.length} 項所需文件尚未核對。`,
       steps,
       nextStatus,
       pendingRequired,
@@ -196,7 +203,7 @@ export function buildCorporateChangeGuidance(
     return {
       kind: "advance",
       title: `推進至「${CORPORATE_CHANGE_STATUS_LABELS[nextStatus]}」`,
-      description: "文件清單已核對，可更新申請狀態至下一階段。",
+      description: "遞交前所需文件已核對，可更新申請狀態至下一階段。",
       steps,
       nextStatus,
       pendingRequired,

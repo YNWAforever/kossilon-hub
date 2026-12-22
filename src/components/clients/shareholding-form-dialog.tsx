@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import {
@@ -10,6 +11,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { recordClientShareholding } from "@/features/clients/server-fns";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 
 type Props = {
   open: boolean;
@@ -21,28 +24,8 @@ type Props = {
 const SHARES_ERROR = "請輸入大於零的整數股數。";
 const labelClass = "text-[10px] uppercase tracking-wider text-muted-foreground";
 
-const HONG_KONG_TIME_ZONE = "Asia/Hong_Kong";
-
-function datePart(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
-  const part = parts.find((candidate) => candidate.type === type);
-
-  if (!part) {
-    throw new Error(`Unable to derive ${type} from Hong Kong business date.`);
-  }
-
-  return part.value;
-}
-
-function today(): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: HONG_KONG_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-
-  return `${datePart(parts, "year")}-${datePart(parts, "month")}-${datePart(parts, "day")}`;
-}
+/** The Hong Kong business date, as the default for a new record. */
+const today = () => hongKongBusinessDate();
 
 export function ShareholdingFormDialog({ open, onOpenChange, companyId, onSaved }: Props) {
   const [shareholderName, setShareholderName] = useState("");
@@ -92,10 +75,11 @@ export function ShareholdingFormDialog({ open, onOpenChange, companyId, onSaved 
         },
       });
 
+      toast.success("已記錄股權。");
       onSaved();
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "未能記錄股權。");
+      setError(userErrorMessage(caught, "未能記錄股權。"));
     } finally {
       setSaving(false);
     }

@@ -188,7 +188,8 @@ describe("explicit scope and durable bulk toolbar", () => {
     expect(api.get).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/操作：追件草稿/)).toBeTruthy();
     expect(screen.getByText(/範圍：周年申報案件.*2筆/)).toBeTruthy();
-    expect(screen.getByText(/建立者：/).textContent).toContain(assignee);
+    // Only your own jobs can be opened, and a raw id tells nobody anything.
+    expect(screen.getByText(/建立者：你；/).textContent).not.toContain(assignee);
     expect(screen.getByText(/最後進度更新：/)).toBeTruthy();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);

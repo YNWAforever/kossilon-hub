@@ -4,6 +4,8 @@ import type { Mutator } from "./commercial-control-panel";
 import type { MockEvent } from "./mock-checkout";
 import type { CommercialInvoiceView, CommercialStatus } from "./repository";
 import { changeCommercialCheckout } from "./server-fns";
+import { formatDateTime } from "@/lib/format-date";
+import { formatHKD } from "@/lib/format-money";
 
 type Props = {
   checkout: NonNullable<CommercialStatus["checkout"]>;
@@ -61,18 +63,13 @@ const reasons: Record<Exception["reason"], string> = {
   chargeback_won: "拒付爭議勝訴，款項已恢復，請核對",
   conflict: "同一事件編號的內容不符",
 };
-const date = new Intl.DateTimeFormat("zh-HK", {
-  timeZone: "Asia/Hong_Kong",
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+const formatTime = (value: string) => formatDateTime(value);
 const amount = new Intl.NumberFormat("en-HK", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
-const formatTime = (value: string) => date.format(new Date(value));
 const formatMoney = (cents: number, currency = "HKD") =>
-  `${currency} ${amount.format(cents / 100)}`;
+  currency === "HKD" ? formatHKD(cents / 100) : `${currency} ${amount.format(cents / 100)}`;
 
 export function InvoiceCheckout({
   invoice,

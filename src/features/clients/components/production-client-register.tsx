@@ -98,7 +98,6 @@ export function ProductionClientRegister({
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="案件與客戶"
         title="客戶"
         actions={
           <Button disabled={!optionsQuery.data} onClick={() => setIsCreateOpen(true)}>

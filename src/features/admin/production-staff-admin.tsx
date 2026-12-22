@@ -1,7 +1,10 @@
+import { describeWorkItemTitle } from "@/features/work-items/title";
+import { formatDateTime } from "@/lib/format-date";
 import { LoadingRows } from "@/components/ui/skeleton";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
@@ -24,7 +27,14 @@ import {
 } from "./types";
 import { staffInvitationCapability } from "./auth-provider";
 import { StaffHandoverPanel } from "./staff-handover-panel";
-export function ProductionStaffAdmin({ actorScope }: { actorScope: string }) {
+export function ProductionStaffAdmin({
+  actorScope,
+  children,
+}: {
+  actorScope: string;
+  /** Further admin panels, kept inside this page's <main>. */
+  children?: ReactNode;
+}) {
   const [q, setQ] = useState(""),
     [role, setRole] = useState("all"),
     [team, setTeam] = useState("all"),
@@ -55,7 +65,7 @@ export function ProductionStaffAdmin({ actorScope }: { actorScope: string }) {
   ];
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="管理" title="用戶管理" subtitle="員工與團隊管理" />
+      <PageHeader title="管理" subtitle="用戶管理：員工與團隊" />
       <p>{staffInvitationCapability.message}</p>
       <p>只維護已核實綁定的既有身份。最後登入：沒有可靠紀錄時顯示未知。</p>
       <section aria-label="員工篩選" className="flex flex-wrap gap-3">
@@ -143,9 +153,15 @@ export function ProductionStaffAdmin({ actorScope }: { actorScope: string }) {
       {staff.isFetchNextPageError ? (
         <p role="alert">下一頁未能載入；保留已讀取資料，可重試。</p>
       ) : null}
+      {children}
     </main>
   );
 }
+const STAFF_EVENT_LABELS: Record<string, string> = {
+  linked: "已連結帳戶",
+  access_changed: "已更改帳戶",
+  disabled: "已停用帳戶",
+};
 function StaffRow({
   member,
   teams,
@@ -158,7 +174,8 @@ function StaffRow({
   const [open, setOpen] = useState(false),
     [role, setRole] = useState(member.role),
     [teamId, setTeamId] = useState(member.teamId ?? ""),
-    [active, setActive] = useState(member.active);
+    [active, setActive] = useState(member.active),
+    [annualReturnTasks, setAnnualReturnTasks] = useState(member.annualReturnTasks);
   const client = useQueryClient();
   const preview = useQuery({
     queryKey: ["staff-admin", actorScope, "handover", member.userId, member.expectedVersion],
@@ -184,16 +201,27 @@ function StaffRow({
           role,
           teamId: teamId || null,
           active,
+          annualReturnTasks,
         },
       }),
     retry: false,
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["staff-admin"] });
+      toast.success(`已更新 ${member.displayName} 的帳戶。`);
+      // This row's preview names the version just replaced; re-reading it is refused.
+      void client.invalidateQueries({
+        queryKey: ["staff-admin"],
+        predicate: ({ queryKey: key }) => !(key[2] === "handover" && key[3] === member.userId),
+      });
       void client.invalidateQueries({ queryKey: ["work-queue"] });
       void client.invalidateQueries({ queryKey: ["annual-return"] });
       void client.invalidateQueries({ queryKey: ["clients"] });
     },
   });
+  const unchanged =
+    role === member.role &&
+    teamId === (member.teamId ?? "") &&
+    active === member.active &&
+    annualReturnTasks === member.annualReturnTasks;
   const handoverNeeded = !active || teamId !== (member.teamId ?? "") || role === "Client";
   const blocked =
     handoverNeeded && (preview.data?.openCases ?? 0) + (preview.data?.openWorkItems ?? 0) > 0;
@@ -215,7 +243,6 @@ function StaffRow({
           <label>
             帳戶角色
             <Select
-              className="ml-2"
               aria-label={`${member.displayName} 的帳戶角色`}
               value={role}
               onChange={(e) => setRole(e.target.value as typeof role)}
@@ -230,7 +257,6 @@ function StaffRow({
           <label>
             所屬團隊
             <Select
-              className="ml-2"
               aria-label={`${member.displayName} 的所屬團隊`}
               value={teamId}
               onChange={(e) => setTeamId(e.target.value)}
@@ -244,7 +270,7 @@ function StaffRow({
               ))}
             </Select>
           </label>
-          <label className="block">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               aria-label={`${member.displayName} 的帳戶有效狀態`}
@@ -253,6 +279,18 @@ function StaffRow({
             />
             帳戶有效
           </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              aria-label={`${member.displayName} 可處理周年申報工作`}
+              checked={annualReturnTasks}
+              onChange={(e) => setAnnualReturnTasks(e.target.checked)}
+            />
+            可處理周年申報工作
+          </label>
+          <p className="text-sm text-muted-foreground">
+            工作隊列的周年申報工作只可分配或交接給已勾選此項、同一團隊的「同事」。
+          </p>
           {preview.isPending ? (
             <p>核對未交工作…</p>
           ) : preview.isError ? (
@@ -265,26 +303,38 @@ function StaffRow({
               {preview.data.cases.map((c) => (
                 <p key={c.id}>
                   {c.caseType === "incorporation" ? (
-                    <Link to="/incorporation/$id" params={{ id: c.id }}>
+                    <Link
+                      className="underline underline-offset-2"
+                      to="/incorporation/$id"
+                      params={{ id: c.id }}
+                    >
                       公司註冊 · {c.companyName} ·{" "}
                       {(INCORPORATION_STATUS_LABELS as Record<string, string>)[c.status] ??
                         c.status}
                     </Link>
                   ) : c.caseType === "corporate_change" ? (
-                    <Link to="/corporate-changes/$id" params={{ id: c.id }}>
+                    <Link
+                      className="underline underline-offset-2"
+                      to="/corporate-changes/$id"
+                      params={{ id: c.id }}
+                    >
                       公司變更 · {c.companyName} ·{" "}
                       {(CORPORATE_CHANGE_STATUS_LABELS as Record<string, string>)[c.status] ??
                         c.status}
                     </Link>
                   ) : (
-                    <Link to="/annual-returns/$id" params={{ id: c.id }}>
+                    <Link
+                      className="underline underline-offset-2"
+                      to="/annual-returns/$id"
+                      params={{ id: c.id }}
+                    >
                       {c.companyName} · {annualReturnStatusLabel(c.status)}
                     </Link>
                   )}
                 </p>
               ))}
               {preview.data.workItems.map((w) => (
-                <p key={w.id}>{w.title}</p>
+                <p key={w.id}>{describeWorkItemTitle(w.title)}</p>
               ))}
               {preview.data.truncated ? (
                 <p>
@@ -292,6 +342,7 @@ function StaffRow({
                 </p>
               ) : null}
               <Link
+                className="underline underline-offset-2"
                 to="/work-queue"
                 search={{
                   view: "team",
@@ -312,6 +363,7 @@ function StaffRow({
             variant="primary"
             disabled={
               mutation.isPending ||
+              unchanged ||
               member.stateMismatch ||
               !preview.data ||
               preview.isError ||
@@ -336,9 +388,8 @@ function StaffRow({
                   ? `責任交接 · 操作 ${event.id}`
                   : event.command === "staff_handover_cancelled"
                     ? `取消交接 · 操作 ${event.id}`
-                    : event.event_type}{" "}
-                · {event.actor_name} ·{" "}
-                {new Date(event.created_at).toLocaleString("zh-HK", { timeZone: "Asia/Hong_Kong" })}
+                    : (STAFF_EVENT_LABELS[event.event_type] ?? event.event_type)}{" "}
+                · {event.actor_name} · {formatDateTime(event.created_at)}
               </p>
             ))
           )}

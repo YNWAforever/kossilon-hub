@@ -1,3 +1,4 @@
+import { describeWorkItemTitle } from "../work-items/title";
 import type postgres from "postgres";
 import type { SqlClient } from "@/server/db/client";
 import { assertStaffAccess } from "@/features/auth/authorization";
@@ -68,6 +69,10 @@ const hash = async (value: unknown) =>
     .join("");
 const needs = (row: { owner_id: string | null; reviewer_id: string | null }, source: string) =>
   row.owner_id === source || row.reviewer_id === source;
+
+/** One item can stop a whole handover, so the refusal has to say which. */
+const individually = (reason: string, title: string) =>
+  new Error(`${reason}請先個別重新分配「${describeWorkItemTitle(title)}」，再交接其餘責任。`);
 
 export function createStaffHandoverRepository({ sql }: { sql: Query }) {
   async function admin(tx: Query, actor: AuthenticatedActor) {
@@ -157,9 +162,9 @@ export function createStaffHandoverRepository({ sql }: { sql: Query }) {
           row[role === "owner" ? "owner_id" : "reviewer_id"] === source.id &&
           target?.team_id !== row.team_id
         )
-          throw new Error("接手人必須屬於案件的業務團隊。");
+          throw individually("接手人必須屬於案件的業務團隊。", row.title);
       if (targetFor(row, "owner") && targetFor(row, "owner") === targetFor(row, "reviewer"))
-        throw new Error("負責與覆核職責衝突。");
+        throw individually("負責與覆核職責衝突。", row.title);
     }
     for (const c of cases) {
       if (!c.writable) throw new Error("已鎖定或完成的案件不可交接。");
@@ -188,7 +193,10 @@ export function createStaffHandoverRepository({ sql }: { sql: Query }) {
         if (w[role === "owner" ? "owner_id" : "reviewer_id"] === source.id) {
           const options = await repo.recommendAssignees(w.id, { assignmentTarget: role });
           if (!options.some((r) => r.userId === (role === "owner" ? owner : reviewer)?.id))
-            throw new Error("接手人不符合此工作的角色、技能或分工要求。");
+            throw individually(
+              "此工作的接手人須為已勾選「可處理周年申報工作」的「同事」，並與另一職責分開。",
+              w.title,
+            );
         }
     }
     const entries: HandoverEntry[] = [

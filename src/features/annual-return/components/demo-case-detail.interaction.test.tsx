@@ -10,6 +10,7 @@ import { resetClientPortalStoreForTest } from "@/lib/client-portal-store";
 import { DemoAnnualReturnCaseDetail } from "./demo-case-detail";
 
 vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => () => undefined,
   Link: ({ children }: { children: ReactNode }) => <a href="/annual-returns">{children}</a>,
 }));
 
@@ -85,7 +86,7 @@ describe("demo annual return case detail", () => {
   it("leaves navigation links usable", () => {
     renderDetail();
 
-    expect(screen.getByRole("link", { name: "返回" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "返回周年申報" })).toBeTruthy();
   });
 });
 

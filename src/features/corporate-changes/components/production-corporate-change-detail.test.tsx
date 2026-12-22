@@ -18,6 +18,7 @@ const serverFns = vi.hoisted(() => ({
 
 vi.mock("../server-fns", () => serverFns);
 vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => () => undefined,
   Link: ({ children }: { children: ReactNode }) => <a href="/corporate-changes">{children}</a>,
 }));
 vi.mock("sonner", () => ({
@@ -29,6 +30,7 @@ const requestId = "11111111-1111-4111-8111-111111111111";
 const baseRequest: CorporateChangeRequestDetail = {
   id: requestId,
   companyId: "company-1",
+  companyName: "Harbour Trading Ltd",
   changeType: "address_change",
   status: "Filed with Registrar",
   ownerId: "owner-1",
@@ -107,6 +109,11 @@ describe("ProductionCorporateChangeDetail", () => {
     vi.mocked(toast.error).mockReset();
   });
 
+  it("says which client the change belongs to", async () => {
+    renderDetail();
+    expect(await screen.findByText("Harbour Trading Ltd · 更改註冊辦事處地址")).toBeTruthy();
+  });
+
   afterEach(() => {
     cleanup();
   });
@@ -171,6 +178,7 @@ describe("ProductionCorporateChangeDetail", () => {
     })) as HTMLButtonElement;
 
     fireEvent.click(cancelButton);
+    fireEvent.click(await screen.findByRole("button", { name: "確認取消申請" }));
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("未能取消此申請，請再試一次。");
@@ -232,34 +240,37 @@ describe("ProductionCorporateChangeDetail", () => {
     expect(cancelButton.disabled).toBe(false);
 
     fireEvent.click(cancelButton);
+    // One click only asks; nothing is cancelled until the dialog is confirmed.
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("取消後不能復原");
+    expect(serverFns.cancelCorporateChangeRequest).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "確認取消申請" }));
 
     await waitFor(() => {
       expect(serverFns.cancelCorporateChangeRequest).toHaveBeenCalledWith({ data: { requestId } });
     });
   });
 
-  it("disables Cancel request once the request is Completed", async () => {
-    serverFns.getCorporateChangeRequest.mockResolvedValue({
-      ...baseRequest,
-      status: "Completed",
-    });
-
-    renderDetail();
-
-    const cancelButton = (await screen.findByRole("button", {
-      name: "取消申請",
-    })) as HTMLButtonElement;
-    expect(cancelButton.disabled).toBe(true);
-  });
+  it.each(["Completed", "Cancelled"] as const)(
+    "shows a %s request as a record, with nothing left to change",
+    async (status) => {
+      serverFns.getCorporateChangeRequest.mockResolvedValue({ ...baseRequest, status });
+      renderDetail();
+      expect(await screen.findByText("所需文件")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "取消申請" })).toBeNull();
+      expect(screen.queryByRole("combobox")).toBeNull();
+      expect(screen.getByText("已核對")).toBeTruthy();
+    },
+  );
 
   it("shows the summary fields and checklist, and updates a checklist item's status", async () => {
     renderDetail();
 
     await screen.findByRole("button", { name: "完成" });
 
-    expect(screen.getByText("更改註冊辦事處地址")).toBeTruthy();
+    expect(screen.getByText("Harbour Trading Ltd · 更改註冊辦事處地址")).toBeTruthy();
     expect(screen.getByText("已遞交公司註冊處")).toBeTruthy();
-    expect(screen.getByText("HKD 2,800")).toBeTruthy();
+    expect(screen.getByText("HK$2,800")).toBeTruthy();
     expect(screen.getByText("NR1 form")).toBeTruthy();
 
     const statusSelect = screen.getByLabelText(/nr1 form/i);

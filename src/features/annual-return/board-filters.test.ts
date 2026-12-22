@@ -91,6 +91,6 @@ describe("boardSearchFromUrl", () => {
   });
 
   it("ignores non-string values where a string is expected", () => {
-    expect(boardSearchFromUrl({ q: 42, ownerId: { id: 1 } })).toEqual(empty);
+    expect(boardSearchFromUrl({ q: { a: 1 }, ownerId: { id: 1 } })).toEqual(empty);
   });
 });

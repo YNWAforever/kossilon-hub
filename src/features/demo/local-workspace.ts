@@ -26,6 +26,7 @@ import {
   type ActionItem,
   type ActionUrgency,
 } from "@/features/workspace/action-model";
+import { formatHKD } from "@/lib/format-money";
 
 export type DemoClientRecord = {
   id: string;
@@ -1380,7 +1381,7 @@ export function demoActionGroups(): ActionGroupModel[] {
       details: [
         { label: "負責同事", value: change.ownerName },
         { label: "狀態", value: change.status },
-        { label: "報價", value: `HKD ${change.quotedFee.toLocaleString("en-HK")}` },
+        { label: "報價", value: formatHKD(change.quotedFee) },
       ],
     };
     const daysRemaining = hongKongDaysUntil(change.dueDate);

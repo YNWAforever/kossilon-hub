@@ -1525,6 +1525,66 @@ describe.skipIf(!databaseUrl)("annual return repository", () => {
   );
 
   it(
+    "steps a case back with a reason, unless a package is outstanding",
+    async () => {
+      const fixture = await createMutableAnnualReturnFixture({
+        sequence: 77,
+        currentStatus: "Ready to file",
+        ownerId: USER_MEI_ID,
+        reviewerId: USER_KEN_ID,
+      });
+      const repository = repositoryFor("2026-07-05");
+      const sql = sqlForTests();
+      const input = {
+        caseId: fixture.caseId,
+        expectedStatus: "Ready to file" as const,
+        reason: "NAR1 signature page rejected",
+        actorId: USER_AMY_ID,
+      };
+
+      await expect(repository.stepBackStatus({ ...input, actorId: USER_MEI_ID })).rejects.toThrow(
+        "只有管理員、所屬團隊經理或覆核人可以退回案件。",
+      );
+      await expect(
+        repository.stepBackStatus({ ...input, expectedStatus: "Signature pending" }),
+      ).rejects.toThrow("案件狀態已更改，請重新載入後再試。");
+
+      const [handoff] = await sql<{ id: string }[]>`
+        insert into package_handoffs
+          (case_id, manifest_sha256, manifest_payload, approved_by, released_by, delivery_fact)
+        values (${fixture.caseId}, ${"a".repeat(64)}, '{}', ${USER_AMY_ID}, ${USER_AMY_ID}, 'prepared')
+        returning id
+      `;
+      try {
+        await expect(repository.stepBackStatus(input)).rejects.toThrow(
+          "已有批准或已提交的套件。請先撤回未提交的套件，再退回案件。",
+        );
+        await sql`update package_handoffs set status = 'cancelled' where id = ${handoff.id}`;
+
+        const stepped = await repository.stepBackStatus(input);
+        expect(stepped.currentStatus).toBe("Signature pending");
+        const [event] = await sql<{ metadata: Record<string, unknown> }[]>`
+          select metadata from timeline_events
+          where case_id = ${fixture.caseId} and event_type = 'status_changed'
+          order by created_at desc limit 1
+        `;
+        expect(event.metadata).toEqual({
+          from: "Ready to file",
+          to: "Signature pending",
+          reason: input.reason,
+        });
+        await repository.stepBackStatus({ ...input, expectedStatus: "Signature pending" });
+        await expect(
+          repository.stepBackStatus({ ...input, expectedStatus: "NAR1 prepared" }),
+        ).rejects.toThrow("此狀態不能退回上一步。");
+      } finally {
+        await sql`delete from package_handoffs where id = ${handoff.id}`;
+      }
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "rejects case mutations after a case is locked",
     async () => {
       const fixture = await createMutableAnnualReturnFixture({
@@ -3182,6 +3242,40 @@ describe.skipIf(!databaseUrl)("createCase", () => {
   );
 
   it(
+    "drops an unconfirmed candidate who has since left, but keeps a confirmed one",
+    async () => {
+      const fixture = await createMutableAnnualReturnFixture({ sequence: 78 });
+      const sql = sqlForTests();
+      await sql`
+        insert into officers (company_id, officer_type, name, appointment_date)
+        values
+          (${fixture.companyId}, 'director', 'Confirmed Then Left', '2021-07-01'),
+          (${fixture.companyId}, 'director', 'Left Unconfirmed', '2021-07-01'),
+          (${fixture.companyId}, 'secretary', 'Still Serving', '2021-07-01')
+      `;
+      const repository = repositoryFor("2026-07-13");
+      await repository.syncCasePartiesFromOfficers(fixture.caseId);
+      const confirmed = (await repository.listCaseParties(fixture.caseId)).find(
+        (party) => party.displayName === "Confirmed Then Left",
+      )!;
+      await repository.confirmCaseParty({
+        caseId: fixture.caseId,
+        partyId: confirmed.id,
+        confirmedByUserId: USER_AMY_ID,
+      });
+      await sql`
+        update officers set cessation_date = '2026-07-10'
+        where company_id = ${fixture.companyId} and name like '%Left%'
+      `;
+
+      await repository.syncCasePartiesFromOfficers(fixture.caseId);
+      const names = (await repository.listCaseParties(fixture.caseId)).map((p) => p.displayName);
+      expect(names.sort()).toEqual(["Confirmed Then Left", "Still Serving"]);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "creates a confirmed party's requirements in the same transaction as the confirmation",
     async () => {
       const fixture = await createMutableAnnualReturnFixture({ sequence: 45 });
@@ -3221,6 +3315,136 @@ describe.skipIf(!databaseUrl)("createCase", () => {
     },
     INTEGRATION_TEST_TIMEOUT_MS,
   );
+
+  // The app's own checklist: only "Signed NAR1 form" is a named requirement. The
+  // other rows had no instance, and a required row without one can never be
+  // prepared for filing.
+  describe("requirements for the rest of the checklist", () => {
+    async function standardCase(sequence: number, checklistVerified = false) {
+      const fixture = await createMutableAnnualReturnFixture({
+        sequence,
+        ...(checklistVerified ? { checklistStatus: "Verified", checklistDocument: true } : {}),
+      });
+      const sql = sqlForTests();
+      await sql`
+        insert into officers (company_id, officer_type, name, appointment_date)
+        values (${fixture.companyId}, 'director', '陳大文', '2021-07-01')
+      `;
+      await sql`
+        insert into annual_return_checklist_items (case_id, item_label, required, status, due_date)
+        values
+          (${fixture.caseId}, 'Register of directors', true, 'Missing', '2026-08-01'),
+          (${fixture.caseId}, '身分證明文件', true, 'Missing', '2026-08-01'),
+          (${fixture.caseId}, 'Optional cover letter', false, 'Missing', '2026-08-01')
+      `;
+      const repository = repositoryFor("2026-07-13");
+      await repository.syncCasePartiesFromOfficers(fixture.caseId);
+      const [party] = await repository.listCaseParties(fixture.caseId);
+      const requirements = () => sql<{ key: string; person: boolean; linked: number }[]>`
+        select r.requirement_key key, r.party_id is not null person,
+          (select count(*)::int from requirement_evidence_links l
+           where l.requirement_instance_id = r.id) linked
+        from case_requirement_instances r where r.case_id = ${fixture.caseId}
+        order by r.requirement_key
+      `;
+      const confirm = () =>
+        repository.confirmCaseParty({
+          caseId: fixture.caseId,
+          partyId: party.id,
+          confirmedByUserId: USER_AMY_ID,
+        });
+      return { fixture, sql, repository, confirm, requirements };
+    }
+
+    it(
+      "gives every required checklist item a requirement when a party is confirmed",
+      async () => {
+        const { confirm, requirements, repository, fixture } = await standardCase(47);
+        await confirm();
+        expect((await requirements()).map(({ key, person }) => [key, person])).toEqual(
+          expect.arrayContaining([
+            ["nar1", false],
+            ["Register of directors", false],
+            ["identity", true],
+          ]),
+        );
+        expect(await requirements()).toHaveLength(3);
+        const blockers = (await repository.getCase(fixture.caseId))?.readiness?.blockers ?? [];
+        expect(blockers.map((blocker) => blocker.code)).not.toContain("requirements_unknown");
+        expect(blockers.map((blocker) => blocker.code)).not.toContain(
+          "party_applicability_unknown",
+        );
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      "keeps the evidence of an item verified before the party was confirmed",
+      async () => {
+        const { confirm, requirements } = await standardCase(48, true);
+        await confirm();
+        const rows = await requirements();
+        expect(rows.find((row) => row.key === "nar1")?.linked).toBe(1);
+        expect(rows.find((row) => row.key === "identity")?.linked).toBe(0);
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      "completes a case whose parties were confirmed before this existed",
+      async () => {
+        const { confirm, requirements, repository, sql, fixture } = await standardCase(49);
+        await confirm();
+        await sql`
+          delete from case_requirement_instances
+          where case_id = ${fixture.caseId} and requirement_key = 'Register of directors'
+        `;
+        await repository.syncCasePartiesFromOfficers(fixture.caseId);
+        expect(await requirements()).toHaveLength(3);
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      "accepts the requirement an older case already has for the same item",
+      async () => {
+        const { confirm, repository, sql, fixture } = await standardCase(50);
+        await sql`
+          insert into case_requirement_instances
+            (case_id, checklist_item_id, requirement_key, template_version)
+          values (${fixture.caseId}, ${fixture.checklistItemId}, 'Signed NAR1 form', 'legacy')
+        `;
+        await confirm();
+        const case_ = await repository.getCase(fixture.caseId);
+        expect(case_?.readiness?.blockers.map((blocker) => blocker.code)).not.toContain(
+          "party_applicability_unknown",
+        );
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      "links the document when the item is verified from the case page",
+      async () => {
+        const { confirm, requirements, repository, fixture } = await standardCase(51, true);
+        await confirm();
+        const sql = sqlForTests();
+        await sql`
+          delete from requirement_evidence_links l using case_requirement_instances r
+          where r.id = l.requirement_instance_id and r.case_id = ${fixture.caseId}
+        `;
+        await repository.updateChecklistItem({
+          caseId: fixture.caseId,
+          itemId: fixture.checklistItemId,
+          status: "Verified",
+          documentId: fixture.evidenceDocumentId,
+          actorId: USER_AMY_ID,
+        });
+        expect((await requirements()).find((row) => row.key === "nar1")?.linked).toBe(1);
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+  });
 
   // First-writer-wins, and scoped to the case in the UPDATE so a party id from
   // another case cannot be confirmed by pairing it with a visible one.

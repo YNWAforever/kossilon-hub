@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act } from "react";
+import { hydrateRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const submitRequestAccessRequest = vi.hoisted(() => vi.fn());
@@ -141,5 +144,42 @@ describe("RequestAccessForm", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.getByLabelText("Work email")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send request" })).toBeTruthy();
+  });
+});
+
+describe("details entered before the page finishes loading", () => {
+  it("are kept and sent", async () => {
+    submitRequestAccessRequest.mockResolvedValue({ ok: true, duplicate: false });
+    const container = document.body.appendChild(document.createElement("div"));
+    container.innerHTML = renderToString(<RequestAccessForm locale="zh-HK" pilot />);
+    const field = <T extends HTMLElement>(id: string) => container.querySelector<T>(`#${id}`)!;
+    field<HTMLInputElement>("request-access-name").value = "Amy Chan";
+    field<HTMLInputElement>("request-access-email").value = "amy@example.test";
+    field<HTMLInputElement>("request-access-firm").value = "Example Ltd";
+    field<HTMLInputElement>("request-access-team").value = "Filing";
+    field<HTMLSelectElement>("pilot-goal").value = "documents";
+    field<HTMLTextAreaElement>("request-access-message").value = "early note";
+    container.querySelector<HTMLInputElement>("input[type=checkbox]")!.checked = true;
+
+    let root: Root | undefined;
+    await act(async () => {
+      root = hydrateRoot(container, <RequestAccessForm locale="zh-HK" pilot />);
+    });
+    fireEvent.submit(container.querySelector("form")!);
+
+    await waitFor(() =>
+      expect(submitRequestAccessRequest).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          name: "Amy Chan",
+          email: "amy@example.test",
+          firm: "Example Ltd",
+          team: "Filing",
+          message: "試行查詢 · 文件追收\nearly note",
+          consent: true,
+        }),
+      }),
+    );
+    await act(async () => root?.unmount());
+    container.remove();
   });
 });

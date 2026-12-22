@@ -248,7 +248,55 @@ describe("stage-specific current evidence readiness", () => {
       { ...value.case_.checklist[0], id: "item-2", itemLabel: "Register of directors" },
     ];
     expect(computeReadiness(value).blockers.map((blocker) => blocker.message)).toContain(
-      "董事登記冊（Register of directors） 未有適用需求實例。",
+      "董事登記冊（Register of directors） 尚未建立文件要求，請到「文件與核對」確認申報相關人士。",
     );
+  });
+  it("names a requirement the way staff know it, never by its internal key", () => {
+    const value = input();
+    value.requirements[0].instance.requirementKey = "nar1";
+    value.requirements[0].documentIds = [];
+    const messages = computeReadiness(value).blockers.map((blocker) => blocker.message);
+    expect(messages.some((message) => message.startsWith("周年申報表 NAR1"))).toBe(true);
+    expect(messages.join()).not.toMatch(/(^|,)nar1/);
+  });
+  // Written by migration 0026 for optional rows; nobody can authorise it.
+  it("does not hold a filing for an optional item marked not applicable", () => {
+    const value = input();
+    value.case_.checklist.push({
+      ...value.case_.checklist[0],
+      id: "optional",
+      required: false,
+      status: "Missing",
+      documentId: null,
+    });
+    value.requirements.push({
+      ...value.requirements[0],
+      instance: {
+        ...value.requirements[0].instance,
+        id: "optional-requirement",
+        checklistItemId: "optional",
+        applicability: "not_applicable",
+        applicabilityReason: "Not marked required on the original checklist row.",
+      },
+      authorizedBy: null,
+      documentIds: [],
+    });
+    expect(computeReadiness(value).readyForApproval).toBe(true);
+  });
+  it("states one missing company document once, not at every stage", () => {
+    const value = input();
+    value.case_.checklist[0] = {
+      ...value.case_.checklist[0],
+      status: "Missing",
+      documentId: null,
+      receivedAt: null,
+      verifiedAt: null,
+    };
+    value.requirements[0].documentIds = [];
+    const readiness = computeReadiness(value);
+    expect(readiness.readyForApproval).toBe(false);
+    expect(
+      readiness.blockers.filter((blocker) => blocker.stage !== "transmit").map(({ code }) => code),
+    ).toEqual(["required_document_missing"]);
   });
 });

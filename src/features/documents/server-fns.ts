@@ -1,3 +1,4 @@
+import { sniffContentType } from "./analysis-checks";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { assertStaffAccess } from "@/features/auth/authorization";
@@ -20,7 +21,12 @@ import type {
   DocumentUploadIntent,
   PrivateDocument,
 } from "./repository";
-import { assertDocumentServable, canApproveDocument, documentSafetyOf } from "./safety";
+import {
+  assertDocumentServable,
+  canApproveDocument,
+  canReturnDocument,
+  documentSafetyOf,
+} from "./safety";
 import { createDeterministicDocumentScanner } from "./scanner";
 import { DOCUMENT_CATEGORIES, type DocumentStorage, type IdentifiedDocumentScanner } from "./types";
 import {
@@ -111,11 +117,13 @@ export type DocumentOperationDependencies = {
    * operation can no longer reach what the list would have hidden.
    */
   authorizeDocument(actor: AuthenticatedActor, subject: DocumentAccessSubject): Promise<void>;
+  /** The signed-in client's own active companies, resolved from the request. */
+  listClientCompanyIds?(): Promise<string[]>;
 };
 
 export const createDocumentContextForRequest = createServerOnlyFn(async (request: Request) => {
   const [
-    { requireActor, requireClientCompanyAccess },
+    { requireActor, requireClientCompanyAccess, listActiveClientCompanyIds },
     { createDocumentRepository },
     { getDocumentsBucketBinding, getDocumentScannerConfig },
     { currentProviderMode },
@@ -165,6 +173,7 @@ export const createDocumentContextForRequest = createServerOnlyFn(async (request
         }
         assertStaffDocumentAccess(current, subject);
       },
+      listClientCompanyIds: () => listActiveClientCompanyIds(request),
     } satisfies DocumentOperationDependencies,
   };
 });
@@ -461,6 +470,10 @@ export async function finalizeDocumentUploadForActor(
   }
   if (intent.status !== "created") throw new Error("Upload intent cannot be finalized.");
   if (Date.parse(intent.expiresAt) <= Date.now()) throw new Error("Upload intent expired.");
+  // The scanner refuses these bytes for good, long after the sender has left and
+  // with nobody told. Say so now, while they can still choose the right file.
+  if (sniffContentType(new Uint8Array(body).subarray(0, 16)) !== intent.contentType)
+    throw new Error("Content type does not match the file contents.");
   await dependencies.storage.put({
     objectKey: intent.objectKey,
     body,
@@ -731,12 +744,25 @@ export async function listDocumentsForActor(
 }
 export async function listDocumentPageForActor(
   actor: AuthenticatedActor,
-  filters: Omit<DocumentListFilters, "id" | "teamId" | "assignedUserId">,
-  dependencies: Pick<DocumentOperationDependencies, "repository" | "authorizeDocument">,
+  filters: Omit<DocumentListFilters, "id" | "teamId" | "assignedUserId" | "companyIds">,
+  dependencies: Pick<
+    DocumentOperationDependencies,
+    "repository" | "authorizeDocument" | "listClientCompanyIds"
+  >,
 ) {
   if (!actor.active) throw new Error("Forbidden: inactive users cannot list documents.");
   if (actor.role === "Client") {
-    if (!filters.companyId) throw new Error("Client document lists require a company ID.");
+    if (!filters.companyId) {
+      // No company named means "all of mine". The list comes from the request's
+      // memberships, so there is no company ID for a client to tamper with.
+      const companyIds = (await dependencies.listClientCompanyIds?.()) ?? [];
+      if (companyIds.length === 0) return { documents: [], nextCursor: null };
+      return dependencies.repository.listDocumentPage({
+        ...filters,
+        companyIds,
+        includeFixtures: false,
+      });
+    }
     await authorizeCompanyScope(actor, { companyId: filters.companyId }, dependencies);
     return dependencies.repository.listDocumentPage({ ...filters, includeFixtures: false });
   }
@@ -954,7 +980,10 @@ export const reviewDocument = createServerFn({ method: "POST" })
       // An approval is what later releases a file to a client and into a filing
       // package, so it requires genuine scan evidence. A verdict from the
       // deterministic test scanner is not evidence, however long ago it landed.
-      if (!canApproveDocument(documentSafetyOf(document))) {
+      if (
+        !canApproveDocument(documentSafetyOf(document)) &&
+        !(data.decision === "rejected" && canReturnDocument(document))
+      ) {
         throw new Error(
           "Document safety is unverified, so it cannot be approved or rejected until a genuine scan completes.",
         );

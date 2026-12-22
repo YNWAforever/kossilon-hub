@@ -1,3 +1,4 @@
+import { searchTextFromUrl } from "@/lib/search-text-from-url";
 import { defaultStringifySearch } from "@tanstack/react-router";
 import { z } from "zod";
 import { caseFiltersForActor } from "@/features/annual-return/permissions";
@@ -55,7 +56,7 @@ export function portfolioSearch(
 ): ({ view: "portfolio" } & PortfolioQuery) | { view?: never } {
   if (raw.view !== "portfolio") return {};
   const { q, filter, page, companyId, ownerId } = raw;
-  const query = portfolioInput.parse({ q, filter, page, companyId, ownerId });
+  const query = portfolioInput.parse({ q: searchTextFromUrl(q), filter, page, companyId, ownerId });
   return { view: "portfolio" as const, ...query };
 }
 export function portfolioReturnPath(query: PortfolioQuery) {

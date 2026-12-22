@@ -48,3 +48,9 @@ describe("checklist item names", () => {
     ).toEqual([]);
   });
 });
+
+it("names the combined officer register, not only its updated form", () => {
+  expect(checklistItemChineseName("Register of directors and secretaries")).toBe(
+    "董事及公司秘書登記冊",
+  );
+});

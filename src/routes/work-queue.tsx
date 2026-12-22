@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { pageTitle } from "@/lib/page-title";
 import { describeWorkItemTitle } from "@/features/work-items/title";
 import { formatDate, formatDateTime } from "@/lib/format-date";
@@ -26,7 +27,12 @@ import {
   activeAssignmentOptions,
   type AssignmentOption,
 } from "@/features/work-items/assignment-labels";
-import { WORK_ITEM_STATUS_LABELS, workTypeLabel } from "@/features/work-items/labels";
+import {
+  KNOWN_WORK_TYPES,
+  WORK_ITEM_STATUS_LABELS,
+  workTypeLabel,
+} from "@/features/work-items/labels";
+import { listAssignableStaff } from "@/features/annual-return/server-fns";
 import type { PersistedWorkItem } from "@/features/work-items/repository";
 import {
   acknowledgeWorkItemEscalation,
@@ -51,6 +57,8 @@ import {
   summarizeQueueWorkload,
   type TriageGroupKey,
 } from "@/features/work-items/triage";
+import { InternalLink } from "@/components/internal-link";
+import { toHongKongBusinessDate } from "@/lib/hong-kong-time";
 
 type CaseDetailLink =
   | { to: "/annual-returns/$id"; params: { id: string } }
@@ -74,7 +82,7 @@ export function caseDetailLinkFor(item: PersistedWorkItem): CaseDetailLink | nul
 }
 
 export const Route = createFileRoute("/work-queue")({
-  head: () => ({ meta: [{ title: pageTitle("工作隊列") }] }),
+  head: () => ({ meta: [{ title: pageTitle("工作") }] }),
   validateSearch: (input: SearchSchemaInput & Record<string, unknown>) => queueViewSearch(input),
   component: WorkQueueRoute,
 });
@@ -86,7 +94,7 @@ export function WorkQueueRoute() {
   if (search.contextError)
     return (
       <main className="min-w-0 flex-1 space-y-4 p-4 md:p-6">
-        <PageHeader eyebrow="今日工作" title="工作隊列" />
+        <PageHeader title="工作" />
         <p role="alert">篩選連結無效，請清除重複或無效條件後重試。</p>
         <Button onClick={() => void navigate({ search: queueViewSearch({}), replace: true })}>
           清除無效篩選
@@ -156,6 +164,7 @@ function WorkQueueSession() {
       if (!activeQueue.current) return;
       acknowledgementNeedsRead.current.delete(input.workItemId);
       setUncertainAcknowledgements(new Set(acknowledgementNeedsRead.current));
+      toast.success("已確認知悉升級提示。");
       setAcknowledgementItem((current) => (current?.id === input.workItemId ? null : current));
       void queryClient.invalidateQueries({ queryKey: ["work-queue"] });
     },
@@ -262,28 +271,48 @@ function WorkQueueSession() {
       : currentAssignmentRow.status === "completed" || currentAssignmentRow.status === "cancelled"
         ? "此工作已關閉，不能分配。請重新讀取目前隊列。"
         : null;
-  const owners = useMemo(
-    () =>
-      assignmentLabels(
-        items.flatMap((item) =>
-          item.ownerId
-            ? [
-                {
-                  userId: item.ownerId,
-                  displayName: item.ownerName ?? "",
-                  teamName: item.ownerTeamName ?? null,
-                  active: true,
-                  workload: 0,
-                },
-              ]
-            : [],
-        ),
-      ),
-    [items],
-  );
+  // Filter options come from the team's staff list, not from the 50 rows on
+  // this page: filtering to one owner used to leave only that owner to pick.
+  // The loaded rows still contribute, so an owner who has since left the staff
+  // list (or a staff list that cannot load) never empties the filter.
+  const staffQuery = useQuery({
+    queryKey: ["work-queue-owner-options", actorScope],
+    queryFn: () => listAssignableStaff({ data: { limit: 200 } }),
+    enabled: dataMode === "production",
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  const owners = useMemo(() => {
+    const options = new Map<string, AssignmentOption>();
+    for (const member of staffQuery.data ?? [])
+      options.set(member.id, {
+        userId: member.id,
+        displayName: member.name,
+        teamName: member.teamName,
+        active: true,
+        workload: 0,
+      });
+    for (const item of items)
+      if (item.ownerId && !options.has(item.ownerId))
+        options.set(item.ownerId, {
+          userId: item.ownerId,
+          displayName: item.ownerName ?? "",
+          teamName: item.ownerTeamName ?? null,
+          active: true,
+          workload: 0,
+        });
+    return assignmentLabels([...options.values()]);
+  }, [items, staffQuery.data]);
   const workTypes = useMemo(
-    () => Array.from(new Set(items.map((item) => item.workType))).sort(),
-    [items],
+    () =>
+      Array.from(
+        new Set([
+          ...KNOWN_WORK_TYPES,
+          ...items.map((item) => item.workType),
+          ...(workType !== "all" ? [workType] : []),
+        ]),
+      ).sort(),
+    [items, workType],
   );
   const ownerFilterOptions = useMemo(
     () => [...owners].map(([value, label]) => ({ value, label })),
@@ -338,17 +367,17 @@ function WorkQueueSession() {
 
   return (
     <>
-      <main className="min-w-0 flex-1 p-4 md:p-6">
-        <PageHeader eyebrow="今日工作" title="工作隊列" subtitle="分配、工作量及 SLA 管控" />
-        <div className="mt-5 grid grid-cols-2 border-y border-border md:grid-cols-4">
+      <main className="min-w-0 flex-1 space-y-5 p-4 md:p-6">
+        <PageHeader title="工作" subtitle="工作隊列：分配、工作量及 SLA 管控" />
+        <div className="grid grid-cols-2 border-y border-border md:grid-cols-4">
           <Counter label="本頁今日到期" value={metrics.dueToday} />
           <Counter label="本頁有風險" value={metrics.atRisk} tone="warning" />
           <Counter label="本頁已逾時" value={metrics.breached} tone="danger" />
           <Counter label="本頁未分配" value={metrics.unassigned} />
         </div>
 
-        <div className="mt-5 grid gap-3 border-b border-border pb-4 lg:grid-cols-[auto_1fr_minmax(16rem,20rem)] lg:items-end">
-          <label className="text-sm">
+        <div className="grid gap-3 border-b border-border pb-4 lg:grid-cols-[auto_1fr_minmax(16rem,20rem)] lg:items-center">
+          <label className="flex items-center gap-2 whitespace-nowrap text-sm">
             排序
             <Select
               aria-label="工作排序"
@@ -362,7 +391,6 @@ function WorkQueueSession() {
                   },
                 })
               }
-              className="mt-1"
             >
               <option value="deadline">SLA 到期</option>
               <option value="priority">優先次序</option>
@@ -501,6 +529,17 @@ function WorkQueueSession() {
                   ) : null}
                 </div>
                 <div role="table" aria-label={`${triageGroup.label}工作項目`}>
+                  {/* Each row shows its own visible labels; this header row gives
+                      assistive technology the column names a table needs. */}
+                  <div role="rowgroup" className="sr-only">
+                    <div role="row">
+                      <span role="columnheader">工作</span>
+                      <span role="columnheader">負責同事</span>
+                      <span role="columnheader">阻礙事項</span>
+                      <span role="columnheader">到期與 SLA</span>
+                      <span role="columnheader">操作</span>
+                    </div>
+                  </div>
                   <div role="rowgroup" className="divide-y divide-border">
                     {triageGroup.items.map((item) => {
                       const caseLink = caseDetailLinkFor(item);
@@ -552,29 +591,27 @@ function WorkQueueSession() {
             ))}
           </section>
         ) : null}
+        <nav aria-label="工作隊列分頁" className="flex flex-wrap items-center gap-3">
+          <p className="w-full text-sm text-muted-foreground">
+            本頁最多 50 項；排序及範圍變更後由第一頁重新讀取。
+          </p>
+          {cursor ? (
+            <Button onClick={() => void navigate({ search: { ...search, cursor: undefined } })}>
+              返回第一頁
+            </Button>
+          ) : null}
+          {page?.nextCursor ? (
+            <Button
+              disabled={queueQuery.isFetching}
+              onClick={() =>
+                void navigate({ search: { ...search, cursor: page.nextCursor ?? undefined } })
+              }
+            >
+              下一頁工作（每頁 50 項）
+            </Button>
+          ) : null}
+        </nav>
       </main>
-      <p className="px-4 text-sm text-muted-foreground">
-        本頁最多 50 項；排序及範圍變更後由第一頁重新讀取。
-      </p>
-      {cursor ? (
-        <Button
-          className="m-4"
-          onClick={() => void navigate({ search: { ...search, cursor: undefined } })}
-        >
-          返回第一頁
-        </Button>
-      ) : null}
-      {page?.nextCursor ? (
-        <Button
-          className="m-4"
-          disabled={queueQuery.isFetching}
-          onClick={() =>
-            void navigate({ search: { ...search, cursor: page.nextCursor ?? undefined } })
-          }
-        >
-          下一頁工作（每頁 50 項）
-        </Button>
-      ) : null}
       {assignmentItem ? (
         <AssignmentDialog
           key={`${actorScope}:${assignmentItem.id}`}
@@ -598,6 +635,7 @@ function WorkQueueSession() {
           onAssigned={() => {
             assignmentsNeedingRead.current.delete(assignmentItem.id);
             setAssignmentItem(null);
+            toast.success("已分配工作項目。");
             void queryClient.invalidateQueries({ queryKey: ["work-queue"] });
           }}
         />
@@ -825,6 +863,11 @@ function AssignmentDialog({
           ) : null}
           {recommendations.isLoading ? (
             <p className="text-sm text-muted-foreground">建議人選載入中…</p>
+          ) : null}
+          {recommendations.isSuccess && options.length === 0 ? (
+            <p className="text-sm">
+              沒有可分配的同事。人選須為同一團隊的「同事」，並已由管理員在「管理」頁勾選「可處理周年申報工作」。
+            </p>
           ) : null}
           {options.map((option) => (
             <RecommendationOption
@@ -1057,9 +1100,9 @@ function BusinessBlockers({ item }: { item: PersistedWorkItem }) {
         <p className="text-xs font-medium text-status-orange-text">回件異常：{receiptSummary}</p>
       ) : null}
       {first ? (
-        <a className="font-medium underline underline-offset-2" href={first.action}>
+        <InternalLink className="font-medium underline underline-offset-2" href={first.action}>
           {first.message}
-        </a>
+        </InternalLink>
       ) : null}
       {!first && !receiptSummary ? <p className="text-muted-foreground">沒有業務阻礙事項</p> : null}
       {!first && item.status === "blocked" ? (
@@ -1071,9 +1114,9 @@ function BusinessBlockers({ item }: { item: PersistedWorkItem }) {
           <ul className="mt-1 space-y-1">
             {rest.map((blocker, index) => (
               <li key={`${blocker.code}:${index}`}>
-                <a className="underline" href={blocker.action}>
+                <InternalLink className="underline" href={blocker.action}>
                   {blocker.message}
-                </a>
+                </InternalLink>
               </li>
             ))}
           </ul>
@@ -1103,6 +1146,7 @@ function QueueActions({
           disabled={readBlocked}
           size="icon"
           title="分配工作項目"
+          aria-label={`分配工作項目：${describeWorkItemTitle(item.title)}`}
           onClick={() => onAssign(item)}
         >
           <UserRoundPlus className="h-4 w-4" />
@@ -1113,6 +1157,7 @@ function QueueActions({
           disabled={readBlocked}
           size="icon"
           title="確認知悉升級"
+          aria-label={`確認知悉升級：${describeWorkItemTitle(item.title)}`}
           onClick={() => onAcknowledge(item)}
         >
           <Check className="h-4 w-4" />
@@ -1155,14 +1200,4 @@ function QueueMessage({ children }: { children: React.ReactNode }) {
   );
 }
 
-function hongKongDateKey(value: string | Date): string {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: "Asia/Hong_Kong",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date(value));
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((candidate) => candidate.type === type)?.value ?? "";
-  return `${part("year")}-${part("month")}-${part("day")}`;
-}
+const hongKongDateKey = (value: string | Date) => toHongKongBusinessDate(value);

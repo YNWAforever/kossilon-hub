@@ -18,6 +18,11 @@ import { ControllerFormDialog } from "@/components/clients/controller-form-dialo
 import { InspectionRequestFormDialog } from "@/components/clients/inspection-request-form-dialog";
 import { ResolveInspectionRequestDialog } from "@/components/clients/resolve-inspection-request-dialog";
 import { DeadlinePill } from "@/components/deadline-pill";
+import { ConfirmAction } from "@/components/confirm-action";
+import { EndRecordDialog } from "@/components/clients/end-record-dialog";
+import { annualReturnStatusLabel } from "@/features/annual-return/labels";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { describeClientTimeline } from "../client-timeline";
 import { ServiceSubscriptionsSection } from "./service-subscriptions-section";
 import { CompanyReminderPanel } from "@/features/portfolio/company-reminder-panel";
 import { refreshReminderViews } from "@/features/portfolio/invalidate";
@@ -52,7 +57,37 @@ import {
   CONTROL_BASIS_LABELS,
   OFFICER_TYPE_LABELS,
   PAYMENT_STATUS_LABELS,
+  companyWorkStatusLabel,
+  companyWorkTitle,
 } from "../labels";
+import { formatHKD } from "@/lib/format-money";
+import { InternalLink } from "@/components/internal-link";
+import { returnLabel } from "@/features/workspace/return-label";
+
+type EndTarget = {
+  kind: "officer" | "shareholding" | "controller";
+  id: string;
+  name: string;
+  startDate: string;
+};
+
+const END_COPY: Record<EndTarget["kind"], { title: string; saved: string; failed: string }> = {
+  officer: {
+    title: "終止任職：",
+    saved: "已終止任職。",
+    failed: "未能終止該高級人員的任職，請再試一次。",
+  },
+  shareholding: {
+    title: "終止股權：",
+    saved: "已終止股權。",
+    failed: "未能終止該股權，請再試一次。",
+  },
+  controller: {
+    title: "終止重要控制人：",
+    saved: "已終止重要控制人。",
+    failed: "未能終止該重要控制人，請再試一次。",
+  },
+};
 
 const companyStatusTone: Record<CompanyStatus, StatusTone> = {
   active: "green",
@@ -65,29 +100,6 @@ const paymentStatusTone: Record<ClientPaymentStatus, StatusTone> = {
   "Payment received": "green",
   Overdue: "red",
 };
-
-const HONG_KONG_TIME_ZONE = "Asia/Hong_Kong";
-
-function datePart(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
-  const part = parts.find((candidate) => candidate.type === type);
-
-  if (!part) {
-    throw new Error(`Unable to derive ${type} from Hong Kong business date.`);
-  }
-
-  return part.value;
-}
-
-function today(): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: HONG_KONG_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-
-  return `${datePart(parts, "year")}-${datePart(parts, "month")}-${datePart(parts, "day")}`;
-}
 
 export function ProductionClientDetail({
   clientId,
@@ -106,13 +118,13 @@ export function ProductionClientDetail({
 }
 
 function ClientNotFound({ returnTo }: { returnTo: string }) {
-  return <RecordUnavailable title="找不到客戶" back={<a href={returnTo}>返回客戶</a>} />;
-}
-
-function returnLabel(returnTo: string) {
-  if (returnTo.startsWith("/today")) return "返回今日工作";
-  if (returnTo.startsWith("/operations?")) return "返回客戶組合";
-  return "返回客戶清單";
+  return (
+    <RecordUnavailable
+      eyebrow="客戶"
+      title="找不到客戶"
+      back={<InternalLink href={returnTo}>{returnLabel(returnTo, "返回客戶清單")}</InternalLink>}
+    />
+  );
 }
 
 function businessLabel(kind: CompanyWorkItem["kind"]) {
@@ -137,16 +149,14 @@ function ClientDetail({
   const [contactDialog, setContactDialog] = useState<{ open: boolean; contact?: CompanyContact }>({
     open: false,
   });
+  const [ending, setEnding] = useState<EndTarget | null>(null);
   const [removingContactId, setRemovingContactId] = useState<string | null>(null);
   const [isOfficerDialogOpen, setIsOfficerDialogOpen] = useState(false);
   const [isShareholdingDialogOpen, setIsShareholdingDialogOpen] = useState(false);
-  const [ceasingOfficerId, setCeasingOfficerId] = useState<string | null>(null);
-  const [ceasingShareholdingId, setCeasingShareholdingId] = useState<string | null>(null);
   const [controllerDialog, setControllerDialog] = useState<{
     open: boolean;
     controller?: SignificantController;
   }>({ open: false });
-  const [ceasingControllerId, setCeasingControllerId] = useState<string | null>(null);
   const [isInspectionDialogOpen, setIsInspectionDialogOpen] = useState(false);
   const [resolvingInspectionRequestId, setResolvingInspectionRequestId] = useState<string | null>(
     null,
@@ -194,6 +204,7 @@ function ClientDetail({
 
     try {
       await removeClientContact({ data: { companyId: clientId, contactId } });
+      toast.success("已移除聯絡人。");
       invalidate();
     } catch {
       toast.error("未能移除聯絡人，請再試一次。");
@@ -202,60 +213,20 @@ function ClientDetail({
     }
   }
 
-  async function handleCeaseOfficer(officerId: string) {
-    setCeasingOfficerId(officerId);
-
+  async function endRecord(target: EndTarget, cessationDate: string): Promise<boolean> {
+    const base = { companyId: clientId, cessationDate };
     try {
-      await ceaseClientOfficer({
-        data: {
-          companyId: clientId,
-          officerId,
-          cessationDate: today(),
-        },
-      });
+      if (target.kind === "officer")
+        await ceaseClientOfficer({ data: { ...base, officerId: target.id } });
+      else if (target.kind === "shareholding")
+        await ceaseClientShareholding({ data: { ...base, shareholdingId: target.id } });
+      else await ceaseClientController({ data: { ...base, controllerId: target.id } });
+      toast.success(END_COPY[target.kind].saved);
       invalidate();
-    } catch {
-      toast.error("未能終止該高級人員的任職，請再試一次。");
-    } finally {
-      setCeasingOfficerId(null);
-    }
-  }
-
-  async function handleCeaseShareholding(shareholdingId: string) {
-    setCeasingShareholdingId(shareholdingId);
-
-    try {
-      await ceaseClientShareholding({
-        data: {
-          companyId: clientId,
-          shareholdingId,
-          cessationDate: today(),
-        },
-      });
-      invalidate();
-    } catch {
-      toast.error("未能終止該股權，請再試一次。");
-    } finally {
-      setCeasingShareholdingId(null);
-    }
-  }
-
-  async function handleCeaseController(controllerId: string) {
-    setCeasingControllerId(controllerId);
-
-    try {
-      await ceaseClientController({
-        data: {
-          companyId: clientId,
-          controllerId,
-          cessationDate: today(),
-        },
-      });
-      invalidate();
-    } catch {
-      toast.error("未能終止該重要控制人，請再試一次。");
-    } finally {
-      setCeasingControllerId(null);
+      return true;
+    } catch (error) {
+      toast.error(userErrorMessage(error, END_COPY[target.kind].failed));
+      return false;
     }
   }
 
@@ -266,9 +237,10 @@ function ClientDetail({
   if (clientQuery.isError) {
     return (
       <RecordUnavailable
+        eyebrow="客戶"
         title="客戶資料無法載入"
         message="客戶資料暫時無法載入，請稍後再試。"
-        back={<a href={returnTo}>返回客戶</a>}
+        back={<InternalLink href={returnTo}>{returnLabel(returnTo, "返回客戶清單")}</InternalLink>}
         onRetry={() => void clientQuery.refetch()}
       />
     );
@@ -280,6 +252,8 @@ function ClientDetail({
 
   const workItems = workQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const nextWork = workItems.find((item) => item.active);
+  const neverHadWork = workQuery.isSuccess && workItems.length === 0 && !workQuery.hasNextPage;
+  const workOutstanding = workQuery.isPending || workQuery.isError || neverHadWork;
   const nextBusinessLabel = nextWork ? businessLabel(nextWork.kind) : "";
   const nextStep: CompanyNextStep = nextWork
     ? {
@@ -290,7 +264,7 @@ function ClientDetail({
             ? `付款待跟進（${PAYMENT_STATUS_LABELS[nextWork.paymentStatus as ClientPaymentStatus] ?? nextWork.paymentStatus}）。`
             : nextWork.status === "Documents pending"
               ? "文件待收或待覆核，先查看案件需要補交或核對的文件。"
-              : `案件狀態：${nextWork.status}。`,
+              : `案件狀態：${companyWorkStatusLabel(nextWork)}。`,
         ...(nextWork.dueDate ? { dueLabel: `到期日 ${formatDate(nextWork.dueDate)}` } : {}),
         steps: [
           { label: "確認公司資料", state: "done" },
@@ -316,21 +290,25 @@ function ClientDetail({
           ? "正在整理下一步"
           : workQuery.isError
             ? "暫時未能整理下一步"
-            : "目前沒有待處理工作",
+            : neverHadWork
+              ? "尚未開立案件"
+              : "目前沒有待處理工作",
         description: workQuery.isPending
           ? "正在讀取此公司的案件及工作狀態。"
           : workQuery.isError
             ? "案件資料暫時未能讀取，請在公司工作分區重試。"
-            : "此公司目前沒有正在進行中的案件，已完成的紀錄可在各分區查看。",
+            : neverHadWork
+              ? "核對公司資料及登記冊後，可在周年申報或公司變更開立第一宗案件。"
+              : "此公司目前沒有正在進行中的案件，已完成的紀錄可在各分區查看。",
         steps: [
           { label: "確認公司資料", state: "done" },
           {
             label: "處理案件",
-            state: workQuery.isPending || workQuery.isError ? "current" : "done",
+            state: workOutstanding ? "current" : "done",
           },
           {
             label: "完成及歸檔",
-            state: workQuery.isPending || workQuery.isError ? "upcoming" : "done",
+            state: workOutstanding ? "upcoming" : "done",
           },
         ],
       };
@@ -358,8 +336,8 @@ function ClientDetail({
             />
             <Detail label="負責同事" value={client.ownerName} />
             <Detail label="團隊" value={client.teamName} />
-            <Detail label="成立日期" value={client.incorporationDate} />
-            <Detail label="周年申報基準日" value={client.annualReturnBasisDate} />
+            <Detail label="成立日期" value={formatDate(client.incorporationDate)} />
+            <Detail label="周年申報基準日" value={formatDate(client.annualReturnBasisDate)} />
             <Detail label="註冊辦事處" value={client.registeredOffice} />
             <Detail label="公司秘書" value={client.companySecretary} />
             <Detail
@@ -409,8 +387,14 @@ function ClientDetail({
                       <Button
                         variant="destructive"
                         size="sm"
-                        onClick={() => void handleCeaseOfficer(officer.id)}
-                        disabled={ceasingOfficerId === officer.id}
+                        onClick={() =>
+                          setEnding({
+                            kind: "officer",
+                            id: officer.id,
+                            name: officer.name,
+                            startDate: officer.appointmentDate,
+                          })
+                        }
                       >
                         終止
                       </Button>
@@ -452,8 +436,14 @@ function ClientDetail({
                       <Button
                         variant="destructive"
                         size="sm"
-                        onClick={() => void handleCeaseShareholding(shareholding.id)}
-                        disabled={ceasingShareholdingId === shareholding.id}
+                        onClick={() =>
+                          setEnding({
+                            kind: "shareholding",
+                            id: shareholding.id,
+                            name: shareholding.shareholderName,
+                            startDate: shareholding.allotmentDate,
+                          })
+                        }
                       >
                         終止
                       </Button>
@@ -518,8 +508,14 @@ function ClientDetail({
                         <Button
                           variant="destructive"
                           size="sm"
-                          onClick={() => void handleCeaseController(controller.id)}
-                          disabled={ceasingControllerId === controller.id}
+                          onClick={() =>
+                            setEnding({
+                              kind: "controller",
+                              id: controller.id,
+                              name: controller.controllerName,
+                              startDate: controller.registeredDate,
+                            })
+                          }
                         >
                           終止
                         </Button>
@@ -602,14 +598,26 @@ function ClientDetail({
                     <Button size="sm" onClick={() => setContactDialog({ open: true, contact })}>
                       編輯
                     </Button>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      onClick={() => void handleRemoveContact(contact.id)}
-                      disabled={removingContactId === contact.id}
-                    >
-                      移除
-                    </Button>
+                    <ConfirmAction
+                      title={`移除聯絡人「${contact.name}」？`}
+                      description={
+                        contact.isPrimary
+                          ? "此人是主要聯絡人；移除後，自動提醒會暫停。"
+                          : "此人之後不會再出現在聯絡人清單。"
+                      }
+                      undoNote="移除後不能復原；如有需要，要重新新增聯絡人。"
+                      confirmLabel="確認移除"
+                      onConfirm={() => void handleRemoveContact(contact.id)}
+                      trigger={
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          disabled={removingContactId === contact.id}
+                        >
+                          移除
+                        </Button>
+                      }
+                    />
                   </div>
                 </div>
               ))}
@@ -668,14 +676,14 @@ function ClientDetail({
                 <div>
                   <p className="font-medium">
                     {item.kind === "annual_return" ? "周年申報" : businessLabel(item.kind)} ·{" "}
-                    {item.title}
+                    {companyWorkTitle(item)}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {item.paymentStatus
                       ? (PAYMENT_STATUS_LABELS[item.paymentStatus as ClientPaymentStatus] ??
                         item.paymentStatus)
                       : "付款狀態待核對"}
-                    {item.amount !== null ? ` · HKD ${item.amount.toLocaleString("en-HK")}` : ""}
+                    {item.amount !== null ? ` · ${formatHKD(item.amount)}` : ""}
                   </p>
                 </div>
                 <Button asChild size="sm" variant="outline" className="min-h-11">
@@ -740,7 +748,7 @@ function ClientDetail({
                   <span className="text-muted-foreground">
                     到期日 {formatDate(entry.filingDueDate)}
                   </span>
-                  <span>{entry.currentStatus}</span>
+                  <span>{annualReturnStatusLabel(entry.currentStatus)}</span>
                   <Button asChild size="sm" className="min-h-11">
                     <Link
                       to="/annual-returns/$id"
@@ -763,7 +771,7 @@ function ClientDetail({
             <div className="divide-y">
               {client.timeline.map((entry) => (
                 <div key={entry.id} className="py-3 text-sm">
-                  <p>{entry.description}</p>
+                  <p>{describeClientTimeline(entry.description)}</p>
                   <p className="text-xs text-muted-foreground">
                     {entry.actorName ?? "系統"} · {formatDateTime(entry.createdAt)}
                   </p>
@@ -794,7 +802,7 @@ function ClientDetail({
         headerActions={
           <>
             <Button asChild variant="outline" className="min-h-11">
-              <a href={returnTo}>{returnLabel(returnTo)}</a>
+              <InternalLink href={returnTo}>{returnLabel(returnTo, "返回客戶清單")}</InternalLink>
             </Button>
             {optionsQuery.data ? (
               <Button className="min-h-11" onClick={() => setIsEditOpen(true)}>
@@ -850,6 +858,15 @@ function ClientDetail({
           setControllerDialog({ open: false });
         }}
       />
+
+      {ending ? (
+        <EndRecordDialog
+          title={`${END_COPY[ending.kind].title}「${ending.name}」？`}
+          startDate={ending.startDate}
+          onClose={() => setEnding(null)}
+          onConfirm={(date) => endRecord(ending, date)}
+        />
+      ) : null}
 
       <InspectionRequestFormDialog
         open={isInspectionDialogOpen}

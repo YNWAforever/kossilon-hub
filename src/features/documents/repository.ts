@@ -1,3 +1,5 @@
+import { isUnusableFile, scanFailureOf, type ScanFailure } from "./safety";
+import { EXTENSIONS_BY_CATEGORY } from "./types";
 import { assertClientCompanyAccess, assertStaffAccess } from "@/features/auth/authorization";
 import type { ClientCompanyMembership } from "@/features/auth/authorization";
 import type { AuthenticatedActor } from "@/features/auth/types";
@@ -17,6 +19,8 @@ import {
 export type DocumentListFilters = DocumentSearchFilters & {
   id?: string;
   companyId?: string;
+  /** Every company a client belongs to; an empty list matches nothing. */
+  companyIds?: readonly string[];
   caseId?: string;
   teamId?: string;
   assignedUserId?: string;
@@ -122,6 +126,8 @@ export type PrivateDocument = {
    * find out, and the one that forgot would serve an unscanned file.
    */
   scanVerdictSource: ScanVerdictSource | null;
+  /** Set once the scan has given up for good; null while one may still run. */
+  scanFailure?: ScanFailure | null;
   reviewStatus: "pending" | "verified" | "rejected";
   uploadedBy: string | null;
   uploadedAt: string;
@@ -168,6 +174,7 @@ export type DocumentSummary = Omit<
   /** Listing metadata does not check storage or prove that an object exists. */
   objectAvailability?: "not_checked";
   uploadSource?: "staff" | "client" | "system";
+  companyName?: string | null;
   /**
    * The checklist requirement this document answers, when its current version
    * came from an upload intent that named one. Client-facing replacement needs
@@ -207,16 +214,6 @@ const MIME_BY_EXTENSION: Record<string, readonly string[]> = {
   png: ["image/png"],
   jpg: ["image/jpeg"],
   jpeg: ["image/jpeg"],
-};
-const EXTENSIONS_BY_CATEGORY: Record<DocumentCategory, readonly string[]> = {
-  identity: ["pdf"],
-  registry: ["pdf"],
-  signature: ["pdf"],
-  payment: ["pdf", "png", "jpg", "jpeg"],
-  packet: ["pdf"],
-  submission: ["pdf"],
-  receipt: ["pdf"],
-  other: ["pdf", "png", "jpg", "jpeg"],
 };
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 
@@ -279,6 +276,7 @@ type DocumentRow = {
   reviewed_document_version_id?: string | null;
   id: string;
   company_id: string;
+  company_name?: string | null;
   case_id: string | null;
   file_type: DocumentCategory;
   file_name: string;
@@ -297,6 +295,7 @@ type DocumentRow = {
   intent_id?: string | null;
   verified_checksum_sha256?: string | null;
   version_token?: string;
+  scan_failure_code?: string | null;
 };
 
 type AccessSubjectRow = {
@@ -371,6 +370,7 @@ function mapDocument(row: DocumentRow): PrivateDocument {
     checksum: row.checksum_sha256,
     uploadStatus: row.upload_status,
     scanVerdictSource: row.scan_verdict_source,
+    scanFailure: scanFailureOf(row.scan_failure_code),
     reviewStatus:
       row.reviewed_document_version_id === row.current_version_id && row.current_version_id
         ? row.verification_status
@@ -405,6 +405,7 @@ function mapDocumentSummary(row: DocumentRow): DocumentSummary {
     verifiedChecksum: row.verified_checksum_sha256 ?? null,
     id: row.id,
     companyId: row.company_id,
+    companyName: row.company_name ?? null,
     caseId: row.case_id,
     category: row.file_type,
     fileName: row.file_name,
@@ -414,6 +415,7 @@ function mapDocumentSummary(row: DocumentRow): DocumentSummary {
     checksum: row.checksum_sha256,
     uploadStatus: row.upload_status,
     scanVerdictSource: row.scan_verdict_source,
+    scanFailure: scanFailureOf(row.scan_failure_code),
     reviewStatus:
       row.reviewed_document_version_id === row.current_version_id && row.current_version_id
         ? row.verification_status
@@ -579,12 +581,14 @@ export function createDocumentRepository(
     extra = false,
   ) {
     const limit = boundedPageSize(filters.limit),
-      cursor = readTupleCursor(filters.cursor, 2);
+      cursor = readTupleCursor(filters.cursor, 2),
+      companyIds = filters.companyIds ? [...filters.companyIds] : null;
     const query = bindDocumentQuery`
       with page as materialized (
       select d.* from documents d join companies c on c.id=d.company_id
       where (${filters.id ?? null}::uuid is null or d.id = ${filters.id ?? null})
         and (${filters.companyId ?? null}::uuid is null or d.company_id = ${filters.companyId ?? null})
+        and (${companyIds}::uuid[] is null or d.company_id = any(${companyIds}::uuid[]))
         and (${filters.includeFixtures !== false} or c.data_origin<>'fixture')
         and (${filters.caseId ?? null}::uuid is null or d.case_id = ${filters.caseId ?? null})
         and ${documentSearchPredicate(filters)}
@@ -597,11 +601,17 @@ export function createDocumentRepository(
             and (a.owner_id=${filters.assignedUserId ?? null}::uuid or a.reviewer_id=${filters.assignedUserId ?? null}::uuid))
         )
       order by d.uploaded_at desc, d.id limit ${limit + (extra ? 1 : 0)})
-      select d.*, d.uploaded_at::text as cursor_uploaded_at, i.content_type, i.expected_size_bytes, i.checksum_sha256, i.status upload_status,
+      select d.*, co.company_name, d.uploaded_at::text as cursor_uploaded_at, i.content_type, i.expected_size_bytes, i.checksum_sha256, i.status upload_status,
         i.scan_verdict_source,i.scan_document_version_id,v.id current_version_id,i.id intent_id,v.verified_checksum_sha256,i.checklist_item_id,
         review.rejection_reason,
+        case when i.status='quarantined' then (
+          select case when j.status='failed' and j.attempt_count>=j.max_attempts
+            then coalesce(j.last_error_code,'unknown') end
+          from document_scan_jobs j where j.intent_id=i.id order by j.created_at desc,j.id desc limit 1
+        ) end scan_failure_code,
         md5(jsonb_build_object('document',to_jsonb(d),'version',to_jsonb(v),'intent',to_jsonb(i))::text) version_token
-      from page d left join lateral (
+      from page d join companies co on co.id=d.company_id
+      left join lateral (
         select * from document_versions where document_id=d.id and superseded_by_version_id is null order by version_number desc limit 1
       ) v on true
       left join document_upload_intents i on i.id=v.intent_id and i.document_id=d.id
@@ -1202,7 +1212,17 @@ export function createDocumentRepository(
           row.case_id !== initial.case_id
         )
           throw new DocumentVersionConflictError();
-        if (availabilityOf(row) !== "available")
+        if (
+          availabilityOf(row) !== "available" &&
+          !(
+            input.decision === "rejected" &&
+            isUnusableFile({
+              uploadStatus: row.upload_status,
+              scanVerdictSource: row.scan_verdict_source,
+              scanFailure: scanFailureOf(row.scan_failure_code),
+            })
+          )
+        )
           throw new Error("Only current genuinely scanned documents may be reviewed.");
         const [scope] = await tx<
           AccessSubjectRow[]

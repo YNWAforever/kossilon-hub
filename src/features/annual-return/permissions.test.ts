@@ -88,6 +88,16 @@ describe("annual return action permissions", () => {
     expect(getAnnualReturnActionPermission(reviewer, case_, "complete").allowed).toBe(true);
   });
 
+  it("limits stepping back to the same people who may complete", () => {
+    const allowed = (overrides: Partial<AnnualReturnActionActor>) =>
+      getAnnualReturnActionPermission(actor(overrides), case_, "step_back").allowed;
+    expect(allowed({ id: OTHER_STAFF_ID, role: "Admin", teamId: null })).toBe(true);
+    expect(allowed({ id: OTHER_STAFF_ID, role: "Manager" })).toBe(true);
+    expect(allowed({ id: REVIEWER_ID })).toBe(true);
+    expect(allowed({ id: OWNER_ID })).toBe(false);
+    expect(allowed({ id: OTHER_STAFF_ID, role: "Manager", teamId: TEAM_BRAVO_ID })).toBe(false);
+  });
+
   it("throws a useful error when an action is denied", () => {
     expect(() =>
       assertAnnualReturnActionAllowed(

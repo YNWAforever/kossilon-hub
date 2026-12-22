@@ -46,3 +46,13 @@ const CHECKLIST_LABELS: Record<CorporateChangeType, readonly string[]> = {
 export function checklistLabelsFor(changeType: CorporateChangeType): readonly string[] {
   return CHECKLIST_LABELS[changeType];
 }
+
+const ISSUED_AFTER_FILING: ReadonlySet<string> = new Set([
+  "Updated Business Registration certificate",
+  "Certificate of Change of Name",
+]);
+
+/** Government documents that exist only once the change has been filed. */
+export function isIssuedAfterFiling(itemLabel: string): boolean {
+  return ISSUED_AFTER_FILING.has(itemLabel);
+}

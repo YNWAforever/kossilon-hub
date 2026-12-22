@@ -89,7 +89,7 @@ describe("notification dispatch card", () => {
     fireEvent.click(screen.getByRole("button", { name: /派送待處理通知/ }));
 
     await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toContain("Email channel is not configured."),
+      expect(screen.getByRole("alert").textContent).toContain("尚未設定電郵發送渠道。"),
     );
   });
 

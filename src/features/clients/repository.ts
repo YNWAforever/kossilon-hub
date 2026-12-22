@@ -1070,10 +1070,16 @@ export function createClientRepository(
           input.shareholdingId,
         );
 
-        await tx`
+        // Once only, for the same reason as ceaseOfficer.
+        const ceased = await tx<{ id: string }[]>`
           update shareholdings set cessation_date = ${input.cessationDate}, updated_at = now()
           where id = ${input.shareholdingId} and company_id = ${input.companyId}
+            and cessation_date is null
+          returning id
         `;
+        if (ceased.length === 0) {
+          throw new Error("Shareholding has already ceased; the recorded cessation date is kept.");
+        }
 
         await writeTimelineEvent(tx, {
           companyId: input.companyId,
@@ -1187,11 +1193,17 @@ export function createClientRepository(
           input.controllerId,
         );
 
-        await tx`
+        // Once only, for the same reason as ceaseOfficer.
+        const ceased = await tx<{ id: string }[]>`
           update significant_controllers
           set cessation_date = ${input.cessationDate}, updated_at = now()
           where id = ${input.controllerId} and company_id = ${input.companyId}
+            and cessation_date is null
+          returning id
         `;
+        if (ceased.length === 0) {
+          throw new Error("Controller has already ceased; the recorded cessation date is kept.");
+        }
 
         await writeTimelineEvent(tx, {
           companyId: input.companyId,

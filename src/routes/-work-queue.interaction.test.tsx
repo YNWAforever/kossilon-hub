@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   dataMode: "production" as "demo" | "production",
   actorId: "admin",
   bulk: vi.fn(),
+  staff: vi.fn(),
   search: {
     view: "team",
     owner: "all",
@@ -64,6 +65,9 @@ vi.mock("@/features/work-items/server-fns", () => ({
   recommendWorkItemAssignees: mocks.recommend,
   assignWorkItem: mocks.assign,
   acknowledgeWorkItemEscalation: mocks.ack,
+}));
+vi.mock("@/features/annual-return/server-fns", () => ({
+  listAssignableStaff: mocks.staff,
 }));
 vi.mock("@/features/auth/auth-context-neon", () => ({
   useAuth: () => ({ session: { role: "Admin" } }),
@@ -118,6 +122,8 @@ beforeEach(() => {
   mocks.list.mockReset();
   mocks.recommend.mockReset();
   mocks.assign.mockReset();
+  mocks.staff.mockReset();
+  mocks.staff.mockResolvedValue([]);
 });
 
 const assignmentWork: PersistedWorkItem = {
@@ -405,6 +411,8 @@ describe("UC130/UC131 assignment recovery", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: /Amy Chan · Team A/ })).toBeNull(),
     );
+    // An empty list says why, and who can change it.
+    expect(screen.getByText(/沒有可分配的同事/).textContent).toContain("可處理周年申報工作");
     expect(confirmAssignment().disabled).toBe(true);
     mocks.recommend.mockResolvedValue(assignmentCandidates);
     await act(async () => {
@@ -498,7 +506,7 @@ describe("UC130/UC131 assignment recovery", () => {
     expect(confirmAssignment().disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "取消" }).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "關閉" }));
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     fireEvent.pointerDown(document.body);
     expect(screen.getByRole("dialog")).toBeTruthy();
@@ -1440,3 +1448,70 @@ async function openAckByTitle(title: string) {
   await waitFor(() => expect(button.disabled).toBe(false));
   fireEvent.click(button);
 }
+
+describe("M18 filter options and page structure", () => {
+  function renderQueue() {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+    });
+    return render(
+      <QueryClientProvider client={client}>
+        <WorkQueueRoute />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("offers every team owner and work type even when the page only holds one owner's rows", async () => {
+    mocks.search.owner = "amy";
+    mocks.list.mockResolvedValue({
+      items: [
+        { ...assignmentWork, ownerId: "amy", ownerName: "Amy Chan", ownerTeamName: "Team A" },
+      ],
+      nextCursor: null,
+    });
+    mocks.staff.mockResolvedValue([
+      { id: "amy", name: "Amy Chan", role: "Staff", teamId: "t", teamName: "Team A" },
+      { id: "bob", name: "Bob Lee", role: "Staff", teamId: "t", teamName: "Team A" },
+    ]);
+    renderQueue();
+    await screen.findAllByText(assignmentWork.title);
+    const ownerSelect = screen.getByLabelText("按負責同事篩選");
+    await waitFor(() =>
+      expect(within(ownerSelect).getByRole("option", { name: "Bob Lee · Team A" })).toBeTruthy(),
+    );
+    expect(within(ownerSelect).getByRole("option", { name: "Amy Chan · Team A" })).toBeTruthy();
+    const typeSelect = screen.getByLabelText("按工作類型篩選");
+    expect(within(typeSelect).getByRole("option", { name: "公司變更申請" })).toBeTruthy();
+    expect(within(typeSelect).getByRole("option", { name: "周年申報案件" })).toBeTruthy();
+    expect(mocks.staff).toHaveBeenCalledWith({ data: { limit: 200 } });
+  });
+
+  it("keeps the loaded page's owners when the staff list cannot load", async () => {
+    mocks.list.mockResolvedValue({
+      items: [
+        { ...assignmentWork, ownerId: "amy", ownerName: "Amy Chan", ownerTeamName: "Team A" },
+      ],
+      nextCursor: null,
+    });
+    mocks.staff.mockRejectedValue(new Error("Forbidden: staff actor has no assigned team."));
+    renderQueue();
+    await screen.findAllByText(assignmentWork.title);
+    expect(
+      within(screen.getByLabelText("按負責同事篩選")).getByRole("option", {
+        name: "Amy Chan · Team A",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("titles the page after its sidebar label, gives each table a header row and keeps paging inside main", async () => {
+    mocks.list.mockResolvedValue({ items: [assignmentWork], nextCursor: "next" });
+    renderQueue();
+    await screen.findAllByText(assignmentWork.title);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("工作");
+    const table = screen.getAllByRole("table")[0];
+    expect(within(table).getAllByRole("columnheader").length).toBeGreaterThan(0);
+    const main = screen.getByRole("main");
+    expect(within(main).getByRole("button", { name: /下一頁工作/ })).toBeTruthy();
+    expect(within(main).getByText(/本頁最多 50 項/)).toBeTruthy();
+  });
+});

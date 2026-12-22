@@ -105,9 +105,7 @@ test("English demo entry reaches the Crestview filing and client preview", async
     "https://kossilon-hub.vercel.app/en/request-access?intent=pilot",
   );
   await page.getByRole("button", { name: /Amy Chan/ }).click();
-  await expect(
-    page.getByRole("heading", { level: 1, name: "今日工作", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "主頁", exact: true })).toBeVisible();
 
   const pilot = page.getByRole("link", { name: "申請試行開通" });
   await expect(pilot).toHaveAttribute(
@@ -166,7 +164,7 @@ test("a demo identity still enters the action home and can sign out", async ({ p
   await page.goto("/login");
   await page.getByRole("button", { name: /Amy Chan/ }).click();
   await expect(page).toHaveURL(/\/today(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "今日工作", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "主頁", exact: true })).toBeVisible();
 
   // Sign-out lives in the sidebar, which is a drawer on mobile.
   if (info.project.name === "mobile390")

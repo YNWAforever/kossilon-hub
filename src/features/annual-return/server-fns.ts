@@ -1,5 +1,6 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { optionalSearch } from "@/lib/optional-search";
 import { assertStaffAccess } from "@/features/auth/authorization";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type {
@@ -47,7 +48,7 @@ const PAYMENT_STATUSES = [
 ] as const;
 
 const annualReturnStatusSchema = z.enum(ANNUAL_RETURN_STATUSES);
-const listAnnualReturnCasesSchema = z
+export const listAnnualReturnCasesSchema = z
   .object({
     activeOnly: z.boolean().optional(),
     ownerId: z.string().guid().optional(),
@@ -61,7 +62,7 @@ const listAnnualReturnCasesSchema = z
     includeFixtures: z.boolean().optional(),
     // Bounded so a caller cannot ask for the whole table in one request, and
     // trimmed so a whitespace-only search is the same as no search.
-    q: z.string().trim().min(1).max(120).optional(),
+    q: optionalSearch(120),
     cursor: z.string().max(512).optional(),
     limit: z.number().int().min(1).max(500).optional(),
   })
@@ -608,6 +609,25 @@ export async function updateAnnualReturnStatusForActor(
   }
 }
 
+const stepBackInput = z.object({
+  caseId: z.string().guid(),
+  expectedStatus: annualReturnStatusSchema,
+  reason: z.string().trim().min(1, "請填寫退回原因。").max(500, "退回原因不能超過 500 字。"),
+});
+
+export async function stepBackAnnualReturnCaseForActor(
+  actor: AuthenticatedActor,
+  input: z.input<typeof stepBackInput>,
+  dependencies: AnnualReturnCaseCommandDependencies,
+) {
+  const data = stepBackInput.parse(input);
+  const actorId = requireStaffUserId(actor);
+  const current = await dependencies.repository.getCase(data.caseId);
+  if (!current) throw new Error("Annual return case not found.");
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), current);
+  return dependencies.repository.stepBackStatus({ ...data, actorId });
+}
+
 export async function updateAnnualReturnChecklistItemForActor(
   actor: AuthenticatedActor,
   input: {
@@ -1124,6 +1144,13 @@ export const updateAnnualReturnStatus = createServerFn({ method: "POST" })
   .handler(({ data }) =>
     withAnnualReturnActorRepository((repository, actor) =>
       updateAnnualReturnStatusForActor(actor, data, { repository }),
+    ),
+  );
+export const stepBackAnnualReturnCase = createServerFn({ method: "POST" })
+  .validator(stepBackInput)
+  .handler(({ data }) =>
+    withAnnualReturnActorRepository((repository, actor) =>
+      stepBackAnnualReturnCaseForActor(actor, data, { repository }),
     ),
   );
 export const recordAnnualReturnReminder = createServerFn({ method: "POST" })

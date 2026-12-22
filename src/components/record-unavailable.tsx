@@ -14,11 +14,14 @@ import { Button } from "@/components/ui/button";
  * not load" means try again — so only the second offers a retry.
  */
 export function RecordUnavailable({
+  eyebrow = "工作",
   title,
   message,
   back,
   onRetry,
 }: {
+  /** The sidebar section the record belongs to: 工作 for cases, 客戶 for clients. */
+  eyebrow?: string;
   title: string;
   /** Why, in words the user can act on. Never a raw server error. */
   message?: string;
@@ -28,7 +31,7 @@ export function RecordUnavailable({
 }) {
   return (
     <main className="flex-1 space-y-4 p-4 md:p-6">
-      <PageHeader eyebrow="案件與客戶" title={title} />
+      <PageHeader eyebrow={eyebrow} title={title} />
       {message ? (
         <p role={onRetry ? "alert" : undefined} className="text-sm text-muted-foreground">
           {message}

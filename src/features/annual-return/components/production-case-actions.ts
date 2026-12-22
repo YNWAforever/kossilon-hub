@@ -5,6 +5,7 @@ import {
   updateAnnualReturnChecklistItem,
   updateAnnualReturnFilingProof,
   updateAnnualReturnPayment,
+  stepBackAnnualReturnCase,
   updateAnnualReturnStatus,
 } from "../server-fns";
 import type { AnnualReturnStatus, ChecklistStatus, PaymentStatus } from "../types";
@@ -12,6 +13,7 @@ import type { AnnualReturnStatus, ChecklistStatus, PaymentStatus } from "../type
 export type ProductionCaseCommandAdapters = {
   assignOwner: typeof assignAnnualReturnCaseOwner;
   updateStatus: typeof updateAnnualReturnStatus;
+  stepBack: typeof stepBackAnnualReturnCase;
   updateChecklist: typeof updateAnnualReturnChecklistItem;
   updatePayment: typeof updateAnnualReturnPayment;
   addNote: typeof addAnnualReturnCaseNote;
@@ -22,6 +24,7 @@ export type ProductionCaseCommandAdapters = {
 const defaultProductionCaseCommands: ProductionCaseCommandAdapters = {
   assignOwner: assignAnnualReturnCaseOwner,
   updateStatus: updateAnnualReturnStatus,
+  stepBack: stepBackAnnualReturnCase,
   updateChecklist: updateAnnualReturnChecklistItem,
   updatePayment: updateAnnualReturnPayment,
   addNote: addAnnualReturnCaseNote,
@@ -42,6 +45,8 @@ export function createProductionCaseActions(
     assignOwner: (ownerId: string) => commands.assignOwner({ data: { caseId, ownerId } }),
     updateStatus: (nextStatus: AnnualReturnStatus) =>
       commands.updateStatus({ data: { caseId, nextStatus, ...version() } }),
+    stepBack: (input: { expectedStatus: AnnualReturnStatus; reason: string }) =>
+      commands.stepBack({ data: { caseId, ...input } }),
     updateChecklist: (input: {
       itemId: string;
       status: ChecklistStatus;

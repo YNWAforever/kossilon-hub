@@ -50,7 +50,14 @@ vi.mock("@/features/checklist-templates/server-fns", () => ({
 vi.mock("@/features/clients/server-fns", () => ({
   listClientAssignmentOptions: serverFns.listClientAssignmentOptions,
 }));
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("./create-case-dialog", () => ({
+  CreateCaseDialog: ({ onCreated }: { onCreated: (id: string) => void }) => (
+    <button onClick={() => onCreated("new-case")}>finish create</button>
+  ),
+}));
 vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => navigate,
   Link: ({ children }: { children: ReactNode }) => <a href="/annual-returns">{children}</a>,
 }));
 
@@ -527,5 +534,15 @@ describe("production annual return command center", () => {
     renderBoard();
     await screen.findByText("沒有符合篩選條件的周年申報案件。");
     expect(screen.queryByRole("checkbox", { name: "包含測試資料（Admin 診斷）" })).toBeNull();
+  });
+
+  it("opens the case it has just created", async () => {
+    serverFns.listAnnualReturnCasePage.mockResolvedValue({ cases: [], nextCursor: null });
+    renderBoard();
+    fireEvent.click(await screen.findByRole("button", { name: "finish create" }));
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/annual-returns/$id",
+      params: { id: "new-case" },
+    });
   });
 });

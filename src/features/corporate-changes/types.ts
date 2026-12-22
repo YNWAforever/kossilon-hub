@@ -74,6 +74,7 @@ export type CorporateChangeRequest = {
 };
 
 export type CorporateChangeRequestDetail = CorporateChangeRequest & {
+  companyName: string;
   checklistItems: CorporateChangeChecklistItem[];
 };
 

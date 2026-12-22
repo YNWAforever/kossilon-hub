@@ -21,7 +21,7 @@ export function DemoIncorporationNotice({ variant }: Props) {
 
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="案件與客戶" title={copy.title} />
+      <PageHeader eyebrow="工作" title={copy.title} />
       <DemoUnavailable message={copy.message} />
     </main>
   );

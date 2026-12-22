@@ -1,10 +1,15 @@
+import { evidenceKindOf } from "./evidence-file-types";
 import type postgres from "postgres";
 import {
   createDocumentRepository,
   type DocumentRepository,
   type PrivateDocument,
 } from "@/features/documents/repository";
-import { canApproveDocument, documentSafetyOf } from "@/features/documents/safety";
+import {
+  canApproveDocument,
+  canReturnDocument,
+  documentSafetyOf,
+} from "@/features/documents/safety";
 import { DocumentVersionConflictError } from "@/features/documents/version-conflict";
 import { getSqlClient, type SqlClient } from "@/server/db/client";
 import { createAnnualReturnRepository, type AnnualReturnRepository } from "./repository";
@@ -43,8 +48,6 @@ export type AnnualReturnEvidenceServiceDependencies = {
   annualReturnRepositoryFactory?: (sql: EvidenceSqlClient) => AnnualReturnRepository;
 };
 
-const checklistEvidenceCategories = new Set(["identity", "registry", "signature", "other"]);
-
 function withTransaction<T>(
   client: EvidenceSqlClient,
   handler: (transaction: EvidenceTransaction) => Promise<T>,
@@ -58,6 +61,7 @@ function requireDocumentForCase(
   document: PrivateDocument | null,
   caseItem: AnnualReturnCase | null,
   caseId: string,
+  returning = false,
 ): { document: PrivateDocument; caseItem: AnnualReturnCase } {
   if (!document) {
     throw new Error("Document not found.");
@@ -68,7 +72,7 @@ function requireDocumentForCase(
   if (document.caseId !== caseId || document.companyId !== caseItem.companyId) {
     throw new Error("Document does not belong to this annual return case.");
   }
-  if (document.uploadStatus !== "available") {
+  if (document.uploadStatus !== "available" && !(returning && canReturnDocument(document))) {
     throw new Error("Only available documents may be reviewed.");
   }
 
@@ -121,7 +125,8 @@ export function createAnnualReturnEvidenceService(
             annualReturns.getCase(input.caseId),
           ]);
 
-          const validated = requireDocumentForCase(document, caseItem, input.caseId);
+          const returning = input.decision === "rejected";
+          const validated = requireDocumentForCase(document, caseItem, input.caseId, returning);
           if (
             !input.expectedDocumentVersionId ||
             validated.document.currentVersionId !== input.expectedDocumentVersionId
@@ -146,29 +151,30 @@ export function createAnnualReturnEvidenceService(
            * Checked before `assertCanMutateCase` and before any write, so a
            * refusal changes nothing.
            */
-          if (!canApproveDocument(documentSafetyOf(validated.document))) {
+          if (
+            !canApproveDocument(documentSafetyOf(validated.document)) &&
+            !(returning && canReturnDocument(validated.document))
+          ) {
             throw new Error(
               "Document safety is unverified, so it cannot be approved or rejected until a genuine scan completes.",
             );
           }
 
+          const kind = evidenceKindOf(validated.document.category);
           let action: AnnualReturnAction;
           let checklistItem: AnnualReturnChecklistItem | undefined;
 
-          if (validated.document.category === "payment") {
+          if (kind === "payment") {
             if (input.checklistItemId) {
               throw new Error("Payment evidence cannot target a checklist item.");
             }
             action = "update_payment";
-          } else if (validated.document.category === "receipt") {
+          } else if (kind === "filing") {
             if (input.checklistItemId) {
               throw new Error("Receipt evidence cannot target a checklist item.");
             }
             action = "update_filing_proof";
           } else {
-            if (!checklistEvidenceCategories.has(validated.document.category)) {
-              throw new Error("Document category is not reviewable annual return evidence.");
-            }
             if (!input.checklistItemId) {
               throw new Error("Checklist evidence requires a checklist item.");
             }
@@ -212,7 +218,7 @@ export function createAnnualReturnEvidenceService(
           });
 
           let updatedCase = lockedCaseItem;
-          if (validated.document.category === "payment") {
+          if (kind === "payment") {
             const acceptedProofId = lockedCaseItem.payment?.paymentProofDocumentId;
             const preservesAcceptedProof =
               input.decision === "rejected" &&
@@ -230,7 +236,7 @@ export function createAnnualReturnEvidenceService(
                 actorId: input.actorId,
               });
             }
-          } else if (validated.document.category !== "receipt" && checklistItem) {
+          } else if (checklistItem) {
             const preservesAcceptedProof =
               input.decision === "rejected" &&
               checklistItem.status === "Verified" &&
@@ -290,7 +296,7 @@ export function createAnnualReturnEvidenceService(
 
           const validated = requireDocumentForCase(document, caseItem, input.caseId);
 
-          if (validated.document.category !== "receipt") {
+          if (evidenceKindOf(validated.document.category) !== "filing") {
             throw new Error("Filing confirmation must use a receipt document.");
           }
           if (validated.document.reviewStatus !== "verified") {

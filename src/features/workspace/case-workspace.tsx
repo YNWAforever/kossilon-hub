@@ -5,6 +5,8 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ActionUrgency } from "./action-model";
+import { InternalLink } from "@/components/internal-link";
+import { returnLabel } from "@/features/workspace/return-label";
 
 export type CaseWorkspaceStepState = "done" | "current" | "upcoming";
 export type CaseWorkspaceStep = {
@@ -101,11 +103,11 @@ export function CaseInlineActionPanel({
 }
 
 export function CaseWorkspaceShell({
-  eyebrow = "案件與客戶",
+  eyebrow = "工作",
   title,
   subtitle,
   backHref,
-  backLabel = "返回工作列表",
+  backLabel,
   headerActions,
   notice,
   meta,
@@ -168,7 +170,9 @@ export function CaseWorkspaceShell({
         actions={
           <>
             <Button asChild variant="outline" className="min-h-11">
-              <a href={backHref}>{backLabel}</a>
+              <InternalLink href={backHref}>
+                {backLabel ?? returnLabel(backHref, "返回工作")}
+              </InternalLink>
             </Button>
             {headerActions}
           </>

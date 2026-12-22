@@ -5,9 +5,9 @@ import { AUDIT_ACCOUNT_ROLES, type AuditAccount } from "../scripts/audit-staging
 export type StaffLanding = { url: RegExp; heading: string };
 export const PRODUCTION_STAFF_LANDING: StaffLanding = {
   url: /\/today(?:\?|$)/,
-  heading: "今日工作",
+  heading: "主頁",
 };
-export const DEMO_STAFF_LANDING: StaffLanding = { url: /\/today(?:\?|$)/, heading: "今日工作" };
+export const DEMO_STAFF_LANDING: StaffLanding = { url: /\/today(?:\?|$)/, heading: "主頁" };
 
 /** Shared landing assertions; role evidence must come from the authenticated UI. */
 export async function assertAuditPersona(

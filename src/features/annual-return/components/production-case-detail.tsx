@@ -1,5 +1,9 @@
+import { isCaseCommandRefusal } from "../command-refusal";
+import { FILING_CONFIRMATION_CATEGORIES, PAYMENT_PROOF_CATEGORIES } from "../evidence-file-types";
+import { stepBackTarget, isAllowedStatusTransition } from "../workflow";
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
 import { LoadingRows } from "@/components/ui/skeleton";
+import { userErrorMessage } from "@/lib/user-error-message";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 import { CaseFindings } from "./case-findings";
 import { CaseHandoff } from "./case-handoff";
@@ -60,6 +64,8 @@ import {
   type ChecklistStatus,
   type PaymentStatus,
 } from "../types";
+import { InternalLink } from "@/components/internal-link";
+import { returnLabel } from "@/features/workspace/return-label";
 
 type MutationError = Error | null;
 type ChecklistMutationInput = {
@@ -76,7 +82,7 @@ const paymentStatuses: PaymentStatus[] = [
 ];
 
 function errorMessage(error: MutationError): string | null {
-  return error ? error.message : null;
+  return error ? userErrorMessage(error) : null;
 }
 
 function isUuid(value: string): boolean {
@@ -124,9 +130,11 @@ export function ProductionAnnualReturnCaseDetail(props: CaseDetailProps) {
 function CaseNotFound({ returnTo }: Pick<CaseDetailProps, "returnTo">) {
   return (
     <main className="flex-1 space-y-3 p-6">
-      <PageHeader eyebrow="案件與客戶" title="找不到案件" />
+      <PageHeader eyebrow="工作" title="找不到案件" />
       <Button asChild>
-        <a href={caseReturnPath(returnTo)}>返回工作列表</a>
+        <InternalLink href={caseReturnPath(returnTo)}>
+          {returnLabel(caseReturnPath(returnTo), "返回工作")}
+        </InternalLink>
       </Button>
     </main>
   );
@@ -170,7 +178,13 @@ function CaseDetail({
     filters: { mutationKey: annualReturnQueryKeys.detail(caseId), status: "pending" },
     select: () => true,
   });
-  const requireCaseReadback = () => {
+  const requireCaseReadback = (error: Error) => {
+    if (isCaseCommandRefusal(error)) {
+      // Refused, so nothing to verify: stay here, show why, and refresh in case
+      // the page was out of date.
+      void queryClient.invalidateQueries({ queryKey: annualReturnQueryKeys.detail(caseId) });
+      return;
+    }
     uncertainCase.current = true;
     if (caseAlive.current) setCaseRecovery("required");
   };
@@ -201,6 +215,7 @@ function CaseDetail({
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>("Payment pending");
   const [paymentProofDocumentId, setPaymentProofDocumentId] = useState("");
   const [note, setNote] = useState("");
+  const [stepBackReason, setStepBackReason] = useState("");
   const noteSubmission = useRef<string | null>(null);
   const noteRecovering = useRef(false);
   const [noteRecovery, setNoteRecovery] = useState<"none" | "required" | "reading" | "checked">(
@@ -245,9 +260,9 @@ function CaseDetail({
     mutationKey: commandKey,
     mutationFn: actions.assignOwner,
     retry: false,
-    onError: () => {
-      ownerNeedsRead.current = true;
-      requireCaseReadback();
+    onError: (error: Error) => {
+      ownerNeedsRead.current = !isCaseCommandRefusal(error);
+      requireCaseReadback(error);
     },
     onSettled: () => {
       ownerSubmitting.current = false;
@@ -265,6 +280,15 @@ function CaseDetail({
     onSuccess: (updated) => {
       updateCaseCacheAndConfirm("已更新案件狀態。")(updated);
       setNextActionOpen(false);
+    },
+  });
+  const stepBackMutation = useMutation({
+    mutationKey: commandKey,
+    mutationFn: actions.stepBack,
+    retry: false,
+    onSuccess: (updated) => {
+      setStepBackReason("");
+      updateCaseCacheAndConfirm("已退回上一步。")(updated);
     },
   });
   const checklistMutation = useMutation({
@@ -310,9 +334,9 @@ function CaseDetail({
     mutationKey: commandKey,
     mutationFn: actions.acceptReceipt,
     retry: false,
-    onError: () => {
-      receiptNeedsRead.current = true;
-      requireCaseReadback();
+    onError: (error: Error) => {
+      receiptNeedsRead.current = !isCaseCommandRefusal(error);
+      requireCaseReadback(error);
     },
     onSettled: () => {
       receiptSubmitting.current = false;
@@ -404,7 +428,7 @@ function CaseDetail({
   if (caseRecovery !== "none")
     return (
       <main className="flex-1 space-y-3 p-6">
-        <PageHeader eyebrow="案件與客戶" title="案件操作結果待核實" />
+        <PageHeader eyebrow="工作" title="案件操作結果待核實" />
         <p role="alert">案件或清單操作結果未確認。請先重新核對案件及就緒資料，避免重複操作。</p>
         {caseRecovery === "failed" ? (
           <p role="status">尚未核實案件結果。請稍後重新核對；沒有重試寫入。</p>
@@ -417,7 +441,9 @@ function CaseDetail({
           重新核對案件結果
         </Button>
         <Button asChild>
-          <a href={caseReturnPath(returnTo)}>返回工作列表</a>
+          <InternalLink href={caseReturnPath(returnTo)}>
+            {returnLabel(caseReturnPath(returnTo), "返回工作")}
+          </InternalLink>
         </Button>
       </main>
     );
@@ -429,9 +455,9 @@ function CaseDetail({
   if (caseQuery.isError) {
     return (
       <main className="flex-1 space-y-3 p-6">
-        <PageHeader eyebrow="案件與客戶" title="無法載入周年申報案件" />
+        <PageHeader eyebrow="工作" title="無法載入周年申報案件" />
         <p role="alert" className="text-sm text-destructive">
-          {caseQuery.error.message}
+          {userErrorMessage(caseQuery.error, "未能載入此案件，請稍後再試。")}
         </p>
         <Button
           type="button"
@@ -442,7 +468,9 @@ function CaseDetail({
           重新載入案件資料
         </Button>
         <Button asChild>
-          <a href={caseReturnPath(returnTo)}>返回工作列表</a>
+          <InternalLink href={caseReturnPath(returnTo)}>
+            {returnLabel(caseReturnPath(returnTo), "返回工作")}
+          </InternalLink>
         </Button>
       </main>
     );
@@ -458,6 +486,12 @@ function CaseDetail({
   const locked = Boolean(
     caseItem.lockedAt || caseItem.completedAt || caseItem.currentStatus === "Completed",
   );
+
+  // The server prepares a package from one status only.
+  const packetStatusReached = isAllowedStatusTransition(caseItem.currentStatus, "NAR1 prepared");
+  const packetPrepared =
+    ANNUAL_RETURN_STATUSES.indexOf(caseItem.currentStatus) >=
+    ANNUAL_RETURN_STATUSES.indexOf("NAR1 prepared");
 
   const guidance = buildAnnualCaseGuidance(caseItem);
 
@@ -612,7 +646,7 @@ function CaseDetail({
                   {blocker.message}
                   {blocker.action !== `/annual-returns/${caseItem.id}` ? (
                     <Button asChild variant="link" className="ml-2 underline">
-                      <a href={blocker.action}>開啟文件</a>
+                      <InternalLink href={blocker.action}>開啟文件</InternalLink>
                     </Button>
                   ) : null}
                 </li>
@@ -654,7 +688,7 @@ function CaseDetail({
               id="next-payment-proof-document"
               label="下一步付款證明文件"
               caseId={caseItem.id}
-              categories={["payment", "receipt", "other"]}
+              categories={PAYMENT_PROOF_CATEGORIES}
               value={paymentProofDocumentId}
               onChange={setPaymentProofDocumentId}
               disabled={locked || paymentMutation.isPending}
@@ -712,7 +746,7 @@ function CaseDetail({
               id="next-confirmation-document"
               label="下一步已核對回條文件"
               caseId={caseItem.id}
-              categories={["receipt", "submission", "registry"]}
+              categories={FILING_CONFIRMATION_CATEGORIES}
               value={confirmationDocumentId}
               onChange={setConfirmationDocumentId}
               disabled={locked || receiptRecorded || receiptMutation.isPending}
@@ -752,7 +786,7 @@ function CaseDetail({
                   {blocker.message}
                   {blocker.action !== `/annual-returns/${caseItem.id}` ? (
                     <Button asChild variant="link" className="ml-2 underline">
-                      <a href={blocker.action}>處理</a>
+                      <InternalLink href={blocker.action}>處理</InternalLink>
                     </Button>
                   ) : null}
                 </li>
@@ -773,7 +807,8 @@ function CaseDetail({
     </CaseInlineActionPanel>
   ) : undefined;
 
-  const caseOperations = (
+  const stepBackStatus = stepBackTarget(caseItem.currentStatus);
+  const caseOperations = locked ? null : (
     <section className="border-b pb-4">
       <h2 className="text-base font-semibold">案件操作</h2>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
@@ -815,7 +850,11 @@ function CaseDetail({
               value={nextStatus}
               onChange={(event) => setNextStatus(event.target.value as AnnualReturnStatus)}
             >
-              {ANNUAL_RETURN_STATUSES.map((status) => (
+              {ANNUAL_RETURN_STATUSES.filter(
+                (status) =>
+                  status === caseItem.currentStatus ||
+                  isAllowedStatusTransition(caseItem.currentStatus, status),
+              ).map((status) => (
                 <option key={status} value={status}>
                   {annualReturnStatusLabel(status)}
                 </option>
@@ -825,6 +864,7 @@ function CaseDetail({
               disabled={
                 locked ||
                 statusMutation.isPending ||
+                stepBackMutation.isPending ||
                 packetMutation.isPending ||
                 nextStatus === caseItem.currentStatus
               }
@@ -842,6 +882,41 @@ function CaseDetail({
           <MutationMessage error={statusMutation.error} />
         </div>
       </div>
+      {stepBackStatus ? (
+        <div className="mt-4 rounded-md border p-3">
+          <label className="block text-sm font-medium" htmlFor="step-back-reason">
+            退回原因
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            申報表須重做時使用，由管理員、所屬團隊經理或覆核人操作。原因會寫入審計記錄。
+          </p>
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            <Input
+              id="step-back-reason"
+              className="min-w-0 flex-1"
+              maxLength={500}
+              value={stepBackReason}
+              onChange={(event) => setStepBackReason(event.target.value)}
+            />
+            <Button
+              type="button"
+              disabled={
+                !stepBackReason.trim() || stepBackMutation.isPending || statusMutation.isPending
+              }
+              onClick={() =>
+                stepBackMutation.mutate({
+                  expectedStatus: caseItem.currentStatus,
+                  reason: stepBackReason.trim(),
+                })
+              }
+            >
+              <PendingIcon pending={stepBackMutation.isPending} />
+              退回至「{annualReturnStatusLabel(stepBackStatus)}」
+            </Button>
+          </div>
+          <MutationMessage error={stepBackMutation.error} />
+        </div>
+      ) : null}
     </section>
   );
 
@@ -863,7 +938,7 @@ function CaseDetail({
               </p>
               <p className="text-xs text-muted-foreground">{checklistStatusLabel(item.status)}</p>
             </div>
-            {inlineDocumentsActive ? null : (
+            {inlineDocumentsActive || locked ? null : (
               <Button
                 disabled={locked || pendingChecklistItemIds.includes(item.id)}
                 onClick={() => submitChecklistItem(item, false)}
@@ -883,7 +958,11 @@ function CaseDetail({
   const paymentSection = (
     <section className="border-b pb-4">
       <h2 className="text-base font-semibold">付款</h2>
-      {inlinePaymentActive ? (
+      {locked ? (
+        <p className="mt-3 text-sm">
+          {paymentStatusLabel(caseItem.payment?.status ?? "Not invoiced")}
+        </p>
+      ) : inlinePaymentActive ? (
         <p className="mt-3 text-sm text-muted-foreground">
           請使用上方「下一步」確認付款資料，避免重複更新。
         </p>
@@ -892,7 +971,7 @@ function CaseDetail({
           <div className="mt-3 grid gap-3 md:grid-cols-[12rem_minmax(0,1fr)_auto]">
             <Select
               aria-label="付款狀態"
-              className="w-full"
+              className="w-full self-end"
               value={paymentStatus}
               onChange={(event) => setPaymentStatus(event.target.value as PaymentStatus)}
             >
@@ -907,7 +986,7 @@ function CaseDetail({
               id="payment-proof-document"
               label="付款證明文件"
               caseId={caseItem.id}
-              categories={["payment", "receipt", "other"]}
+              categories={PAYMENT_PROOF_CATEGORIES}
               value={paymentProofDocumentId}
               onChange={setPaymentProofDocumentId}
               disabled={locked || paymentMutation.isPending}
@@ -918,6 +997,7 @@ function CaseDetail({
                 paymentMutation.isPending ||
                 (paymentStatus === "Payment received" && !isUuid(paymentProofDocumentId))
               }
+              className="self-end"
               onClick={() => savePayment(false)}
               type="button"
             >
@@ -931,7 +1011,7 @@ function CaseDetail({
     </section>
   );
 
-  const packetSection = (
+  const packetSection = locked ? null : (
     <section className="border-b pb-4">
       <h2 className="text-base font-semibold">交件套件</h2>
       <p className="mt-1 text-sm text-muted-foreground">
@@ -951,7 +1031,7 @@ function CaseDetail({
             {blocker.message}
             {blocker.action !== `/annual-returns/${caseItem.id}` ? (
               <Button asChild variant="link" className="ml-2 underline">
-                <a href={blocker.action}>處理</a>
+                <InternalLink href={blocker.action}>處理</InternalLink>
               </Button>
             ) : null}
           </li>
@@ -961,12 +1041,18 @@ function CaseDetail({
         <p className="mt-3 text-sm text-muted-foreground">
           請使用上方「下一步」準備套件，避免重複更新案件狀態。
         </p>
+      ) : packetPrepared ? (
+        <p className="mt-3 text-sm text-muted-foreground">套件已準備，請於下方覆核及批准。</p>
       ) : (
         <>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button
               disabled={
-                locked || packetMutation.isPending || statusMutation.isPending || !packetReady
+                locked ||
+                packetMutation.isPending ||
+                statusMutation.isPending ||
+                !packetReady ||
+                !packetStatusReached
               }
               onClick={() => preparePacket(false)}
               type="button"
@@ -976,35 +1062,50 @@ function CaseDetail({
               準備交件套件
             </Button>
           </div>
+          {!locked && !packetStatusReached ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              案件狀態更新至「{annualReturnStatusLabel("Payment received")}」後，便可準備套件。
+            </p>
+          ) : null}
           <MutationMessage error={packetMutation.error} />
         </>
       )}
     </section>
   );
 
-  const receiptSection = inlineReceiptActive ? null : (
+  const receiptSection = inlineReceiptActive ? null : locked ? (
+    <section className="border-b pb-4">
+      <h2 className="text-base font-semibold">遞交回條</h2>
+      <p className="mt-2 break-words text-sm">遞交編號：{caseItem.filingReference ?? "未有登記"}</p>
+    </section>
+  ) : (
     <section className="pb-2">
       <h2 className="text-base font-semibold">接納遞交回條</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        先在客戶入口以「遞交回條」類別上載公司註冊處回條，掃描後到文件頁核對，便可在此選取。
+      </p>
       <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-        <Input
-          aria-label="遞交編號"
-          disabled={locked || receiptRecorded || receiptMutation.isPending}
-          className="w-full min-w-0"
-          placeholder="遞交編號"
-          value={filingReference}
-          onChange={(event) => setFilingReference(event.target.value)}
-        />
+        <label className="block min-w-0 self-end text-sm font-medium">
+          遞交編號
+          <Input
+            disabled={locked || receiptRecorded || receiptMutation.isPending}
+            className="mt-1 w-full min-w-0 font-normal"
+            value={filingReference}
+            onChange={(event) => setFilingReference(event.target.value)}
+          />
+        </label>
         <DocumentPicker
           actorScope={actorScope}
           id="confirmation-document"
           label="已核對回條文件"
           caseId={caseItem.id}
-          categories={["receipt", "submission", "registry"]}
+          categories={FILING_CONFIRMATION_CATEGORIES}
           value={confirmationDocumentId}
           onChange={setConfirmationDocumentId}
           disabled={locked || receiptRecorded || receiptMutation.isPending}
         />
         <Button
+          className="self-end"
           disabled={
             locked ||
             receiptRecorded ||
@@ -1034,33 +1135,37 @@ function CaseDetail({
   const notesSection = (
     <section className="border-b pb-4">
       <h2 className="text-base font-semibold">備註</h2>
-      <Textarea
-        aria-label="案件備註"
-        className="mt-3 min-h-24 w-full resize-y"
-        value={note}
-        onChange={(event) => {
-          setNote(event.target.value);
-          if (noteRecovery === "checked") setNoteRecovery("none");
-        }}
-      />
-      <Button
-        className="mt-2"
-        disabled={locked || noteBlocked || noteMutation.isPending || !note.trim()}
-        onClick={() => {
-          if (locked || noteBlocked || noteSubmission.current !== null || !note.trim()) return;
-          noteSubmission.current = note;
-          setNoteRecovery("none");
-          noteMutation.mutate(note.trim());
-        }}
-        type="button"
-      >
-        <PendingIcon pending={noteMutation.isPending} />
-        <MessageSquarePlus aria-hidden className="h-4 w-4" />
-        加入備註
-      </Button>
+      {locked ? null : (
+        <>
+          <Textarea
+            aria-label="案件備註"
+            className="mt-3 min-h-24 w-full resize-y"
+            value={note}
+            onChange={(event) => {
+              setNote(event.target.value);
+              if (noteRecovery === "checked") setNoteRecovery("none");
+            }}
+          />
+          <Button
+            className="mt-2"
+            disabled={locked || noteBlocked || noteMutation.isPending || !note.trim()}
+            onClick={() => {
+              if (locked || noteBlocked || noteSubmission.current !== null || !note.trim()) return;
+              noteSubmission.current = note;
+              setNoteRecovery("none");
+              noteMutation.mutate(note.trim());
+            }}
+            type="button"
+          >
+            <PendingIcon pending={noteMutation.isPending} />
+            <MessageSquarePlus aria-hidden className="h-4 w-4" />
+            加入備註
+          </Button>
+        </>
+      )}
       {noteBlocked ? (
         <div role="alert" className="mt-2 space-y-2 text-sm text-destructive">
-          <p>{noteMutation.error?.message}</p>
+          <p>{userErrorMessage(noteMutation.error, "未能儲存備註。")}</p>
           <p>備註儲存結果未能核實。草稿已保留，請先核對已儲存備註；沒有自動重試寫入。</p>
           <Button
             type="button"
@@ -1104,7 +1209,7 @@ function CaseDetail({
           <LoadingRows label="正在載入備註…" rows={2} className="p-0" />
         ) : notesQuery.isError ? (
           <div role="alert" className="space-y-2 text-sm text-destructive">
-            <p>{notesQuery.error.message}</p>
+            <p>{userErrorMessage(notesQuery.error, "未能載入備註。")}</p>
             <Button
               type="button"
               className="min-h-11"
@@ -1137,7 +1242,7 @@ function CaseDetail({
         <LoadingRows label="正在載入記錄…" rows={3} className="mt-3 p-0" />
       ) : historyQuery.isError ? (
         <div role="alert" className="mt-3 space-y-2 text-sm text-destructive">
-          <p>{historyQuery.error.message}</p>
+          <p>{userErrorMessage(historyQuery.error, "未能載入記錄。")}</p>
           <Button
             type="button"
             className="min-h-11"
@@ -1182,7 +1287,7 @@ function CaseDetail({
         <p className="mt-2 text-sm text-muted-foreground">正在載入送達證據…</p>
       ) : reminderEvidenceQuery.isError ? (
         <p role="alert" className="mt-2 text-sm text-destructive">
-          {reminderEvidenceQuery.error.message}
+          {userErrorMessage(reminderEvidenceQuery.error, "未能載入送達證據。")}
         </p>
       ) : (
         <div className="mt-2">
@@ -1202,8 +1307,8 @@ function CaseDetail({
       <h2 className="text-base font-semibold">WhatsApp 提醒</h2>
       {!reminderChannelConfigured ? (
         <p className="mt-2 text-sm text-muted-foreground">
-          未設定 WhatsApp 頻道，系統唔會發出訊息。請用你哋自己嘅 WhatsApp
-          聯絡客戶，並喺案件備註記錄已提醒。
+          未設定 WhatsApp 頻道，系統不會發出訊息。請使用貴公司的 WhatsApp
+          聯絡客戶，並在案件備註記錄已提醒。
         </p>
       ) : (
         <div className="mt-3 space-y-2">
@@ -1249,7 +1354,7 @@ function CaseDetail({
   return (
     <CaseWorkspaceShell
       key={caseId}
-      eyebrow="案件與客戶"
+      eyebrow="工作"
       title={caseItem.companyName}
       subtitle={`申報年度 ${caseItem.returnYear}`}
       backHref={caseReturnPath(returnTo)}

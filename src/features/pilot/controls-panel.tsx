@@ -1,3 +1,4 @@
+import { formatDateTime } from "@/lib/format-date";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -22,13 +23,7 @@ const pauses: Record<EmergencyPauseId, string> = {
   staff_invitations: "職員邀請",
 };
 const states = { open: "待接受", revoked: "已撤銷", expired: "已過期", accepted: "已接受" };
-function localTime(value: string) {
-  return new Date(value).toLocaleString("zh-HK", {
-    timeZone: "Asia/Hong_Kong",
-    dateStyle: "short",
-    timeStyle: "short",
-  });
-}
+const localTime = formatDateTime;
 
 export function PilotControlsPanel() {
   const query = useQuery({

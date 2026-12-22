@@ -1,3 +1,4 @@
+import { rejectionReasonText } from "../features/documents/rejection-reasons";
 import { checklistItemText } from "@/lib/checklist-item-label";
 import { ChecklistItemLabel } from "@/components/checklist-item-label";
 import { pageTitle } from "@/lib/page-title";
@@ -33,7 +34,12 @@ import {
 } from "../features/documents/server-fns";
 import { fetchDocumentFile, saveDocumentFile } from "../features/documents/download-client";
 import { sendFileInChunks, uploadProgressLabel } from "../lib/chunked-upload";
-import { DOCUMENT_CATEGORIES, type DocumentCategory } from "../features/documents/types";
+import {
+  CLIENT_UPLOAD_CATEGORIES,
+  DOCUMENT_CATEGORIES,
+  EXTENSIONS_BY_CATEGORY,
+  type DocumentCategory,
+} from "../features/documents/types";
 import {
   classifyUploadFailure,
   createUploadJournal,
@@ -41,6 +47,9 @@ import {
   matchesUploadFile,
   type UploadAttempt,
 } from "../features/documents/upload-resume";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { formatHKD } from "@/lib/format-money";
+import { clientDocumentStatus } from "../features/documents/client-document-status";
 
 import {
   type AnnualReturnCase,
@@ -138,7 +147,7 @@ function PortalRoute() {
           </Button>
           {actor?.role !== "Client" ? (
             <Button asChild>
-              <Link to="/today">返回今日工作</Link>
+              <Link to="/today">返回主頁</Link>
             </Button>
           ) : null}
         </main>
@@ -199,7 +208,7 @@ function PortalRoute() {
             <Link to="/annual-returns">瀏覽周年申報</Link>
           </Button>
           <Button asChild>
-            <Link to="/today">返回今日工作</Link>
+            <Link to="/today">返回主頁</Link>
           </Button>
         </main>
       );
@@ -613,8 +622,8 @@ function ClientPortalCaseView({ caseItem }: { caseItem: ClientPortalCaseDetail }
         ) : null}
         {caseItem.payment ? (
           <p className="mt-3 text-sm text-muted-foreground">
-            發票 {caseItem.payment.invoiceNumber} — {caseItem.payment.currency}{" "}
-            {caseItem.payment.amount} · {paymentStatusLabel(caseItem.payment.status)}
+            發票 {caseItem.payment.invoiceNumber} — {formatHKD(caseItem.payment.amount)} ·{" "}
+            {paymentStatusLabel(caseItem.payment.status)}
           </p>
         ) : null}
         {caseItem.filingReference ? (
@@ -831,7 +840,15 @@ function ScopedDocumentPanel({
   actorScope: string;
 }) {
   const queryClient = useQueryClient();
+  const { actor } = Route.useRouteContext();
   const [category, setCategory] = useState<DocumentCategory>("other");
+  // An interrupted upload keeps the category it was started with.
+  const uploadCategories = DOCUMENT_CATEGORIES.filter(
+    (item) =>
+      actor?.role !== "Client" ||
+      item === category ||
+      (CLIENT_UPLOAD_CATEGORIES as readonly DocumentCategory[]).includes(item),
+  );
   // Which requirement this upload answers. Optional: an upload that names none
   // is real, and lands as unassigned evidence for staff to map rather than being
   // refused or guessed at.
@@ -844,6 +861,9 @@ function ScopedDocumentPanel({
   const [outcomes, setOutcomes] = useState<Record<string, UploadOutcome>>({});
   const pendingFiles = useRef(new Set<string>());
   const batchPending = useRef(false);
+  // Files of the current selection still to be received. Once none are left the
+  // category and requirement reset, so the next file is not filed under them.
+  const unsettledFiles = useRef(new Set<string>());
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -881,7 +901,7 @@ function ScopedDocumentPanel({
       }
       setJournalEntries(journal.read());
     } catch (error) {
-      onWarning(error instanceof Error ? error.message : "未能捨棄上載紀錄。");
+      onWarning(userErrorMessage(error, "未能捨棄上載紀錄。"));
     } finally {
       setDiscardId(null);
     }
@@ -922,6 +942,7 @@ function ScopedDocumentPanel({
     const key = fileKey(candidate);
     if (pendingFiles.current.has(key)) return;
     pendingFiles.current.add(key);
+    unsettledFiles.current.add(key);
     let attempt = resumeId
       ? journalEntries.find((row) => row.uploadRequestId === resumeId)
       : fileAttempts.current.get(key);
@@ -1029,6 +1050,7 @@ function ScopedDocumentPanel({
       // yet readable evidence, and saying so plainly is the difference between an
       // honest state and the one this phase exists to remove.
       setOutcomes((current) => ({ ...current, [key]: { state: "received" } }));
+      unsettledFiles.current.delete(key);
       // Both the batch and per-file retry must reread the saved document and
       // the client requirement projection; a toast cannot establish receipt.
       await Promise.all([
@@ -1053,14 +1075,14 @@ function ScopedDocumentPanel({
           setResumeId(null);
         }
       }
-      const detail = error instanceof Error ? error.message : "上載失敗。";
+      const detail = userErrorMessage(error, "上載失敗。");
       setOutcomes((current) => ({
         ...current,
         [key]: {
           state: "failed",
           message:
             failure === "rejected"
-              ? `伺服器拒絕了此檔案，未有保存任何內容（${detail}）。請核對檔案或要求後重試。`
+              ? `伺服器拒絕了此檔案，未有保存任何內容：${detail}請核對檔案或要求後重試。`
               : failure === "expired"
                 ? "上載要求已過期且未提交；按重試會建立新要求並重新傳送完整檔案。"
                 : detail,
@@ -1083,6 +1105,10 @@ function ScopedDocumentPanel({
         if (!alive.current) break;
         await uploadOne(candidate);
       }
+      if (alive.current && unsettledFiles.current.size === 0) {
+        setCategory("other");
+        setChecklistItemId("");
+      }
     } finally {
       batchPending.current = false;
       setUploading(false);
@@ -1094,7 +1120,7 @@ function ScopedDocumentPanel({
     try {
       saveDocumentFile(await fetchDocumentFile({ documentId }));
     } catch (error) {
-      onWarning(error instanceof Error ? error.message : "未能下載文件。");
+      onWarning(userErrorMessage(error, "未能下載文件。"));
     }
   }
 
@@ -1115,7 +1141,13 @@ function ScopedDocumentPanel({
         </p>
       ) : (
         <>
-          <div className="mt-4 grid gap-3 md:grid-cols-[180px_minmax(0,1fr)_auto] md:items-end">
+          <div
+            className={`mt-4 grid gap-3 md:items-end ${
+              requirements.length > 0
+                ? "md:grid-cols-2 xl:grid-cols-[180px_minmax(0,1fr)_minmax(0,1fr)_auto]"
+                : "md:grid-cols-[180px_minmax(0,1fr)_auto]"
+            }`}
+          >
             <label className="grid gap-1 text-sm">
               類別
               <Select
@@ -1124,7 +1156,7 @@ function ScopedDocumentPanel({
                 value={category}
                 onChange={(event) => setCategory(event.target.value as DocumentCategory)}
               >
-                {DOCUMENT_CATEGORIES.map((item) => (
+                {uploadCategories.map((item) => (
                   <option key={item} value={item}>
                     {labelValue(item)}
                   </option>
@@ -1157,9 +1189,14 @@ function ScopedDocumentPanel({
                 className="rounded-md border bg-background px-3 py-2"
                 type="file"
                 multiple
-                accept=".pdf,.png,.jpg,.jpeg"
+                accept={EXTENSIONS_BY_CATEGORY[category]
+                  .map((extension) => `.${extension}`)
+                  .join(",")}
                 aria-label="要上載的文件"
-                onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
+                onChange={(event) => {
+                  unsettledFiles.current.clear();
+                  setFiles(Array.from(event.target.files ?? []));
+                }}
               />
             </label>
             <Button
@@ -1179,7 +1216,11 @@ function ScopedDocumentPanel({
           ) : null}
 
           <p className="mt-3 text-sm text-muted-foreground">
-            中斷後可重新選取原檔並核對先前結果。檔案會由頭重傳；返回不會撤回已送出的檔案。
+            {EXTENSIONS_BY_CATEGORY[category].length > 1
+              ? "此類別接受 PDF、PNG 及 JPG，"
+              : "此類別只接受 PDF，"}
+            每個檔案不超過 10
+            MB。中斷後可重新選取原檔並核對先前結果。檔案會由頭重傳；返回不會撤回已送出的檔案。
           </p>
           {journalEntries.filter(isUnresolvedUploadAttempt).length > 0 ? (
             <div aria-label="未完成上載" className="mt-3 space-y-2 rounded-md border p-3">
@@ -1275,7 +1316,7 @@ function ScopedDocumentPanel({
                     <span className="flex items-center gap-2">
                       <UploadOutcomeLabel outcome={outcome} />
                       {outcome?.state === "failed" ? (
-                        <Button size="sm" onClick={() => void uploadOne(candidate)} type="button">
+                        <Button size="sm" onClick={() => void uploadAll([candidate])} type="button">
                           重試
                         </Button>
                       ) : null}
@@ -1300,14 +1341,14 @@ function ScopedDocumentPanel({
                 <div>
                   <p className="font-medium">{document.fileName}</p>
                   <p className="text-xs text-muted-foreground">
-                    {document.uploadStatus
-                      ? labelValue(document.uploadStatus)
-                      : "只有文件登記，欠上載來源"}{" "}
-                    / {labelValue(document.reviewStatus)}
+                    {clientDocumentStatus(document).label}
                   </p>
                   {document.checklistItemId ? (
                     <p className="text-xs text-muted-foreground">
-                      對應要求：{labelById.get(document.checklistItemId) ?? "（已收到新提交）"}
+                      對應要求：
+                      {labelById.has(document.checklistItemId)
+                        ? checklistItemText(labelById.get(document.checklistItemId)!)
+                        : "（已收到新提交）"}
                       {document.reviewStatus === "rejected"
                         ? "（此為已退回的舊提交，保留作紀錄）"
                         : ""}
@@ -1316,7 +1357,7 @@ function ScopedDocumentPanel({
                   {document.reviewStatus === "rejected" ? (
                     <p className="mt-1 whitespace-pre-wrap break-words text-sm text-status-orange-text">
                       {document.rejectionReason
-                        ? `退回原因：${document.rejectionReason}`
+                        ? `退回原因：${rejectionReasonText(document.rejectionReason)}`
                         : "退回原因未有記錄，請聯絡負責同事確認需補正的內容。"}
                     </p>
                   ) : null}

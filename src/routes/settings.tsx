@@ -42,6 +42,8 @@ import type { DataMode } from "@/features/runtime/data-mode";
 import { guardMutation } from "@/lib/guard-mutation";
 import { cases } from "@/lib/mock-data";
 import { formatDate } from "@/lib/format-date";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { ConfirmAction } from "@/components/confirm-action";
 import { KnowledgeBaseSection } from "@/components/knowledge-base-section";
 import { cn } from "@/lib/utils";
 import { settingsSectionsForMode } from "./-settings-sections";
@@ -73,7 +75,7 @@ type UpdateTemplateMutation = {
 const EMPTY_TEMPLATES: ChecklistTemplate[] = [];
 
 function describeMutationError(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
+  return userErrorMessage(error, fallback);
 }
 
 function SettingsPage() {
@@ -365,9 +367,9 @@ function SettingsPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr]">
+          <div className="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)]">
             {/* Left: template list */}
-            <aside className="border-b border-border lg:border-b-0 lg:border-r">
+            <aside className="border-b border-border xl:border-b-0 xl:border-r">
               <div className="p-3">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -519,7 +521,7 @@ type WhatsAppIntegrationStatusData = {
 
 export function WhatsAppIntegrationStatus({ status }: { status: WhatsAppIntegrationStatusData }) {
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex w-full flex-wrap items-center justify-between gap-3">
       <StatusPill tone={status.deliveryMode === "live" ? "green" : "yellow"}>
         {status.deliveryMode === "live"
           ? "已設定"
@@ -636,9 +638,18 @@ function TemplateEditor({
             <Button size="sm" onClick={onDuplicate} disabled={isSaving}>
               <Copy /> 複製
             </Button>
-            <Button variant="destructive" size="sm" onClick={onDelete} disabled={isSaving}>
-              <Trash2 /> 刪除
-            </Button>
+            <ConfirmAction
+              title={`刪除模板「${t.name}」？`}
+              description="已用此模板開立的案件不受影響，但之後不能再選用此模板。"
+              undoNote="刪除後不能復原；如只想暫停使用，可取消勾選「啟用」。"
+              confirmLabel="確認刪除"
+              onConfirm={onDelete}
+              trigger={
+                <Button variant="destructive" size="sm" disabled={isSaving}>
+                  <Trash2 /> 刪除
+                </Button>
+              }
+            />
           </div>
         )}
       </div>

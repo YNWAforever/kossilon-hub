@@ -115,6 +115,19 @@ export function isAllowedStatusTransition(
   return toIndex === fromIndex + 1;
 }
 
+const STEP_BACK: Partial<Record<AnnualReturnStatus, AnnualReturnStatus>> = {
+  "Signature pending": "NAR1 prepared",
+  "Ready to file": "Signature pending",
+};
+
+/**
+ * Where a case may be returned to when the prepared return is rejected before
+ * filing. Nothing earlier is reversible here, and a filed return never is.
+ */
+export function stepBackTarget(from: AnnualReturnStatus): AnnualReturnStatus | null {
+  return STEP_BACK[from] ?? null;
+}
+
 export function completionBlockers(case_: AnnualReturnCase): CompletionBlocker[] {
   const blockers: CompletionBlocker[] = [];
   const unverifiedRequired = case_.checklist.filter(
@@ -220,4 +233,9 @@ export function buildReminderDraft(
     "如有任何疑問，歡迎隨時聯絡我們。",
     "高仕輪企業服務",
   ].join("\n\n");
+}
+
+/** Once filed, the statutory deadline is met: it is no longer late or due. */
+export function hasOpenFilingDeadline(status: AnnualReturnStatus): boolean {
+  return status !== "Filed" && status !== "Completed";
 }

@@ -28,6 +28,7 @@ import {
 import type { AuthenticatedActor, VerifiedAuthUser } from "./types";
 import type { QueryClient } from "@tanstack/react-query";
 import { ensureActorQueryScope } from "./query-scope";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 type AuthActionResult = { ok: true; message?: string } | { ok: false; error: string };
 type AuthIssue = { kind: "unauthenticated" | "unauthorized" | "service"; message: string };
@@ -91,6 +92,8 @@ type AuthContextValue = {
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+const NOT_READY = { ok: false, error: "登入服務載入中…" } as const;
 
 type SignOutMarker = {
   state: "pending" | "failed" | "signed-out";
@@ -208,7 +211,7 @@ function NeonAuthBootstrap({
   const unavailable = useCallback(
     async (): Promise<AuthActionResult> => ({
       ok: false,
-      error: configurationError ?? "登入服務載入中…",
+      error: configurationError ?? NOT_READY.error,
     }),
     [configurationError],
   );
@@ -227,26 +230,20 @@ function NeonAuthBootstrap({
       loginDemo: unavailable,
       loginDemoUser: unavailable,
       signOut: async () => {
-        throw new Error(configurationError ?? "登入服務載入中…");
+        throw new Error(configurationError ?? NOT_READY.error);
       },
     }),
     [configurationError, lifecycle?.marker?.state, retrySession, unavailable],
   );
 
-  // The useCallback/useMemo above must run unconditionally on every render —
-  // React's Rules of Hooks forbid calling them after a conditional return, since
-  // that would change the number of hooks this component calls between the
-  // "still loading" render and the "url resolved" render below. The `value`
-  // object is simply discarded on renders that take the NeonAuthProvider branch.
-  if (url) {
-    return (
-      <NeonAuthProvider url={url} queryClient={queryClient}>
-        {children}
-      </NeonAuthProvider>
-    );
-  }
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  // One provider element from first paint onwards. Swapping element types when
+  // the URL arrived rebuilt everything inside, which emptied a login form that
+  // someone (or their password manager) had already filled in.
+  return (
+    <NeonAuthProvider url={url} bootstrap={value} queryClient={queryClient}>
+      {children}
+    </NeonAuthProvider>
+  );
 }
 
 function initials(name: string): string {
@@ -274,13 +271,17 @@ function toAuthSession(actor: AuthenticatedActor, user: VerifiedAuthUser): AuthS
 function NeonAuthProvider({
   children,
   url,
+  bootstrap,
   queryClient,
 }: {
   children: ReactNode;
-  url: string;
+  /** Null until the sign-in service's configuration has loaded. */
+  url: string | null;
+  /** What `useAuth` answers until then. */
+  bootstrap: AuthContextValue;
   queryClient?: QueryClient;
 }) {
-  const client = useMemo(() => createNeonAuthClient(url), [url]);
+  const client = useMemo(() => (url ? createNeonAuthClient(url) : null), [url]);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
   const [authIssue, setAuthIssue] = useState<AuthIssue | null>(null);
@@ -299,6 +300,7 @@ function NeonAuthProvider({
   }, []);
 
   const refreshSession = useCallback(async (): Promise<AuthActionResult> => {
+    if (!client) return NOT_READY;
     const version = ++sessionVersion.current;
     if (signOutMarker.current) {
       publishSignOut(signOutMarker.current);
@@ -354,16 +356,18 @@ function NeonAuthProvider({
   }, [marker, publishSignOut]);
 
   useEffect(() => {
+    if (!client) return;
     void refreshSession();
     return () => {
       // Invalidate every pending attempt, including retries started after mount.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       sessionVersion.current++;
     };
-  }, [refreshSession]);
+  }, [client, refreshSession]);
 
   const login = useCallback(
     async (email: string, password: string): Promise<AuthActionResult> => {
+      if (!client) return NOT_READY;
       if (signOutMarker.current && signOutMarker.current.state !== "signed-out")
         return { ok: false, error: "登出尚未確認，請先重試登出。" };
       const version = sessionVersion.current;
@@ -371,7 +375,14 @@ function NeonAuthProvider({
       if (version !== sessionVersion.current)
         return { ok: false, error: "登入狀態已更新，請重試。" };
       if (result.error) {
-        return { ok: false, error: result.error.message ?? "登入失敗。" };
+        // better-auth's messages are English ("Invalid email or password").
+        return {
+          ok: false,
+          error:
+            result.error.status === 401
+              ? "電郵或密碼不正確。"
+              : userErrorMessage(result.error, "登入失敗，請稍後再試。"),
+        };
       }
 
       // Only a new, explicit successful sign-in may clear confirmed sign-out.
@@ -382,6 +393,7 @@ function NeonAuthProvider({
   );
   const loginWithMagicLink = useCallback(
     async (email: string, redirect?: string | null): Promise<AuthActionResult> => {
+      if (!client) return NOT_READY;
       if (signOutMarker.current && signOutMarker.current.state !== "signed-out")
         return { ok: false, error: "登出尚未確認，請先重試登出。" };
       const normalizedEmail = email.trim().toLowerCase();
@@ -392,7 +404,7 @@ function NeonAuthProvider({
       });
 
       if (result.error) {
-        return { ok: false, error: result.error.message ?? "未能傳送登入連結。" };
+        return { ok: false, error: userErrorMessage(result.error, "未能傳送登入連結。") };
       }
 
       return { ok: true, message: "請查看電郵中的登入連結。" };
@@ -401,6 +413,7 @@ function NeonAuthProvider({
   );
   const loginWithGoogle = useCallback(
     async (redirect?: string | null): Promise<AuthActionResult> => {
+      if (!client) return NOT_READY;
       if (signOutMarker.current && signOutMarker.current.state !== "signed-out")
         return { ok: false, error: "登出尚未確認，請先重試登出。" };
       const result = await client.signIn.social({
@@ -410,7 +423,7 @@ function NeonAuthProvider({
       });
 
       if (result.error) {
-        return { ok: false, error: result.error.message ?? "未能完成 Google 登入。" };
+        return { ok: false, error: userErrorMessage(result.error, "未能完成 Google 登入。") };
       }
 
       // better-auth's default redirectPlugin has already started navigating the
@@ -429,6 +442,7 @@ function NeonAuthProvider({
     [],
   );
   const signOut = useCallback(async () => {
+    if (!client) throw new Error(NOT_READY.error);
     if (signOutMarker.current?.state === "pending") return signOutMarker.current.completion;
     sessionVersion.current++;
     const attempt: SignOutMarker = { state: "pending" };
@@ -489,7 +503,7 @@ function NeonAuthProvider({
     ],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={client ? value : bootstrap}>{children}</AuthContext.Provider>;
 }
 
 function DemoAuthProvider({ children }: { children: ReactNode }) {

@@ -23,6 +23,7 @@ import {
 import { ActionGrid, ActionHome } from "@/features/workspace/action-home";
 import { useWorkDay } from "@/lib/use-work-day";
 import { pageTitle } from "@/lib/page-title";
+import { formatDateTime } from "@/lib/format-date";
 
 const ANNUAL_PAGE_SIZE = 20;
 const OTHER_PAGE_SIZE = 25;
@@ -53,7 +54,7 @@ const GROUP_CONFIG: Record<ActionGroupKey, TodayGroupConfig> = {
 };
 
 export const Route = createFileRoute("/today")({
-  head: () => ({ meta: [{ title: pageTitle("今日工作") }] }),
+  head: () => ({ meta: [{ title: pageTitle("主頁") }] }),
   validateSearch: (
     input: SearchSchemaInput & {
       view?: unknown;
@@ -84,17 +85,7 @@ function urgencyForDays(daysRemaining: number | null): ActionUrgency {
 
 function statusTimeLabel(value: string | null): string {
   if (!value || !Number.isFinite(Date.parse(value))) return "狀態時間未能判定";
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Hong_Kong",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(value));
-  const part = (type: string) => parts.find((entry) => entry.type === type)?.value;
-  return `${part("year")}/${part("month")}/${part("day")} ${part("hour")}:${part("minute")} HKT`;
+  return `${formatDateTime(value)}（香港時間）`;
 }
 
 function annualActionItem(row: WorkViewRow, group: ActionGroupKey, returnTo: string): ActionItem {
@@ -407,8 +398,7 @@ function TodayRoute() {
 
   return (
     <ActionHome
-      eyebrow="主頁"
-      title="今日工作"
+      title="主頁"
       subtitle="先處理需要你的事，其餘工作已按下一步整理。"
       groups={groups}
       activeGroup={activeGroup}

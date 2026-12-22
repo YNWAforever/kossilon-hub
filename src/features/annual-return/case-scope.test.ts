@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { activeCaseSql, caseScopeSql } from "./case-scope";
+import { PAYMENT_PENDING_STATUSES } from "./board-metrics";
+import { activeCaseSql, caseScopeSql, paymentPendingSql } from "./case-scope";
 
 type Fragment = { strings: string[]; values: unknown[] };
 
@@ -47,5 +48,16 @@ describe("overdueOnly SQL", () => {
     expect(clause.enabled).toBe(true);
     expect(clause.today).toBe("2026-11-29");
     expect(clause.active.strings.join("")).toContain("not in ('Filed','Completed')");
+  });
+});
+
+describe("paymentPendingSql", () => {
+  it("counts the same payment statuses as the board", () => {
+    const fragment = paymentPendingSql(sql as never) as unknown as Fragment;
+    const text = fragment.strings.join("?");
+    expect(text).toContain(
+      "exists(select 1 from payments p where p.case_id=arc.id and p.status = any(?::text[]))",
+    );
+    expect(fragment.values).toEqual([[...PAYMENT_PENDING_STATUSES]]);
   });
 });

@@ -85,7 +85,7 @@ describe("ServiceSubscriptionsSection", () => {
     renderSection();
 
     expect(await screen.findByText("公司秘書")).toBeTruthy();
-    expect(screen.getByText("HKD 2,800")).toBeTruthy();
+    expect(screen.getByText("HK$2,800")).toBeTruthy();
   });
 
   it("offers only service types without an active subscription in the add dialog", async () => {
@@ -116,6 +116,11 @@ describe("ServiceSubscriptionsSection", () => {
 
     await screen.findByText("公司秘書");
     fireEvent.click(screen.getByRole("button", { name: "標記已續期" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("將「公司秘書」標記為已續期？");
+    expect(dialog.textContent).toContain("不能在系統內復原");
+    expect(serverFns.renewServiceSubscription).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "確認已續期" }));
 
     await waitFor(() =>
       expect(serverFns.renewServiceSubscription).toHaveBeenCalledWith({
@@ -126,6 +131,19 @@ describe("ServiceSubscriptionsSection", () => {
         },
       }),
     );
+  });
+
+  it("does nothing when the cancel confirmation is dismissed", async () => {
+    serverFns.listServiceSubscriptions.mockResolvedValue([secretarySubscription]);
+
+    renderSection();
+
+    await screen.findByText("公司秘書");
+    fireEvent.click(screen.getByRole("button", { name: "取消訂閱" }));
+    await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(serverFns.cancelServiceSubscription).not.toHaveBeenCalled();
   });
 
   it("calls cancelServiceSubscription when Cancel is clicked", async () => {
@@ -140,6 +158,10 @@ describe("ServiceSubscriptionsSection", () => {
 
     await screen.findByText("公司秘書");
     fireEvent.click(screen.getByRole("button", { name: "取消訂閱" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("取消「公司秘書」訂閱？");
+    expect(dialog.textContent).toContain("取消後不能復原");
+    fireEvent.click(screen.getByRole("button", { name: "確認取消訂閱" }));
 
     await waitFor(() =>
       expect(serverFns.cancelServiceSubscription).toHaveBeenCalledWith({
@@ -216,6 +238,7 @@ describe("ServiceSubscriptionsSection", () => {
     await screen.findByText("公司秘書");
 
     fireEvent.click(screen.getAllByRole("button", { name: "標記已續期" })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "確認已續期" }));
 
     await waitFor(() =>
       expect(serverFns.renewServiceSubscription).toHaveBeenCalledWith({

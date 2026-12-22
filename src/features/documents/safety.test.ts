@@ -3,8 +3,10 @@ import type { AuthenticatedActor } from "@/features/auth/types";
 import {
   assertDocumentServable,
   canApproveDocument,
+  canReturnDocument,
   canServeDocumentBytes,
   documentSafetyOf,
+  scanFailureOf,
 } from "./safety";
 
 function actor(overrides: Partial<AuthenticatedActor> = {}): AuthenticatedActor {
@@ -111,5 +113,36 @@ describe("canApproveDocument", () => {
     expect(canApproveDocument("unknown")).toBe(false);
     expect(canApproveDocument("pending")).toBe(false);
     expect(canApproveDocument("unsafe")).toBe(false);
+  });
+});
+
+describe("files a scan ended badly for", () => {
+  it.each(["pdf-incomplete", "pdf-unreadable", "stored-content-type-mismatch"])(
+    "%s is about the file",
+    (code) => expect(scanFailureOf(code)).toBe("unreadable"),
+  );
+  it.each(["http-503", "timeout", "transport", "stored-object-unreadable"])(
+    "%s is about the service, not the file",
+    (code) => expect(scanFailureOf(code)).toBe("unavailable"),
+  );
+  it("has no failure without a code", () => expect(scanFailureOf(null)).toBeNull());
+
+  it("may be returned to the client, but never approved or opened", () => {
+    const infected = { uploadStatus: "rejected", scanVerdictSource: "provider" } as const;
+    const unreadable = {
+      uploadStatus: "quarantined",
+      scanVerdictSource: null,
+      scanFailure: "unreadable",
+    } as const;
+    for (const file of [infected, unreadable]) {
+      expect(canReturnDocument(file)).toBe(true);
+      expect(canApproveDocument(documentSafetyOf(file))).toBe(false);
+      expect(canServeDocumentBytes(actor(), documentSafetyOf(file))).toBe(false);
+    }
+  });
+  it("cannot be returned while the scan is still due or the service failed", () => {
+    const waiting = { uploadStatus: "quarantined", scanVerdictSource: null } as const;
+    expect(canReturnDocument(waiting)).toBe(false);
+    expect(canReturnDocument({ ...waiting, scanFailure: "unavailable" })).toBe(false);
   });
 });

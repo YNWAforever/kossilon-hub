@@ -29,6 +29,8 @@ vi.mock("@tanstack/react-router", async (original) => ({
     params?: { id: string };
   }) => <a href={to.replace("$id", params?.id ?? "")}>{children}</a>,
 }));
+const toast = vi.hoisted(() => ({ success: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
 import { ProductionStaffAdmin } from "./production-staff-admin";
 const member: StaffMember = {
   userId: "20000000-0000-0000-0000-000000000003",
@@ -43,6 +45,7 @@ const member: StaffMember = {
   openWorkItems: 0,
   lastLogin: null,
   stateMismatch: false,
+  annualReturnTasks: false,
 };
 function view(scope = "verified-admin") {
   return <ProductionStaffAdmin actorScope={scope} />;
@@ -68,6 +71,49 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe("verified staff maintenance UI", () => {
+  it("confirms a saved change and does not re-read the preview for the old version", async () => {
+    api.update.mockResolvedValue({ ...member, role: "Manager", expectedVersion: 8 });
+    mount();
+    await screen.findByText(/Mei Lam · Annual return/);
+    const details = screen.getByText("維護帳戶／轉交預覽").closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    await screen.findByText(/當前未交案件/);
+    const apply = screen.getByRole("button", { name: "套用帳戶變更" }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Mei Lam 的帳戶角色"), { target: { value: "Manager" } });
+    const listReads = api.list.mock.calls.length;
+    fireEvent.click(apply);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("已更新 Mei Lam 的帳戶。"));
+    await waitFor(() => expect(api.list.mock.calls.length).toBeGreaterThan(listReads));
+    expect(api.update.mock.calls[0][0].data.annualReturnTasks).toBe(false);
+    expect(api.preview).toHaveBeenCalledTimes(1);
+  });
+  it("sends the annual-return task setting and names past account changes in Chinese", async () => {
+    api.update.mockResolvedValue({ expectedVersion: 8 });
+    api.audit.mockResolvedValue([
+      {
+        id: "event-1",
+        event_type: "access_changed",
+        command: null,
+        created_at: "2026-12-22T02:00:00.000Z",
+        actor_name: "Amy Chan",
+      },
+    ]);
+    mount();
+    await screen.findByText(/Mei Lam · Annual return/);
+    const details = screen.getByText("維護帳戶／轉交預覽").closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    await screen.findByText(/當前未交案件/);
+    expect(await screen.findByText(/已更改帳戶/)).toBeTruthy();
+    expect(screen.queryByText(/access_changed/)).toBeNull();
+    fireEvent.click(screen.getByLabelText("Mei Lam 可處理周年申報工作"));
+    fireEvent.click(screen.getByText("套用帳戶變更"));
+    await waitFor(() =>
+      expect(api.update.mock.calls[0][0].data).toMatchObject({ annualReturnTasks: true }),
+    );
+  });
   it("UC186 provides an explicit preview for lawful owner/reviewer handover", async () => {
     mount();
     await screen.findByText(/Mei Lam · Annual return/);
@@ -172,6 +218,7 @@ describe("verified staff maintenance UI", () => {
           role: "Staff",
           teamId: member.teamId,
           active: false,
+          annualReturnTasks: false,
         },
       }),
     );

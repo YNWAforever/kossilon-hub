@@ -88,4 +88,21 @@ describe("page header convention", () => {
 
     expect(survivors).toEqual([]);
   });
+
+  // The sidebar groups were renamed to 主頁 / 客戶 / 工作 / 管理, and about 50
+  // eyebrows kept naming groups that no longer existed (案件與客戶, 今日工作,
+  // 文件與付款, 通訊). An eyebrow names the sidebar section a screen sits
+  // under; the client portal keeps its own. The section pages themselves
+  // (主頁, 客戶, 工作, 管理) carry no eyebrow, since it would repeat the title.
+  it("only uses current sidebar sections as eyebrows", () => {
+    const allowed = new Set(["客戶", "工作", "管理", "客戶入口"]);
+    const literals = appSources.flatMap((path) =>
+      [...read(path).matchAll(/eyebrow(?:=|\s*=\s*)"([^"]+)"/g)].map(
+        (match) => `${path}: ${match[1]}`,
+      ),
+    );
+
+    expect(literals.length).toBeGreaterThan(20);
+    expect(literals.filter((entry) => !allowed.has(entry.split(": ")[1]!))).toEqual([]);
+  });
 });

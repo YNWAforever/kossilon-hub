@@ -1200,6 +1200,15 @@ describe.skipIf(!databaseUrl)("officers integration", () => {
             "2026-06-01",
           );
 
+          await expect(
+            repository.ceaseShareholding({
+              companyId: client.id,
+              shareholdingId: shareholding!.id,
+              cessationDate: "2026-07-01",
+              actorId: owner.id,
+            }),
+          ).rejects.toThrow(/already ceased/);
+
           throw new Error("rollback shareholdings integration fixture");
         }),
       ).rejects.toThrow("rollback shareholdings integration fixture");
@@ -1286,6 +1295,15 @@ describe.skipIf(!databaseUrl)("significant controllers integration", () => {
           expect(
             ceased.significantControllers.find((c) => c.id === controller!.id)?.cessationDate,
           ).toBe("2026-06-01");
+
+          await expect(
+            repository.ceaseController({
+              companyId: client.id,
+              controllerId: controller!.id,
+              cessationDate: "2026-07-01",
+              actorId: owner.id,
+            }),
+          ).rejects.toThrow(/already ceased/);
 
           throw new Error("rollback significant controllers integration fixture");
         }),

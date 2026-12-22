@@ -26,6 +26,13 @@ const WORK_TYPE_LABELS: Record<string, string> = {
   corporate_change_request: "公司變更申請",
 };
 
+/**
+ * Every work type the queue can hold, for filter options. Built from the label
+ * table rather than from the loaded page, so filtering to one type does not
+ * hide the others.
+ */
+export const KNOWN_WORK_TYPES: readonly string[] = Object.keys(WORK_TYPE_LABELS).sort();
+
 /** Unknown work types fall back to their stored value rather than disappearing. */
 export function workTypeLabel(workType: string): string {
   return WORK_TYPE_LABELS[workType] ?? workType;

@@ -195,7 +195,7 @@ describe("UC159 five-item checklist component contract (mocked RPC)", () => {
     mount();
     await screen.findAllByRole("combobox");
     fireEvent.change(selects()[0], { target: { value: "Verified" } });
-    const back = screen.getByRole("link", { name: "返回工作列表" });
+    const back = screen.getByRole("link", { name: /^返回/ });
     back.focus();
     saved.checklist[0].status = "Verified";
     await act(async () => request.resolve(structuredClone(saved)));

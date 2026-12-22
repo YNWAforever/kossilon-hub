@@ -169,13 +169,21 @@ it("offers debt case links without any proof and shows trusted partial balances"
   for (const label of ["部分收款", "未收款", "逾期"]) expect(screen.getByText(label)).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Fully paid" })).toBeNull();
 });
+it("says a colleague handles the case instead of offering a reload that cannot help", async () => {
+  f.getCase.mockResolvedValue(null);
+  view();
+  expect(await screen.findByText(/此案件由其他同事負責/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /重新載入 .* 的案件資料/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "儲存憑證資料" })).toBeNull();
+  expect(f.download).not.toHaveBeenCalled();
+});
 it.each([null, new Error("denied"), { ...selectedCase, id: "wrong-case" }])(
   "fails closed on absent, denied or mismatched targeted case: %s",
   async (result) => {
     if (result instanceof Error) f.getCase.mockRejectedValue(result);
     else f.getCase.mockResolvedValue(result);
     view();
-    await screen.findByText(/案件資料不可用或沒有權限/);
+    await screen.findByText(/案件資料不可用或沒有權限|此案件由其他同事負責/);
     expect(screen.queryByRole("button", { name: "儲存憑證資料" })).toBeNull();
     expect(screen.queryByText("QA Case 201")).toBeNull();
     expect(f.download).not.toHaveBeenCalled();
@@ -245,7 +253,7 @@ it("does not reuse another actor's cached case on denial", async () => {
   first.unmount();
   f.getCase.mockResolvedValue(null);
   view("qa-team-b", client);
-  await screen.findByText(/案件資料不可用或沒有權限/);
+  await screen.findByText(/案件資料不可用或沒有權限|此案件由其他同事負責/);
   expect(screen.queryByText("QA Case 201")).toBeNull();
   client.clear();
 });
@@ -273,7 +281,7 @@ it("disables stale review controls during refresh then hides denied context", as
   await act(async () => {
     deny(null);
   });
-  await screen.findByText(/案件資料不可用或沒有權限/);
+  await screen.findByText(/案件資料不可用或沒有權限|此案件由其他同事負責/);
   expect(screen.queryByLabelText("憑證金額")).toBeNull();
   client.clear();
 });
@@ -346,7 +354,7 @@ it("recovers a proof's case read and uses the freshly read source version for a 
   );
   f.record.mockImplementation(() => new Promise(() => {}));
   view();
-  await screen.findByText(/案件資料不可用或沒有權限/);
+  await screen.findByText(/案件資料不可用或沒有權限|此案件由其他同事負責/);
   expect(screen.queryByLabelText("憑證金額")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: `重新載入 ${doc.fileName} 的案件資料` }));
   expect(await screen.findByRole("status")).toBeTruthy();
@@ -386,10 +394,10 @@ it.each([null, new Error("still denied"), { ...selectedCase, id: "wrong-case" }]
     if (result instanceof Error) f.getCase.mockRejectedValueOnce(result);
     else f.getCase.mockResolvedValueOnce(result);
     view();
-    await screen.findByText(/案件資料不可用或沒有權限/);
+    await screen.findByText(/案件資料不可用或沒有權限|此案件由其他同事負責/);
     fireEvent.click(screen.getByRole("button", { name: `重新載入 ${doc.fileName} 的案件資料` }));
     await waitFor(() => expect(f.getCase).toHaveBeenCalledTimes(2));
-    await screen.findByText(/案件資料不可用或沒有權限/);
+    await screen.findByText(/案件資料不可用或沒有權限|此案件由其他同事負責/);
     expect(screen.queryByLabelText("憑證金額")).toBeNull();
     expect(screen.queryByRole("link", { name: selectedCase.companyName })).toBeNull();
     expect(f.record).not.toHaveBeenCalled();
@@ -406,7 +414,7 @@ it("requires document-list recovery before offering a proof's case retry", async
   await act(async () => {
     await client.invalidateQueries({ queryKey: ["annual-returns", "payment"] });
   });
-  await screen.findByText(/案件資料不可用或沒有權限/);
+  await screen.findByText(/案件資料不可用或沒有權限|此案件由其他同事負責/);
   expect(screen.queryByRole("button", { name: `重新載入 ${doc.fileName} 的案件資料` })).toBeNull();
   expect(screen.getByRole("button", { name: "重新載入付款資料" })).toBeTruthy();
   expect(screen.queryByLabelText("憑證金額")).toBeNull();

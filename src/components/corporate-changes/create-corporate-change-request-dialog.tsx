@@ -96,7 +96,9 @@ export function CreateCorporateChangeRequestDialog({
   const [form, setForm] = useState(emptyForm);
   const [officers, setOfficers] = useState<Officer[]>([]);
   const [shareholdings, setShareholdings] = useState<Shareholding[]>([]);
-  const [registerLoading, setRegisterLoading] = useState(false);
+  const [registerState, setRegisterState] = useState<"idle" | "loading" | "ready" | "error">(
+    "idle",
+  );
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -166,19 +168,24 @@ export function CreateCorporateChangeRequestDialog({
     if (!form.companyId || !NEEDS_REGISTER.has(form.changeType)) {
       setOfficers([]);
       setShareholdings([]);
+      setRegisterState("idle");
       return;
     }
 
     let cancelled = false;
-    setRegisterLoading(true);
+    setRegisterState("loading");
     getClient({ data: { id: form.companyId } })
       .then((client) => {
         if (cancelled) return;
         setOfficers(client?.officers ?? []);
         setShareholdings(client?.shareholdings ?? []);
+        setRegisterState("ready");
       })
-      .finally(() => {
-        if (!cancelled) setRegisterLoading(false);
+      .catch(() => {
+        if (cancelled) return;
+        setOfficers([]);
+        setShareholdings([]);
+        setRegisterState("error");
       });
 
     return () => {
@@ -310,6 +317,14 @@ export function CreateCorporateChangeRequestDialog({
     }
   }
 
+  const registerNotice =
+    registerState === "loading" ? (
+      <p className="text-sm text-muted-foreground">載入公司登記冊中…</p>
+    ) : registerState === "error" ? (
+      <p role="alert" className="text-sm text-destructive">
+        未能載入公司登記冊。請重新選擇公司，或關閉視窗後再試。
+      </p>
+    ) : null;
   const activeOfficers = officers.filter((officer) => officer.cessationDate === null);
   const activeShareholdings = shareholdings.filter((holding) => holding.cessationDate === null);
 
@@ -477,9 +492,7 @@ export function CreateCorporateChangeRequestDialog({
 
             {form.changeType === "share_transfer" && (
               <>
-                {registerLoading && (
-                  <p className="text-sm text-muted-foreground">載入公司登記冊中…</p>
-                )}
+                {registerNotice}
                 <div>
                   <label className={labelClass} htmlFor="corp-change-transferor-shareholding">
                     轉讓人股權
@@ -502,6 +515,11 @@ export function CreateCorporateChangeRequestDialog({
                     ))}
                   </Select>
                   {fieldError("transferorShareholdingId")}
+                  {registerState === "ready" && activeShareholdings.length === 0 ? (
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      此公司未有現任股東紀錄。請先在客戶檔案的登記冊加入股東，再開立股份轉讓。
+                    </p>
+                  ) : null}
                 </div>
 
                 <fieldset className="space-y-1">
@@ -651,9 +669,7 @@ export function CreateCorporateChangeRequestDialog({
 
             {form.changeType === "officer_change" && (
               <>
-                {registerLoading && (
-                  <p className="text-sm text-muted-foreground">載入公司登記冊中…</p>
-                )}
+                {registerNotice}
                 <div>
                   <label className={labelClass} htmlFor="corp-change-officer-action">
                     高級人員變更事項
@@ -812,6 +828,9 @@ export function CreateCorporateChangeRequestDialog({
               </p>
             )}
 
+            {!isValid() ? (
+              <p className="text-xs text-muted-foreground">填妥所有必填欄位後，便可建立申請。</p>
+            ) : null}
             <DialogFooter>
               <Button
                 variant="outline"

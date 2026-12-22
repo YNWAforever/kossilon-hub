@@ -2,6 +2,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProductionIncorporationDetail } from "./production-incorporation-detail";
@@ -30,6 +31,26 @@ const CHECKLIST_ITEM = {
   note: null,
   receivedAt: null,
   verifiedAt: null,
+};
+
+const CASE = {
+  id: caseId,
+  proposedCompanyNameEn: "Harbour Light Trading Limited",
+  proposedCompanyNameZh: null,
+  proposedRegisteredOffice: "Room 1201, 88 Queensway",
+  proposedCompanySecretary: "Kossilon Secretaries Limited",
+  registeredCapital: 10000,
+  businessNature: "General trading",
+  status: "Intake",
+  ownerId: "owner-1",
+  ownerName: "Amy Chan",
+  teamId: "team-1",
+  teamName: "Annual Return Control",
+  targetCompletionDate: "2026-11-30",
+  companyId: null,
+  completedAt: null,
+  createdAt: "2026-10-13T00:00:00.000Z",
+  checklist: [CHECKLIST_ITEM],
 };
 
 function renderDetail(id = caseId) {
@@ -73,25 +94,7 @@ describe("ProductionIncorporationDetail", () => {
   });
 
   it("names each checklist status control after its document", async () => {
-    serverFns.getIncorporationCase.mockResolvedValue({
-      id: caseId,
-      proposedCompanyNameEn: "Harbour Light Trading Limited",
-      proposedCompanyNameZh: null,
-      proposedRegisteredOffice: "Room 1201, 88 Queensway",
-      proposedCompanySecretary: "Kossilon Secretaries Limited",
-      registeredCapital: 10000,
-      businessNature: "General trading",
-      status: "Intake",
-      ownerId: "owner-1",
-      ownerName: "Amy Chan",
-      teamId: "team-1",
-      teamName: "Annual Return Control",
-      targetCompletionDate: "2026-11-30",
-      companyId: null,
-      completedAt: null,
-      createdAt: "2026-10-13T00:00:00.000Z",
-      checklist: [CHECKLIST_ITEM],
-    });
+    serverFns.getIncorporationCase.mockResolvedValue(CASE);
     renderDetail();
 
     expect(
@@ -99,5 +102,22 @@ describe("ProductionIncorporationDetail", () => {
         name: "NNC1 法團成立表格（NNC1 incorporation form） 狀態",
       }),
     ).toBeTruthy();
+  });
+
+  it("confirms a status change", async () => {
+    const checklist = [{ ...CHECKLIST_ITEM, status: "Verified" as const }];
+    serverFns.getIncorporationCase.mockResolvedValue({ ...CASE, checklist });
+    serverFns.updateIncorporationCaseStatus.mockResolvedValue({ ...CASE, checklist });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "處理下一步" }));
+    fireEvent.click(screen.getByRole("button", { name: /^推進至/ }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("已更新案件狀態。"));
+  });
+
+  it("shows a completed case's checklist as a record", async () => {
+    serverFns.getIncorporationCase.mockResolvedValue({ ...CASE, status: "Completed" });
+    renderDetail();
+    expect(await screen.findByText("所需文件")).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 });

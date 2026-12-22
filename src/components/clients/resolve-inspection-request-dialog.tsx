@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import {
@@ -10,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { resolveClientInspectionRequest } from "@/features/clients/server-fns";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 type Props = {
   open: boolean;
@@ -49,10 +51,11 @@ export function ResolveInspectionRequestDialog({
         data: { companyId, inspectionRequestId, resolutionNote },
       });
 
+      toast.success("已處理查閱要求。");
       onSaved();
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "未能處理查閱要求。");
+      setError(userErrorMessage(caught, "未能處理查閱要求。"));
     } finally {
       setSaving(false);
     }

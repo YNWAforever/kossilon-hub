@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 export function WhatsAppCapabilityUnavailable({ title }: { title: string }) {
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="通訊" title={title} />
+      <PageHeader eyebrow="工作" title={title} />
       <section className="max-w-xl rounded-lg border bg-card p-5">
         <h2 className="font-display text-base font-semibold">WhatsApp 尚未啟用</h2>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">

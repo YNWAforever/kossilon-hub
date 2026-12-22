@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { describeWorkItemTitle } from "@/features/work-items/title";
+import { userErrorMessage } from "@/lib/user-error-message";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
@@ -23,7 +26,8 @@ import {
 } from "./types";
 
 function Entry({ entry }: { entry: HandoverEntry }) {
-  const label = `${entry.title} · ${entry.owner ? "負責" : ""}${entry.owner && entry.reviewer ? "／" : ""}${entry.reviewer ? "覆核" : ""}`;
+  const title = entry.kind === "work_item" ? describeWorkItemTitle(entry.title) : entry.title;
+  const label = `${title} · ${entry.owner ? "負責" : ""}${entry.owner && entry.reviewer ? "／" : ""}${entry.reviewer ? "覆核" : ""}`;
   if (entry.kind === "incorporation")
     return (
       <Link to="/incorporation/$id" params={{ id: entry.id }}>
@@ -44,8 +48,7 @@ function Entry({ entry }: { entry: HandoverEntry }) {
     );
   return <span>{label}</span>;
 }
-const failure = (e: unknown, fallback: string) =>
-  e instanceof Error && /^[\u3400-\u9fff]/.test(e.message) ? e.message : fallback;
+const failure = (e: unknown, fallback: string) => userErrorMessage(e, fallback);
 export function StaffHandoverPanel({
   member,
   actorScope,
@@ -194,6 +197,9 @@ export function StaffHandoverPanel({
     setConflict(false);
     setPage(null);
     setEntries([]);
+    toast.success(
+      `已交接 ${member.displayName} 的案件 ${result.caseCount} 宗、工作 ${result.workItemCount} 筆。`,
+    );
     await Promise.all(
       [
         "staff-admin",
@@ -206,7 +212,14 @@ export function StaffHandoverPanel({
         "today",
         "today-other-business",
         "work-item-recommendations",
-      ].map((key) => client.invalidateQueries({ queryKey: [key] })),
+      ].map((key) =>
+        client.invalidateQueries({
+          queryKey: [key],
+          // The preview for the version just replaced can no longer be read.
+          predicate: ({ queryKey }) =>
+            !(queryKey[2] === "handover" && queryKey[3] === member.userId),
+        }),
+      ),
     );
   }
   async function submit() {
@@ -340,7 +353,7 @@ export function StaffHandoverPanel({
         </Button>
       ) : null}
       {(["owner", "reviewer"] as const).map((role) => (
-        <label key={role} className="block">
+        <label key={role} className="flex flex-wrap items-center gap-2">
           {role === "owner" ? "負責接手人" : "覆核接手人"}
           <Select
             aria-label={role === "owner" ? "負責接手人" : "覆核接手人"}
@@ -376,6 +389,9 @@ export function StaffHandoverPanel({
           placeholder="請填寫至少5字的交接原因"
         />
       </label>
+      {reason.trim().length < 5 ? (
+        <p className="text-sm text-muted-foreground">填寫至少 5 個字的交接原因後，便可預覽。</p>
+      ) : null}
       <Button disabled={frozen || !valid || member.stateMismatch} onClick={() => void preview()}>
         預覽責任交接
       </Button>

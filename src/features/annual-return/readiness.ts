@@ -9,7 +9,8 @@ import {
   type FindingState,
   type ManifestCandidateEntry,
 } from "./package-manifest";
-import type { RequirementInstanceState } from "./requirements";
+import { requirementName } from "./requirement-template";
+import { describeRequirement, type RequirementInstanceState } from "./requirements";
 import type { AnnualReturnCase } from "./types";
 
 export type ReadinessStage = "prepare" | "approval" | "transmit";
@@ -98,7 +99,11 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
     add("party_applicability_unknown", "prepare", "案件人士及文件適用性尚未確認，先由人手核對。");
   if (!case_.checklist.length || !input.requirements.length)
     add("requirements_unknown", "prepare", "未有完整文件需求，不能視為齊件。");
+  // A document that has not arrived would otherwise be reported by the checklist,
+  // by its requirement and twice more by the package it is missing from.
+  const reportedItems = new Set<string>();
   for (const item of case_.checklist.filter((item) => item.required)) {
+    const blockersBefore = blockers.length;
     const instances = input.requirements.filter(
       (requirement) => requirement.instance.checklistItemId === item.id,
     );
@@ -137,6 +142,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
         `${checklistItemText(item.itemLabel)} 欠當前版本、安全掃描或人手覆核證據。`,
         `/documents?caseId=${case_.id}`,
       );
+    if (blockers.length > blockersBefore) reportedItems.add(item.id);
     // With no instances at all, the case-level line above already says so.
     if (
       input.requirements.length &&
@@ -145,7 +151,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
       add(
         "requirements_unknown",
         "prepare",
-        `${checklistItemText(item.itemLabel)} 未有適用需求實例。`,
+        `${checklistItemText(item.itemLabel)} 尚未建立文件要求，請到「文件與核對」確認申報相關人士。`,
       );
   }
   if (
@@ -172,7 +178,19 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
         `/payments?caseId=${case_.id}`,
       );
   }
-  const candidates: ManifestCandidateEntry[] = input.requirements.map((requirement) => {
+  // Migration 0026 marked optional rows "not applicable" with nobody named as
+  // deciding it. An optional item owes nothing, so it needs no decision either.
+  const optionalItems = new Set(
+    case_.checklist.filter((item) => !item.required).map((item) => item.id),
+  );
+  const owed = input.requirements.filter(
+    ({ instance, authorizedBy }) =>
+      instance.applicability === "required" ||
+      Boolean(authorizedBy) ||
+      !optionalItems.has(instance.checklistItemId),
+  );
+  const missingEvidence = new Set<string>();
+  const candidates: ManifestCandidateEntry[] = owed.map((requirement) => {
     const instance = requirement.instance;
     const waived = instance.applicability !== "required";
     if (
@@ -184,19 +202,24 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
       add(
         "applicability_not_authorized",
         "prepare",
-        `${instance.requirementKey} 不適用／豁免欠批准及原因。`,
+        `${requirementName(instance.requirementKey)} 不適用／豁免欠批准及原因。`,
       );
     const document = requirement.documentIds
       .map((id) => documents.get(id))
       .find((doc) => usable(doc, case_));
-    if (!waived && !document) {
+    if (!waived && !document) missingEvidence.add(describeRequirement(instance));
+    if (
+      !waived &&
+      !document &&
+      (instance.partyId || !reportedItems.has(instance.checklistItemId))
+    ) {
       const received = requirement.documentIds.some(
         (id) => documents.get(id)?.reviewStatus === "pending",
       );
       add(
         received ? "internal_review_pending" : "required_evidence_unverified",
         "prepare",
-        `${instance.requirementKey}${instance.partyName ? `（${instance.partyName}）` : ""}${received ? " 已收，等內部覆核。" : " 欠當前安全及人手覆核版本。"}`,
+        `${describeRequirement(instance)}${received ? " 已收，等內部覆核。" : " 欠當前安全及人手覆核版本。"}`,
         `/documents?caseId=${case_.id}`,
       );
     }
@@ -241,7 +264,8 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
     entries: candidates,
   });
   if (manifest.kind === "blocked")
-    for (const blocker of manifest.blockers)
+    for (const blocker of manifest.blockers) {
+      if (missingEvidence.has(blocker.requirement)) continue;
       add(
         blocker.kind,
         "approval",
@@ -257,6 +281,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessSnapshot {
         }`,
         `/documents?caseId=${case_.id}`,
       );
+    }
   const proof = documents.get(case_.payment?.paymentProofDocumentId ?? "");
   const citedVersionIds = new Set(
     [

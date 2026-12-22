@@ -380,7 +380,7 @@ const seedAnnualReturnCases: AnnualReturnCase[] = [
     contactName: "Samuel Cheng",
     phone: "+852 9555 1122",
     owner: "Calvin Ho",
-    basisDate: demoDate(-43),
+    basisDate: demoDate(-45),
     dueDate: demoDate(-3),
     status: "waiting-documents",
     documents: [
@@ -423,7 +423,7 @@ const seedAnnualReturnCases: AnnualReturnCase[] = [
     contactName: "Joanna Poon",
     phone: "+852 9333 2211",
     owner: "Iris Wong",
-    basisDate: demoDate(-36),
+    basisDate: demoDate(-37),
     dueDate: demoDate(5),
     status: "waiting-documents",
     documents: [

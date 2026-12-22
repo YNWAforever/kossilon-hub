@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
@@ -16,9 +16,11 @@ import {
   CORPORATE_CHANGE_STATUS_LABELS,
   CORPORATE_CHANGE_TYPE_LABELS,
 } from "@/features/corporate-changes/labels";
+import { formatHKD } from "@/lib/format-money";
 
 export function ProductionCorporateChangeList() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [companySearch, setCompanySearch] = useState("");
   const view = useCaseListView("/corporate-changes");
@@ -52,7 +54,7 @@ export function ProductionCorporateChangeList() {
   return (
     <main className="flex-1 space-y-6 p-4 md:p-6">
       <PageHeader
-        eyebrow="案件與客戶"
+        eyebrow="工作"
         title="公司變更"
         subtitle="公司名稱變更、股份轉讓、高級人員變更及註冊辦事處變更。"
         actions={
@@ -122,7 +124,7 @@ export function ProductionCorporateChangeList() {
                   <td className="p-3">
                     {CORPORATE_CHANGE_STATUS_LABELS[request.status] ?? request.status}
                   </td>
-                  <td className="p-3">HKD {request.quotedFee.toLocaleString()}</td>
+                  <td className="p-3">{formatHKD(request.quotedFee)}</td>
                   <td className="p-3">{request.ownerName ?? "未設定"}</td>
                   <td className="p-3">{request.dueDate ?? "未設定"}</td>
                 </tr>
@@ -146,8 +148,13 @@ export function ProductionCorporateChangeList() {
         hasError={clientsQuery.isError}
         companySearch={companySearch}
         onCompanySearchChange={setCompanySearch}
-        onCreated={() => {
+        onCreated={(requestId) => {
           void queryClient.invalidateQueries({ queryKey: ["corporate-change-requests"] });
+          void navigate({
+            to: "/corporate-changes/$id",
+            params: { id: requestId },
+            search: { returnTo: view.returnTo },
+          });
         }}
       />
     </main>

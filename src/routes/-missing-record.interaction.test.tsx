@@ -116,7 +116,7 @@ describe("UC164 corporate change missing/error recovery", () => {
       expect(rpc.get).not.toHaveBeenCalled();
       expect(repository.getRequest).not.toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: "重試" })).toBeNull();
-      expect(screen.getByRole("link", { name: "返回工作列表" }).getAttribute("href")).toBe(listUrl);
+      expect(screen.getByRole("link", { name: "返回公司變更" }).getAttribute("href")).toBe(listUrl);
     },
   );
 
@@ -128,12 +128,12 @@ describe("UC164 corporate change missing/error recovery", () => {
     expect(screen.queryByRole("button", { name: "重試" })).toBeNull();
     expect(rpc.get).toHaveBeenCalledTimes(1);
     expect(repository.getCompanyTeamId).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "返回工作列表" }).getAttribute("href")).toBe(listUrl);
+    expect(screen.getByRole("link", { name: "返回公司變更" }).getAttribute("href")).toBe(listUrl);
     cleanup();
     clients.splice(0).forEach((client) => client.clear());
     repository.getRequest.mockResolvedValue({ ...changeRouteFixture(missingId), quotedFee: 9164 });
     await view(url);
-    await screen.findByText("HKD 9,164");
+    await screen.findByText("HK$9,164");
     expect(rpc.get).toHaveBeenCalledTimes(2);
     expect(repository.getRequest).toHaveBeenLastCalledWith(missingId);
   });
@@ -157,7 +157,7 @@ describe("UC164 corporate change missing/error recovery", () => {
     fireEvent.click(retry);
     await waitFor(() => expect(repository.getRequest).toHaveBeenCalledTimes(2));
     await act(async () => release({ ...changeRouteFixture(id), quotedFee: 9164 }));
-    await screen.findByText("HKD 9,164");
+    await screen.findByText("HK$9,164");
     expect(repository.getRequest).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -182,14 +182,14 @@ describe("UC164 corporate change missing/error recovery", () => {
     currentActor = { ...actor, role: "Admin", teamId: null };
     repository.getCompanyTeamId.mockResolvedValue("d74e4679-0164-4164-8164-000000000021");
     const router = await view(detailUrl);
-    await screen.findByText("HKD 1,601");
+    await screen.findByText("HK$1,601");
     expect(router.state.location.pathname).toBe(`/corporate-changes/${id}`);
   });
 
   it("keeps unsafe returnTo local even for a malformed ID", async () => {
     await view("/corporate-changes/invalid?returnTo=https%3A%2F%2Fexternal.invalid%2Fprivate");
     await screen.findByRole("heading", { name: "找不到公司變更申請" });
-    expect(screen.getByRole("link", { name: "返回工作列表" }).getAttribute("href")).toBe(
+    expect(screen.getByRole("link", { name: "返回周年申報" }).getAttribute("href")).toBe(
       "/annual-returns",
     );
     expect(rpc.get).not.toHaveBeenCalled();
@@ -211,7 +211,7 @@ describe("UC164 corporate change missing/error recovery", () => {
     await screen.findByRole("form", { name: "案件篩選" });
     await act(async () => release(changeRouteFixture(id)));
     expect(router.state.location.href).toBe(listUrl);
-    expect(screen.queryByText("HKD 1,601")).toBeNull();
+    expect(screen.queryByText("HK$1,601")).toBeNull();
     expect((screen.getByLabelText("搜尋既有案件") as HTMLInputElement).value).toBe("QA");
   });
 
@@ -221,10 +221,10 @@ describe("UC164 corporate change missing/error recovery", () => {
     const router = await view(detailUrl);
     await waitFor(() => expect(rpc.get).toHaveBeenCalledTimes(1));
     await act(async () => router.navigate({ href: `/corporate-changes/${otherId}` }));
-    await screen.findByText("HKD 1,602");
+    await screen.findByText("HK$1,602");
     await act(async () => release(null));
     expect(screen.queryByRole("heading", { name: "找不到公司變更申請" })).toBeNull();
-    expect(screen.getByText("HKD 1,602")).toBeTruthy();
+    expect(screen.getByText("HK$1,602")).toBeTruthy();
     expect(router.state.location.pathname).toBe(`/corporate-changes/${otherId}`);
   });
 });

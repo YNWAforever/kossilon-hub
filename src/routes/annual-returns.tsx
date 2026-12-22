@@ -119,7 +119,7 @@ function DemoAnnualReturnCommandCenter({
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="案件與客戶"
+        eyebrow="工作"
         title="周年申報"
         actions={
           <Button asChild>
@@ -149,7 +149,7 @@ function DemoAnnualReturnCommandCenter({
       </div>
 
       <section className="rounded-lg border bg-card">
-        <div className="grid gap-3 border-b p-4 lg:grid-cols-[1fr_auto_auto]">
+        <div className="grid gap-3 border-b p-4 xl:grid-cols-[minmax(14rem,1fr)_auto_auto]">
           <Input
             className="w-full"
             aria-label="搜尋公司或聯絡人"

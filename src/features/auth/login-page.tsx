@@ -10,7 +10,7 @@ import {
   Mail,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { StatusPill } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
@@ -30,8 +30,21 @@ import {
   rememberRedirectPath,
 } from "@/features/auth/route-guard";
 import { PRODUCT_NAME, PRODUCT_TAGLINE_ZH } from "@/lib/brand";
+import { useEarlyInput } from "@/lib/use-early-input";
 
 type LoginMode = "password" | "magic-link";
+
+/**
+ * Drops `denied=1`, which holds back every sign-in redirect, and leaves a marker
+ * that only shows why the visitor is here. In the URL because the provider can
+ * remount this page while signing out.
+ */
+function keepDeniedNoticeOnly() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("denied");
+  url.searchParams.set("notice", "denied");
+  history.replaceState(history.state, "", url.href);
+}
 
 export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}) {
   const navigate = useNavigate();
@@ -57,6 +70,11 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
   const [showPassword, setShowPassword] = useState(false);
   const [mode, setMode] = useState<LoginMode>("password");
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  useEarlyInput(formRef, ({ text }) => {
+    setEmail((current) => text("login-email") ?? current);
+    setPassword((current) => text("login-password") ?? current);
+  });
   const [success, setSuccess] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -107,14 +125,13 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
   }, [demoAuth, isHydrated, locale, navigate, session]);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("denied") !== "1") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("notice") === "denied") setDenied(true);
+    if (params.get("denied") !== "1") return;
 
     setDenied(true);
     if (signOutState === "signed-out") {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("denied");
-      history.replaceState(history.state, "", url.href);
-      setDenied(false);
+      keepDeniedNoticeOnly();
       return;
     }
     // Bootstrap has no real sign-out adapter. An unresolved/failed attempt must
@@ -127,11 +144,7 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
     // correctly blocking a still-stale session. Follows the same
     // history.replaceState shape as clearSessionVerifier() in neon-auth-client.ts.
     void signOut()
-      .then(() => {
-        const url = new URL(window.location.href);
-        url.searchParams.delete("denied");
-        history.replaceState(history.state, "", url.href);
-      })
+      .then(keepDeniedNoticeOnly)
       .catch(() => {
         setError(
           locale === "en"
@@ -421,7 +434,12 @@ export function LoginPage({ locale = "zh-HK" }: { locale?: "zh-HK" | "en" } = {}
               </div>
             )}
 
-            <form onSubmit={submitLogin} className="mt-5 space-y-4" aria-busy={isSubmitting}>
+            <form
+              ref={formRef}
+              onSubmit={submitLogin}
+              className="mt-5 space-y-4"
+              aria-busy={isSubmitting}
+            >
               <div>
                 <label htmlFor="login-email" className="text-xs font-medium text-muted-foreground">
                   {t("Email", "電郵")}

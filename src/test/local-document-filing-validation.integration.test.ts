@@ -1,3 +1,4 @@
+import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -786,7 +787,7 @@ describe.skipIf(!databaseUrl)("local document, filing and corporate workflow val
           proofVersionId,
           expectedVersion: beforePayment!.readiness!.sourceVersion!,
           amount: "3800",
-          receivedOn: "2098-03-10",
+          receivedOn: hongKongBusinessDate(),
           reference: `local-${suffix}`,
         },
         paymentService,
@@ -1058,6 +1059,16 @@ describe.skipIf(!databaseUrl)("local document, filing and corporate workflow val
             })
           ).status,
         ).toBe(status);
+      }
+
+      for (const item of incorporation.checklist) {
+        await incorporationRepository.updateChecklistItem({
+          caseId: incorporation.id,
+          itemId: item.id,
+          status: "Verified",
+          note: null,
+          actorId: fixture.caseOwner.userId,
+        });
       }
 
       const incorporatedNumber = String(randomInt(10_000_000, 89_000_000));

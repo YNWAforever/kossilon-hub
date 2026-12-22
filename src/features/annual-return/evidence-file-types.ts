@@ -29,20 +29,34 @@ const CHECKLIST_EVIDENCE_CATEGORIES = [
 ] as const satisfies readonly DocumentCategory[];
 
 /**
- * Disjoint on purpose. "receipt" was in both sets, which meant one uploaded
- * document satisfied the payment-proof guard AND the filing-confirmation guard —
- * so a client's payment receipt could be accepted as the Companies Registry's
- * acknowledgement of the NAR1, and a case could be completed without the filing
- * ever being evidenced. A receipt is money; a submission is the filing.
+ * Disjoint on purpose. One document must never satisfy both guards, or a
+ * client's payment slip could stand in for the Companies Registry's
+ * acknowledgement and a case could complete with the filing never evidenced.
+ *
+ * Money is "payment", which is also all the payment review reads. The Registry's
+ * acknowledgement is "receipt" (回條); "submission" is the firm's own record of
+ * having filed.
  */
-const PAYMENT_PROOF_CATEGORIES = [
-  "payment",
-  "receipt",
-] as const satisfies readonly DocumentCategory[];
+export const PAYMENT_PROOF_CATEGORIES = ["payment"] as const satisfies readonly DocumentCategory[];
 
-const FILING_CONFIRMATION_CATEGORIES = [
+export const FILING_CONFIRMATION_CATEGORIES = [
+  "receipt",
   "submission",
 ] as const satisfies readonly DocumentCategory[];
+
+export type EvidenceKind = "checklist" | "payment" | "filing";
+
+/**
+ * Which decision reviewing a document of this category makes.
+ *
+ * One rule for the review and for what it unlocks: when they disagreed, no
+ * uploaded file could be both verified and accepted as a filing receipt.
+ */
+export function evidenceKindOf(fileType: string): EvidenceKind {
+  if (PAYMENT_PROOF_FILE_TYPES.includes(fileType)) return "payment";
+  if (FILING_CONFIRMATION_FILE_TYPES.includes(fileType)) return "filing";
+  return "checklist";
+}
 
 export const CHECKLIST_EVIDENCE_FILE_TYPES: readonly string[] = [
   LEGACY_CHECKLIST_EVIDENCE,

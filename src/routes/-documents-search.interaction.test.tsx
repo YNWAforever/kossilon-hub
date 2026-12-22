@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -245,7 +246,8 @@ it("hides cached document review and recovery controls during a denied refresh a
   fireEvent.click(screen.getByRole("button", { name: "重新載入正式文件" }));
   await screen.findByText("staff-proof.pdf");
   expect(screen.queryByRole("button", { name: "核對" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "退回" })).toBeNull();
+  // An infected file can only be sent back to the client.
+  expect(screen.getByRole("button", { name: "退回" })).toBeTruthy();
   expectNoDocumentCommands();
   client.clear();
 });
@@ -664,4 +666,44 @@ it("M9: saves a download under its real file name and does not revoke it at clic
     click.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+it.each([
+  ["verified", "已核對文件。"],
+  ["rejected", "已退回文件，客戶會看到退回原因。"],
+] as const)("confirms a %s review", async (decision, message) => {
+  const success = vi.spyOn(toast, "success");
+  rpc.review.mockResolvedValue({ caseItem: { id: staffDocument.caseId } });
+  const client = await archive();
+  await screen.findByText("staff-proof.pdf");
+  if (decision === "verified") fireEvent.click(screen.getAllByRole("button", { name: "核對" })[0]);
+  else {
+    fireEvent.click(screen.getByRole("button", { name: "退回" }));
+    fireEvent.click(screen.getByRole("button", { name: "確認退回" }));
+  }
+  await waitFor(() => expect(success).toHaveBeenCalledWith(message));
+  client.clear();
+});
+
+it.each([
+  ["infected", { uploadStatus: "rejected" }, /未能通過安全檢查/],
+  [
+    "unreadable",
+    { uploadStatus: "quarantined", scanVerdictSource: null, scanFailure: "unreadable" },
+    /檔案損壞、不完整或有密碼/,
+  ],
+])("offers only a return for an %s file", async (_name, state, message) => {
+  rpc.page.mockResolvedValue({ documents: [{ ...staffDocument, ...state }], nextCursor: null });
+  const client = await archive();
+  await screen.findByText("staff-proof.pdf");
+  expect(screen.getByText(message)).toBeTruthy();
+  expect(screen.queryByText("等待掃描")).toBeNull();
+  for (const name of ["核對", "開啟原件", "下載"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "退回" }));
+  fireEvent.click(screen.getByRole("button", { name: "確認退回" }));
+  await waitFor(() =>
+    expect(rpc.review.mock.calls[0][0].data).toMatchObject({ decision: "rejected" }),
+  );
+  client.clear();
 });

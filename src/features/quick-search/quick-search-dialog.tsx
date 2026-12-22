@@ -63,6 +63,25 @@ import {
 const SEARCH_GROUP_LIMIT = 6;
 const SEARCH_DEBOUNCE_MS = 160;
 
+type RecentRecord =
+  | { kind: "company"; record: Parameters<typeof companyQuickResult>[0] }
+  | { kind: "annual-return"; record: Parameters<typeof annualReturnQuickResult>[0] }
+  | { kind: "incorporation"; record: Parameters<typeof incorporationQuickResult>[0] }
+  | { kind: "corporate-change"; record: Parameters<typeof corporateChangeDetailQuickResult>[0] };
+
+function recentRecordResult(recent: RecentRecord, context: QuickSearchContext): QuickSearchResult {
+  switch (recent.kind) {
+    case "company":
+      return companyQuickResult(recent.record, context);
+    case "annual-return":
+      return annualReturnQuickResult(recent.record, context);
+    case "incorporation":
+      return incorporationQuickResult(recent.record, context);
+    case "corporate-change":
+      return corporateChangeDetailQuickResult(recent.record, context);
+  }
+}
+
 type DisplaySection = {
   key: string;
   label: string;
@@ -202,7 +221,7 @@ export function QuickSearchDialog({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [query, setQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [selection, setSelection] = useState<{ resultsKey: string; index: number } | null>(null);
   const [recents, setRecents] = useState<QuickSearchRecentEntry[]>([]);
 
   const trimmedQuery = query.trim();
@@ -218,7 +237,7 @@ export function QuickSearchDialog({
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    setActiveIndex(-1);
+    setSelection(null);
     setRecents(sessionId ? readQuickSearchRecents(sessionId) : []);
   }, [open, sessionId]);
 
@@ -287,24 +306,28 @@ export function QuickSearchDialog({
     trimmedQuery.length === 0 &&
     Boolean(sessionId) &&
     recentDataEntries.length > 0;
+  // The key holds the record, not the current page: the record does not change
+  // when the user navigates, only the returnTo in its link does, and that link is
+  // built from `context` below. Keying on the location refetched every recent on
+  // every navigation.
   const recentQueries = useQueries({
     queries: recentDataEntries.map((entry) => ({
-      queryKey: ["quick-search", "recent", sessionId, locationHref, entry.kind, entry.id],
-      queryFn: async (): Promise<QuickSearchResult | null> => {
+      queryKey: ["quick-search", "recent", sessionId, entry.kind, entry.id],
+      queryFn: async (): Promise<RecentRecord | null> => {
         if (entry.kind === "company") {
           const client = await getClient({ data: { id: entry.id } });
-          return client ? companyQuickResult(client, context) : null;
+          return client ? { kind: "company", record: client } : null;
         }
         if (entry.kind === "annual-return") {
           const caseItem = await getAnnualReturnCase({ data: { id: entry.id } });
-          return caseItem ? annualReturnQuickResult(caseItem, context) : null;
+          return caseItem ? { kind: "annual-return", record: caseItem } : null;
         }
         if (entry.kind === "incorporation") {
           const caseItem = await getIncorporationCase({ data: { id: entry.id } });
-          return caseItem ? incorporationQuickResult(caseItem, context) : null;
+          return caseItem ? { kind: "incorporation", record: caseItem } : null;
         }
         const request = await getCorporateChangeRequest({ data: { requestId: entry.id } });
-        return request ? corporateChangeDetailQuickResult(request, context) : null;
+        return request ? { kind: "corporate-change", record: request } : null;
       },
       enabled: recentQueriesEnabled,
       retry: false,
@@ -312,7 +335,7 @@ export function QuickSearchDialog({
     })),
   });
   const recentQueryArray = recentQueries as Array<{
-    data?: QuickSearchResult | null;
+    data?: RecentRecord | null;
     isError: boolean;
     isFetching: boolean;
     isPending: boolean;
@@ -326,7 +349,8 @@ export function QuickSearchDialog({
     const recordsByKey = new Map(
       recentQueryArray
         .map((result) => result.data)
-        .filter((result): result is QuickSearchResult => Boolean(result))
+        .filter((record): record is RecentRecord => Boolean(record))
+        .map((record) => recentRecordResult(record, context))
         .map((result) => [result.key, result] as const),
     );
     return recents.flatMap((entry) => {
@@ -502,9 +526,14 @@ export function QuickSearchDialog({
   );
   const flatKeySignature = flatResults.map((result) => result.key).join("|");
 
-  useEffect(() => {
-    setActiveIndex(-1);
-  }, [flatKeySignature, trimmedQuery]);
+  // The first result is highlighted whenever the results change, so Enter opens
+  // it without an arrow key first (the usual command-palette behaviour). This is
+  // derived, not set in an effect: an effect runs after the results are on
+  // screen, and an Enter in between was ignored or used the old position.
+  const resultsKey = `${trimmedQuery}\n${flatKeySignature}`;
+  const activeIndex =
+    flatResults.length === 0 ? -1 : selection?.resultsKey === resultsKey ? selection.index : 0;
+  const selectIndex = (index: number) => setSelection({ resultsKey, index });
 
   useEffect(() => {
     if (activeIndex < 0 || !open) return;
@@ -556,26 +585,17 @@ export function QuickSearchDialog({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (flatResults.length === 0) return;
-      setActiveIndex((current) =>
-        current < 0 ? 0 : Math.min(current + 1, flatResults.length - 1),
-      );
+      selectIndex(Math.min(activeIndex + 1, flatResults.length - 1));
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
       if (flatResults.length === 0) return;
-      setActiveIndex((current) =>
-        current < 0 ? flatResults.length - 1 : Math.max(current - 1, 0),
-      );
+      selectIndex(Math.max(activeIndex - 1, 0));
       return;
     }
     if (event.key === "Enter") {
-      const selected =
-        activeIndex >= 0
-          ? flatResults[activeIndex]
-          : flatResults.length === 1
-            ? flatResults[0]
-            : null;
+      const selected = flatResults[activeIndex];
       if (!selected) return;
       event.preventDefault();
       openResult(selected);
@@ -601,9 +621,7 @@ export function QuickSearchDialog({
             aria-controls="quick-search-results"
             aria-autocomplete="list"
             aria-activedescendant={
-              activeIndex >= 0 && activeIndex < flatResults.length
-                ? `quick-search-option-${activeIndex}`
-                : undefined
+              activeIndex >= 0 ? `quick-search-option-${activeIndex}` : undefined
             }
             className="h-11 min-w-0 flex-1 border-0 bg-transparent px-0 text-base shadow-none focus-visible:ring-0"
             maxLength={120}
@@ -621,7 +639,7 @@ export function QuickSearchDialog({
               className="h-11 w-11 shrink-0"
               onClick={() => {
                 setQuery("");
-                setActiveIndex(-1);
+                setSelection(null);
                 inputRef.current?.focus();
               }}
             >
@@ -630,12 +648,10 @@ export function QuickSearchDialog({
           ) : null}
         </div>
 
-        <div
-          id="quick-search-results"
-          role="listbox"
-          aria-label="搜尋結果"
-          className="max-h-[min(58dvh,520px)] min-h-[14rem] overflow-y-auto overscroll-contain px-2 py-2"
-        >
+        {/* Status, alerts and the retry buttons sit beside the listbox, not in
+            it: a listbox may only own options and groups of options, and a
+            button inside one is unreachable for screen-reader users. */}
+        <div className="max-h-[min(58dvh,520px)] min-h-[14rem] overflow-y-auto overscroll-contain px-2 py-2">
           {searching ? (
             <p
               role="status"
@@ -661,67 +677,77 @@ export function QuickSearchDialog({
             </p>
           ) : null}
 
-          {displayedSections.map((section) => (
-            <div
-              key={section.key}
-              role="group"
-              aria-labelledby={`quick-search-section-${section.key}`}
-              className="mb-2 last:mb-0"
-            >
-              <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2">
-                <p
-                  id={`quick-search-section-${section.key}`}
-                  className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-                >
-                  {section.label}
-                </p>
-                {section.loading ? (
-                  <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                    <Loader2 aria-hidden="true" className="size-3 animate-spin" />
-                    載入中
-                  </span>
-                ) : section.results.length > 0 ? (
-                  <span className="text-[11px] text-muted-foreground">
-                    {section.results.length >= SEARCH_GROUP_LIMIT
-                      ? `顯示前 ${SEARCH_GROUP_LIMIT} 項`
-                      : `${section.results.length} 項`}
-                  </span>
+          {displayedSections
+            .filter((section) => section.errorMessage)
+            .map((section) => (
+              <div
+                key={`error-${section.key}`}
+                role="alert"
+                className="mx-1 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+              >
+                <span>
+                  {section.label}：<span>{section.errorMessage}</span>
+                </span>
+                {section.onRetry ? (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="min-h-11"
+                    onClick={section.onRetry}
+                  >
+                    重試
+                  </Button>
                 ) : null}
               </div>
-              {section.errorMessage ? (
+            ))}
+
+          <div id="quick-search-results" role="listbox" aria-label="搜尋結果">
+            {displayedSections
+              .filter((section) => section.loading || section.results.length > 0)
+              .map((section) => (
                 <div
-                  role="alert"
-                  className="mx-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                  key={section.key}
+                  role="group"
+                  aria-labelledby={`quick-search-section-${section.key}`}
+                  className="mb-2 last:mb-0"
                 >
-                  <span>{section.errorMessage}</span>
-                  {section.onRetry ? (
-                    <Button
-                      type="button"
-                      variant="link"
-                      size="sm"
-                      className="min-h-11"
-                      onClick={section.onRetry}
+                  <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2">
+                    <p
+                      id={`quick-search-section-${section.key}`}
+                      className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
                     >
-                      重試
-                    </Button>
-                  ) : null}
+                      {section.label}
+                    </p>
+                    {section.loading ? (
+                      <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+                        載入中
+                      </span>
+                    ) : section.results.length > 0 ? (
+                      <span className="text-[11px] text-muted-foreground">
+                        {section.results.length >= SEARCH_GROUP_LIMIT
+                          ? `顯示前 ${SEARCH_GROUP_LIMIT} 項`
+                          : `${section.results.length} 項`}
+                      </span>
+                    ) : null}
+                  </div>
+                  {section.results.map((result) => {
+                    const index = optionIndexByKey.get(result.key) ?? 0;
+                    return (
+                      <ResultOption
+                        key={result.key}
+                        result={result}
+                        index={index}
+                        active={index === activeIndex}
+                        onHover={selectIndex}
+                        onSelect={openResult}
+                      />
+                    );
+                  })}
                 </div>
-              ) : null}
-              {section.results.map((result) => {
-                const index = optionIndexByKey.get(result.key) ?? 0;
-                return (
-                  <ResultOption
-                    key={result.key}
-                    result={result}
-                    index={index}
-                    active={index === activeIndex}
-                    onHover={setActiveIndex}
-                    onSelect={openResult}
-                  />
-                );
-              })}
-            </div>
-          ))}
+              ))}
+          </div>
 
           {empty ? (
             <div className="px-3 py-8 text-center">

@@ -261,8 +261,10 @@ export function createCorporateChangeRequestRepository(
     tx: TransactionSqlClient,
     requestId: string,
   ): Promise<CorporateChangeRequestDetail> {
-    const rows = await tx<RequestRow[]>`
-      select ${sql.unsafe(REQUEST_COLUMNS)} from corporate_change_requests where id = ${requestId}
+    const rows = await tx<(RequestRow & { company_name: string })[]>`
+      select ${sql.unsafe(REQUEST_COLUMNS)},
+        (select company_name from companies where companies.id = company_id) company_name
+      from corporate_change_requests where id = ${requestId}
     `;
     const [row] = rows;
     if (!row) throw new CorporateChangeRequestNotFoundError();
@@ -274,7 +276,11 @@ export function createCorporateChangeRequestRepository(
       order by created_at asc
     `;
 
-    return { ...mapRequest(row), checklistItems: checklistRows.map(mapChecklistItem) };
+    return {
+      ...mapRequest(row),
+      companyName: row.company_name,
+      checklistItems: checklistRows.map(mapChecklistItem),
+    };
   }
 
   async function listRequests(
@@ -570,6 +576,12 @@ export function createCorporateChangeRequestRepository(
           `Cannot complete a request from status ${current.status}; it must be Filed with Registrar.`,
         );
       }
+      // Completion rewrites the company record, so the document check cannot
+      // rest on the screen that offers the button.
+      const unverified = current.checklistItems.filter(
+        (item) => item.required && item.status !== "Verified",
+      ).length;
+      if (unverified > 0) throw new Error(`尚有 ${unverified} 項所需文件未核對，未能完成申請。`);
 
       if (current.changeType === "name_change") {
         await tx`

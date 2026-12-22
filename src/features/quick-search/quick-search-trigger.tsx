@@ -2,6 +2,7 @@ import { Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { quickSearchShortcut } from "./quick-search-shortcut";
 
 export function QuickSearchTrigger({
   variant,
@@ -10,6 +11,7 @@ export function QuickSearchTrigger({
   variant: "sidebar" | "mobile";
   onClick: () => void;
 }) {
+  const shortcut = quickSearchShortcut();
   if (variant === "mobile") {
     return (
       <Button
@@ -19,7 +21,7 @@ export function QuickSearchTrigger({
         aria-label="快速搜尋"
         aria-haspopup="dialog"
         aria-keyshortcuts="Control+K Meta+K"
-        title="快速搜尋（Ctrl+K）"
+        title={`快速搜尋（${shortcut.title}）`}
         className="ml-auto h-11 w-11 text-foreground"
         onClick={onClick}
       >
@@ -34,7 +36,7 @@ export function QuickSearchTrigger({
       aria-label="快速搜尋"
       aria-haspopup="dialog"
       aria-keyshortcuts="Control+K Meta+K"
-      title="快速搜尋（Ctrl+K）"
+      title={`快速搜尋（${shortcut.title}）`}
       className={cn("min-h-11 w-full justify-start gap-2 px-3 font-normal text-muted-foreground")}
       onClick={onClick}
     >
@@ -44,7 +46,7 @@ export function QuickSearchTrigger({
         aria-hidden="true"
         className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium"
       >
-        Ctrl K
+        {shortcut.keys}
       </kbd>
     </Button>
   );

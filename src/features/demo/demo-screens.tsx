@@ -72,6 +72,9 @@ import {
   demoWorkQueuePage,
   type DemoWorkQueueView,
 } from "./local-workspace";
+import { formatHKD } from "@/lib/format-money";
+import { InternalLink } from "@/components/internal-link";
+import { returnLabel } from "@/features/workspace/return-label";
 
 function DemoNote({ children }: { children: string }) {
   return (
@@ -87,8 +90,7 @@ export function DemoTodayScreen() {
 
   return (
     <ActionHome
-      eyebrow="主頁"
-      title="今日工作"
+      title="主頁"
       subtitle="先處理需要你的事，其餘工作已按下一步整理。"
       notice={
         <DemoNote>虛構示範資料。所有提醒保持暫停，開啟案件不會發送訊息或修改正式資料。</DemoNote>
@@ -125,7 +127,7 @@ export function DemoClientRegister() {
 
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="案件與客戶" title="客戶" />
+      <PageHeader title="客戶" />
       <DemoNote>客戶名冊顯示虛構公司。示範模式不能新增或修改客戶。</DemoNote>
       <section className="rounded-lg border bg-card">
         <div className="border-b p-4">
@@ -172,7 +174,7 @@ export function DemoClientDetail({ clientId, returnTo }: { clientId: string; ret
   if (!client) {
     return (
       <main className="flex-1 space-y-6 p-6">
-        <PageHeader eyebrow="案件與客戶" title="客戶資料" />
+        <PageHeader eyebrow="客戶" title="客戶資料" />
         <p role="alert">找不到這間示範客戶。</p>
         <Button asChild variant="outline">
           <Link to="/clients">返回客戶</Link>
@@ -186,7 +188,7 @@ export function DemoClientDetail({ clientId, returnTo }: { clientId: string; ret
     safeReturnTo.startsWith("/today") || safeReturnTo.startsWith("/clients")
       ? safeReturnTo
       : "/clients";
-  const returnLabel = safeReturnTo.startsWith("/today") ? "返回今日工作" : "返回客戶";
+  const backLabel = returnLabel(safeReturnTo, "返回客戶清單");
   const companyCaseReturnTo = demoClientCaseReturnPath(client.id, safeReturnTo);
   const caseItem = demoAnnualReturnCaseView(client.caseId);
   const changes = demoCorporateChanges().filter((change) => change.companyId === client.id);
@@ -375,9 +377,7 @@ export function DemoClientDetail({ clientId, returnTo }: { clientId: string; ret
         <WorkspacePanel title="付款">
           <div className="flex flex-wrap items-center justify-between gap-4 text-sm">
             <div>
-              <p className="text-lg font-semibold">
-                HK${client.invoiceAmount.toLocaleString("en-HK")}
-              </p>
+              <p className="text-lg font-semibold">{formatHKD(client.invoiceAmount)}</p>
               <p className="mt-1 text-muted-foreground">
                 {PAYMENT_STATUS_LABELS[client.paymentStatus]}
               </p>
@@ -496,7 +496,7 @@ export function DemoClientDetail({ clientId, returnTo }: { clientId: string; ret
       notice={<DemoNote>這是虛構客戶資料，只供本機檢視。提醒保持暫停。</DemoNote>}
       headerActions={
         <Button asChild variant="outline" className="min-h-11">
-          <a href={returnTarget}>{returnLabel}</a>
+          <InternalLink href={returnTarget}>{backLabel}</InternalLink>
         </Button>
       }
       nextStep={nextStep}
@@ -519,7 +519,7 @@ export function DemoOperationsScreen() {
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="管理"
+        eyebrow="工作"
         title="系統運作"
         subtitle="示範模式顯示虛構排程。所有提醒保持暫停。"
       />
@@ -670,7 +670,7 @@ export function DemoWorkQueueScreen({
 
   return (
     <main className="min-w-0 flex-1 space-y-5 p-4 md:p-6">
-      <PageHeader eyebrow="今日工作" title="工作隊列" subtitle="分配、工作量及 SLA 管控" />
+      <PageHeader title="工作" subtitle="工作隊列：分配、工作量及 SLA 管控" />
       <DemoNote>
         以下是示範工作隊列，只供本機檢視。開啟案件不會修改正式資料，所有提醒保持暫停。
       </DemoNote>
@@ -884,7 +884,7 @@ export function DemoImportsScreen() {
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="案件與客戶"
+        eyebrow="工作"
         title="月表匯入"
         subtitle="示範模式只供覆核預覽。所有提醒保持暫停。"
       />
@@ -934,8 +934,8 @@ export function DemoImportsScreen() {
                 onClick={() => setDisposition(key)}
               >
                 {key === "all"
-                  ? `全部 (${snapshot.rows.length})`
-                  : `${DEMO_DISPOSITION_LABELS[key]} (${snapshot.counts[key]})`}
+                  ? `全部（${snapshot.rows.length}）`
+                  : `${DEMO_DISPOSITION_LABELS[key]}（${snapshot.counts[key]}）`}
               </Button>
             ))}
           </div>
@@ -1029,7 +1029,7 @@ export function DemoIncorporationListScreen() {
   return (
     <main className="flex-1 space-y-6 p-4 md:p-6">
       <PageHeader
-        eyebrow="案件與客戶"
+        eyebrow="工作"
         title="公司註冊"
         subtitle="新香港公司註冊受理，由開立案件至公司註冊處批核。"
       />
@@ -1133,7 +1133,7 @@ export function DemoIncorporationDetailScreen({
   if (!caseItem) {
     return (
       <main className="flex-1 space-y-6 p-6">
-        <PageHeader eyebrow="案件與客戶" title="公司註冊案件" />
+        <PageHeader eyebrow="工作" title="公司註冊案件" />
         <p role="alert">找不到這間示範公司註冊案件。</p>
         <Button asChild variant="outline">
           <Link to="/incorporation">返回公司註冊</Link>
@@ -1155,11 +1155,10 @@ export function DemoIncorporationDetailScreen({
   return (
     <CaseWorkspaceShell
       key={caseId}
-      eyebrow="案件與客戶"
+      eyebrow="工作"
       title={caseItem.proposedCompanyNameEn}
       subtitle={caseItem.proposedCompanyNameZh ?? undefined}
       backHref={demoCaseReturnPath(returnTo ?? "/incorporation", "/incorporation")}
-      backLabel="返回"
       notice={
         <p className="rounded-md bg-status-yellow-soft px-3 py-2 text-sm text-status-yellow-text">
           這是虛構公司註冊案件，只供本機檢視。示範模式不能推進狀態或完成受理，也不會建立公司紀錄。
@@ -1229,7 +1228,7 @@ export function DemoIncorporationDetailScreen({
                 {[
                   ["註冊辦事處", caseItem.proposedRegisteredOffice],
                   ["公司秘書", caseItem.proposedCompanySecretary],
-                  ["註冊資本", `HKD ${caseItem.registeredCapital.toLocaleString("en-US")}`],
+                  ["註冊資本", formatHKD(caseItem.registeredCapital)],
                   ["業務性質", caseItem.businessNature],
                   ["開立日期", formatDate(caseItem.createdAt)],
                 ].map(([label, value]) => (
@@ -1265,7 +1264,7 @@ export function DemoCorporateChangeListScreen() {
   return (
     <main className="flex-1 space-y-6 p-4 md:p-6">
       <PageHeader
-        eyebrow="案件與客戶"
+        eyebrow="工作"
         title="公司變更"
         subtitle="公司名稱變更、股份轉讓、高級人員變更及註冊辦事處變更。"
       />
@@ -1343,7 +1342,7 @@ export function DemoCorporateChangeListScreen() {
                   </td>
                   <td className="p-3">{CORPORATE_CHANGE_TYPE_LABELS[request.changeType]}</td>
                   <td className="p-3">{CORPORATE_CHANGE_STATUS_LABELS[request.status]}</td>
-                  <td className="p-3">{`HKD ${request.quotedFee.toLocaleString("en-US")}`}</td>
+                  <td className="p-3">{formatHKD(request.quotedFee)}</td>
                   <td className="p-3">{request.ownerName}</td>
                   <td className="p-3">{request.dueDate}</td>
                 </tr>
@@ -1367,7 +1366,7 @@ export function DemoCorporateChangeDetailScreen({
   if (!request) {
     return (
       <main className="flex-1 space-y-6 p-6">
-        <PageHeader eyebrow="案件與客戶" title="公司變更申請" />
+        <PageHeader eyebrow="工作" title="公司變更申請" />
         <p role="alert">找不到這份示範公司變更申請。</p>
         <Button asChild variant="outline">
           <Link to="/corporate-changes">返回公司變更</Link>
@@ -1395,11 +1394,10 @@ export function DemoCorporateChangeDetailScreen({
   return (
     <CaseWorkspaceShell
       key={requestId}
-      eyebrow="案件與客戶"
+      eyebrow="工作"
       title="公司變更申請"
       subtitle={CORPORATE_CHANGE_TYPE_LABELS[request.changeType]}
       backHref={demoCaseReturnPath(returnTo ?? "/corporate-changes", "/corporate-changes")}
-      backLabel="返回"
       notice={
         <p className="rounded-md bg-status-yellow-soft px-3 py-2 text-sm text-status-yellow-text">
           這是虛構公司變更申請，只供本機檢視。示範模式不能完成或取消申請，也不會改動公司紀錄。
@@ -1415,7 +1413,7 @@ export function DemoCorporateChangeDetailScreen({
               {CORPORATE_CHANGE_STATUS_LABELS[request.status]}
             </span>
           </CaseMetaItem>
-          <CaseMetaItem label="報價">{`HKD ${request.quotedFee.toLocaleString("en-US")}`}</CaseMetaItem>
+          <CaseMetaItem label="報價">{formatHKD(request.quotedFee)}</CaseMetaItem>
           <CaseMetaItem label="負責同事">{request.ownerName}</CaseMetaItem>
           <CaseMetaItem label="期限">{formatDate(request.dueDate)}</CaseMetaItem>
           {primaryValue ? <CaseMetaItem label="變更內容">{primaryValue}</CaseMetaItem> : null}

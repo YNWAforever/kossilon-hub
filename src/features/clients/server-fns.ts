@@ -8,7 +8,7 @@ import {
 } from "@/features/clients/identifiers";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { calendarDateSchema } from "@/lib/calendar-date";
+import { calendarDateSchema, pastOrTodaySchema } from "@/lib/calendar-date";
 import type { AuthDependencies } from "@/features/auth/neon-auth-server";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import { assertClientCompanyCreatable, assertClientCompanyWritable } from "./authorization";
@@ -86,7 +86,7 @@ const contactSchema = z
     isPrimary: z.boolean(),
   })
   .refine((contact) => contact.email !== null || contact.phone !== null, {
-    message: "Provide an email or a phone number.",
+    message: "請最少填寫電郵或電話其中一項。",
     path: ["email"],
   });
 
@@ -136,7 +136,7 @@ const appointOfficerSchema = z
   .refine(
     (officer) => (officer.identificationType === null) === (officer.identificationNumber === null),
     {
-      message: "Provide both an identification type and number, or neither.",
+      message: "請同時提供身份證明文件類別及號碼，或兩者皆留空。",
       path: ["identificationNumber"],
     },
   );
@@ -144,7 +144,7 @@ const appointOfficerSchema = z
 const ceaseOfficerSchema = z.object({
   companyId: z.string().guid(),
   officerId: z.string().guid(),
-  cessationDate: calendarDateSchema,
+  cessationDate: pastOrTodaySchema,
 });
 
 const recordShareholdingSchema = z.object({
@@ -159,7 +159,7 @@ const recordShareholdingSchema = z.object({
 const ceaseShareholdingSchema = z.object({
   companyId: z.string().guid(),
   shareholdingId: z.string().guid(),
-  cessationDate: calendarDateSchema,
+  cessationDate: pastOrTodaySchema,
 });
 
 const controlBasisSchema = z.enum([
@@ -184,7 +184,7 @@ const recordControllerSchema = z
     (controller) =>
       (controller.identificationType === null) === (controller.identificationNumber === null),
     {
-      message: "Provide both an identification type and number, or neither.",
+      message: "請同時提供身份證明文件類別及號碼，或兩者皆留空。",
       path: ["identificationNumber"],
     },
   )
@@ -193,7 +193,7 @@ const recordControllerSchema = z
       controller.registerUpdateDueDate === null ||
       controller.registerUpdateDueDate >= controller.registeredDate,
     {
-      message: "Register update due date cannot be before the registered date.",
+      message: "登記冊更新到期日不能早於登記日期。",
       path: ["registerUpdateDueDate"],
     },
   );
@@ -209,7 +209,7 @@ const updateControllerParticularsSchema = z.object({
 const ceaseControllerSchema = z.object({
   companyId: z.string().guid(),
   controllerId: z.string().guid(),
-  cessationDate: calendarDateSchema,
+  cessationDate: pastOrTodaySchema,
 });
 
 const recordInspectionRequestSchema = z.object({

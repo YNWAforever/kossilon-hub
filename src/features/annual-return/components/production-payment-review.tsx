@@ -20,6 +20,12 @@ import { PAYMENT_RETURN_REASONS, type PaymentReviewInput } from "../payment-revi
 import type { AnnualReturnCase } from "../types";
 import { BulkSelectionToolbar } from "@/components/bulk-selection-toolbar";
 import { labelValue } from "@/lib/format-label";
+import { formatDate } from "@/lib/format-date";
+import { hongKongBusinessDate } from "@/lib/hong-kong-time";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { rejectionReasonText } from "@/features/documents/rejection-reasons";
+import { toast } from "sonner";
+import { isCaseCommandRefusal } from "../command-refusal";
 import { paymentStatusLabel } from "../labels";
 
 const RETURN_REASON_LABELS: Record<(typeof PAYMENT_RETURN_REASONS)[number], string> = {
@@ -81,7 +87,7 @@ export function ProductionPaymentReview({
   };
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="文件與付款" title="付款" />
+      <PageHeader eyebrow="工作" title="付款" />
       <p>
         先預覽當前憑證，記錄文件所示金額及日期，再批准入賬或退回。批准部分款只更新已核對金額，餘額未清仍待付款。
       </p>
@@ -202,11 +208,13 @@ export function ProductionPaymentReview({
                 {case_.companyName}
               </Link>
               <p>
-                {case_.payment!.status === "Overdue"
-                  ? "逾期"
-                  : (case_.payment!.receivedAmount ?? 0) > 0 && (case_.payment!.balance ?? 0) > 0
-                    ? "部分收款"
-                    : "未收款"}
+                {case_.payment!.status === "Payment received"
+                  ? "已標記為已付款，未有已核對憑證"
+                  : case_.payment!.status === "Overdue"
+                    ? "逾期"
+                    : (case_.payment!.receivedAmount ?? 0) > 0 && (case_.payment!.balance ?? 0) > 0
+                      ? "部分收款"
+                      : "未收款"}
               </p>
               <p>
                 應收：{money(case_.payment!.amount)} · 已核對：
@@ -284,6 +292,14 @@ function PaymentEvidenceContextRow({
   }
   if (caseQuery.isPending)
     return <LoadingRows label={`${document.fileName}：正在載入案件資料…`} rows={1} />;
+  // Staff see their team's documents but open only their own cases, and the
+  // server answers a case outside that scope with null.
+  if (!readBlocked && caseQuery.isSuccess && caseQuery.data === null)
+    return (
+      <p className="p-4 text-sm text-muted-foreground">
+        {document.fileName}：此案件由其他同事負責，請由該案件的負責同事、覆核人或經理核對。
+      </p>
+    );
   if (
     readBlocked ||
     caseQuery.isError ||
@@ -346,6 +362,11 @@ function PaymentEvidenceRow({
   const returned = payment?.proofReturns?.find(
     (e) => e.documentId === document.id && e.proofVersionId === versionId,
   );
+  // Returned from the documents page: there is no payment record of it.
+  const returnedFile = !entry && document.reviewStatus === "rejected";
+  const balance = payment?.balance;
+  const overBalance =
+    balance !== undefined && Number(entry?.status === "pending" ? entry.amount : amount) > balance;
   const safe = canApproveDocument(documentSafetyOf(document)),
     writable =
       !case_.lockedAt &&
@@ -361,6 +382,11 @@ function PaymentEvidenceRow({
           expectedVersion,
         }
       : null;
+  // A refusal wrote nothing and has a reason worth reading; only an unknown
+  // outcome needs the case read back before anyone tries again.
+  const onError = (error: Error) => {
+    if (!isCaseCommandRefusal(error)) onMutationError();
+  };
   const record = useMutation({
     mutationFn: () => {
       if (!source) throw new Error("Unavailable current proof");
@@ -373,8 +399,11 @@ function PaymentEvidenceRow({
         },
       });
     },
-    onError: onMutationError,
-    onSuccess: onUpdated,
+    onError,
+    onSuccess: (updated: AnnualReturnCase) => {
+      toast.success("已儲存憑證資料，請核對後批准。");
+      onUpdated(updated);
+    },
     onSettled: () => {
       submitting.current = false;
     },
@@ -391,13 +420,17 @@ function PaymentEvidenceRow({
         },
       });
     },
-    onError: onMutationError,
-    onSuccess: onUpdated,
+    onError,
+    onSuccess: (updated: AnnualReturnCase, decision) => {
+      toast.success(decision === "verified" ? "已批准此筆付款。" : "已退回付款憑證。");
+      onUpdated(updated);
+    },
     onSettled: () => {
       submitting.current = false;
     },
     retry: false,
   });
+  const refusal = record.error ?? review.error;
   const disabled =
     !source || !safe || !writable || refreshing || record.isPending || review.isPending;
   const submit = (command: "record" | "verified" | "rejected") => {
@@ -426,7 +459,7 @@ function PaymentEvidenceRow({
           應收：{money(payment?.amount)} · 已核對：{money(payment?.receivedAmount)} · 餘額：
           {money(payment?.balance)}
         </p>
-        <p>全付日期：{payment?.paidAt?.slice(0, 10) ?? "待補"}</p>
+        <p>全付日期：{payment?.paidAt ? formatDate(payment.paidAt) : "待補"}</p>
         <p>狀態：{payment ? paymentStatusLabel(payment.status) : "未有付款紀錄"}</p>
         <SafeDocumentPreview document={document} />
       </div>
@@ -436,10 +469,16 @@ function PaymentEvidenceRow({
             退回：{returnReasonLabel(returned.reasonCode)} — {returned.reasonText}
             ；未記錄或入賬任何金額，請補傳後重新覆核。
           </p>
+        ) : returnedFile ? (
+          <p>
+            已退回
+            {document.rejectionReason ? `：${rejectionReasonText(document.rejectionReason)}` : ""}
+            。請待客戶補傳新檔案。
+          </p>
         ) : entry ? (
           <>
             <p>
-              已存憑證金額：{money(entry.amount)} · 收款日期：{entry.receivedOn}
+              已存憑證金額：{money(entry.amount)} · 收款日期：{formatDate(entry.receivedOn)}
             </p>
             <p>憑證記錄：{labelValue(entry.status)}</p>
             {entry.reasonText ? (
@@ -452,33 +491,31 @@ function PaymentEvidenceRow({
         ) : (
           <>
             <p>憑證金額及收款日期：待補；以下由人手從文件記錄。</p>
-            <label className="block">
+            <label className="grid max-w-sm gap-1 text-sm">
               文件所示金額（HKD）
               <Input
                 aria-label="憑證金額"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 inputMode="decimal"
-                className="ml-2"
               />
             </label>
-            <label className="block">
+            <label className="grid max-w-sm gap-1 text-sm">
               文件所示收款日期
               <Input
                 aria-label="憑證收款日期"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 type="date"
-                className="ml-2"
+                max={hongKongBusinessDate()}
               />
             </label>
-            <label className="block">
+            <label className="grid max-w-sm gap-1 text-sm">
               交易識別／備註
               <Input
                 aria-label="憑證交易參考"
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
-                className="ml-2"
               />
             </label>
             <Button disabled={disabled || !amount || !date} onClick={() => submit("record")}>
@@ -486,14 +523,14 @@ function PaymentEvidenceRow({
             </Button>
           </>
         )}
-        {!returned && (!entry || entry.status === "pending") ? (
+        {!returned && !returnedFile && (!entry || entry.status === "pending") ? (
           <>
             {entry ? (
               <Button variant="primary" disabled={disabled} onClick={() => submit("verified")}>
                 批准此筆憑證金額
               </Button>
             ) : null}
-            <label className="block">
+            <label className="grid max-w-sm gap-1 text-sm">
               退回原因
               <Select
                 aria-label="退回原因類別"
@@ -523,11 +560,21 @@ function PaymentEvidenceRow({
           ?.filter((e) => e.documentId !== document.id || e.proofVersionId !== versionId)
           .map((e) => (
             <p key={e.id} className="text-xs text-muted-foreground">
-              歷史憑證 {labelValue(e.status)} · {money(e.amount)} · {e.receivedOn}
+              歷史憑證 {labelValue(e.status)} · {money(e.amount)} · {formatDate(e.receivedOn)}
               {e.reasonText ? ` · ${e.reasonText}` : ""}
             </p>
           ))}
-        {!safe ? <p>付款證據待安全掃描或版本核對，暫不可批准。</p> : null}
+        {overBalance && !returned && !returnedFile ? (
+          <p className="text-sm text-status-orange-text">
+            金額高於餘額 {money(balance)}，請再次核對文件及發票後才批准。
+          </p>
+        ) : null}
+        {refusal ? (
+          <p role="alert" className="text-sm text-destructive">
+            {userErrorMessage(refusal)}
+          </p>
+        ) : null}
+        {!safe && !returnedFile ? <p>付款證據待安全掃描或版本核對，暫不可批准。</p> : null}
       </div>
     </article>
   );

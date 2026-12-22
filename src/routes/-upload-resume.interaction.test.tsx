@@ -414,3 +414,16 @@ it("M10: lets the client discard an unresolved upload after confirming, then upl
   await screen.findByText(/已收到，等待掃描/);
   expect(f.intent).toHaveBeenCalledTimes(calls + 1);
 });
+
+// A client's file filed as 遞交回條 could be taken for the Registry's receipt.
+it("offers a client only the categories a client sends", async () => {
+  await view();
+  const options = within(await screen.findByLabelText("類別")).getAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual([
+    "身分證明",
+    "登記冊",
+    "簽署",
+    "付款",
+    "其他",
+  ]);
+});

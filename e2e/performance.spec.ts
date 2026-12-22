@@ -30,7 +30,7 @@ test("captures actual local demo browser timing and parser network boundaries", 
   await page.goto("/login");
   await page.getByRole("button", { name: /Amy Chan/ }).click();
   await expect(page).toHaveURL(/\/today(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "今日工作", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "主頁", exact: true })).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(

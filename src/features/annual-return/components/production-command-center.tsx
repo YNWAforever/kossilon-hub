@@ -4,7 +4,7 @@ import { formatDate, formatDueDate } from "@/lib/format-date";
 import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AuthenticatedActor } from "@/features/auth/types";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,7 @@ import {
   type AnnualReturnStatus,
   type RiskLevel,
 } from "../types";
-import { daysBetween, hongKongBusinessDate } from "../workflow";
+import { daysBetween, hasOpenFilingDeadline, hongKongBusinessDate } from "../workflow";
 import { CreateCaseDialog } from "./create-case-dialog";
 import { dataOriginLabel } from "@/features/clients/data-origin";
 import { labelValue } from "@/lib/format-label";
@@ -59,6 +59,7 @@ export function ProductionAnnualReturnCommandCenter({
 }) {
   const today = hongKongBusinessDate();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [includeFixtures, setIncludeFixtures] = useState(false);
   const [companySearch, setCompanySearch] = useState("");
@@ -171,7 +172,7 @@ export function ProductionAnnualReturnCommandCenter({
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="案件與客戶"
+        eyebrow="工作"
         title="周年申報"
         actions={
           <div className="flex gap-2">
@@ -231,8 +232,9 @@ export function ProductionAnnualReturnCommandCenter({
           activeTemplatesQuery.isError ||
           assignmentOptionsQuery.isError
         }
-        onCreated={() => {
+        onCreated={(caseId) => {
           void queryClient.invalidateQueries({ queryKey: annualReturnQueryKeys.all });
+          void navigate({ to: "/annual-returns/$id", params: { id: caseId } });
         }}
       />
 
@@ -476,9 +478,11 @@ function BoardRow({
         value={
           <>
             <p>{formatDate(caseItem.filingDueDate)}</p>
-            <p className="text-xs text-muted-foreground">
-              {formatDueDate(caseItem.filingDueDate, daysRemaining).split(" · ")[1]}
-            </p>
+            {hasOpenFilingDeadline(caseItem.currentStatus) ? (
+              <p className="text-xs text-muted-foreground">
+                {formatDueDate(caseItem.filingDueDate, daysRemaining).split(" · ")[1]}
+              </p>
+            ) : null}
           </>
         }
       />

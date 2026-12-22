@@ -56,7 +56,7 @@ function DemoPaymentsRoute() {
 
   return (
     <main className="flex-1 space-y-6 p-6">
-      <PageHeader eyebrow="文件與付款" title="付款" />
+      <PageHeader eyebrow="工作" title="付款" />
       <p
         className="rounded-md bg-status-yellow-soft px-3 py-2 text-sm text-status-yellow-text"
         role="status"

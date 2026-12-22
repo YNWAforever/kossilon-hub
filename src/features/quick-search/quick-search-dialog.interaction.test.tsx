@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { Profiler, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AnnualReturnCase } from "@/features/annual-return/types";
@@ -188,7 +188,13 @@ const documentSummary = {
   uploadedAt: "2026-10-01T00:00:00.000Z",
 } as const;
 
-function renderDialog(options: { dataMode?: "demo" | "production"; initialOpen?: boolean } = {}) {
+function renderDialog(
+  options: {
+    dataMode?: "demo" | "production";
+    initialOpen?: boolean;
+    onCommit?: () => void;
+  } = {},
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
@@ -204,7 +210,9 @@ function renderDialog(options: { dataMode?: "demo" | "production"; initialOpen?:
   }
   render(
     <QueryClientProvider client={client}>
-      <Harness />
+      <Profiler id="quick-search" onRender={() => options.onCommit?.()}>
+        <Harness />
+      </Profiler>
     </QueryClientProvider>,
   );
   return { client };
@@ -295,7 +303,7 @@ describe("QuickSearchDialog production search", () => {
     expect(documentOption.textContent).toContain("fps-receipt.pdf");
     expect(documentOption.textContent).toContain("待覆核");
 
-    fireEvent.keyDown(input, { key: "ArrowDown" });
+    // The first result is highlighted by default, so Enter works without an arrow key.
     await waitFor(() => expect(input.getAttribute("aria-activedescendant")).toBe(companyOption.id));
     expect(companyOption.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(input, { key: "ArrowDown" });
@@ -327,6 +335,10 @@ describe("QuickSearchDialog production search", () => {
     expect(await screen.findByText("沒有權限搜尋此分類。")).toBeTruthy();
     expect(document.body.textContent).not.toContain("internal scope details");
     expect(screen.getAllByRole("option")).toHaveLength(1);
+    // Alerts and the retry button sit outside the listbox, which may only own options.
+    const listbox = screen.getByRole("listbox", { name: "搜尋結果" });
+    expect(listbox.querySelector('[role="alert"], [role="status"], button')).toBeNull();
+    expect(listbox.contains(screen.getByRole("button", { name: "重試" }))).toBe(false);
 
     api.listClientPage.mockResolvedValue({
       clients: [clientSummary],
@@ -395,6 +407,18 @@ describe("QuickSearchDialog production search", () => {
       { kind: "company", id: "client-1" },
     ]);
   });
+
+  it("keys recent records by record, not by the current page, so navigation does not refetch them", async () => {
+    rememberQuickSearchRecent("u-amy", { kind: "company", id: "client-1" });
+    api.getClient.mockResolvedValue(clientSummary);
+    const { client } = renderDialog();
+    await waitFor(() => expect(api.getClient).toHaveBeenCalledTimes(1));
+    const keys = client
+      .getQueryCache()
+      .findAll({ queryKey: ["quick-search", "recent"] })
+      .map((query) => query.queryKey);
+    expect(keys).toEqual([["quick-search", "recent", "u-amy", "company", "client-1"]]);
+  });
 });
 
 describe("QuickSearchDialog demo search", () => {
@@ -408,8 +432,34 @@ describe("QuickSearchDialog demo search", () => {
     expect(api.listClientPage).not.toHaveBeenCalled();
     const kinds = screen.getAllByRole("option").map((option) => option.getAttribute("data-kind"));
     expect(kinds).toEqual(expect.arrayContaining(["company", "annual-return", "corporate-change"]));
-    fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(api.navigate).toHaveBeenCalledWith({
+        href: "/clients/c-aurora?returnTo=%2Ftoday",
+      }),
+    );
+  });
+
+  it("opens the first result when Enter arrives the moment results are on screen", async () => {
+    let pressEnterOnResults = false;
+    renderDialog({
+      dataMode: "demo",
+      // Runs inside React's commit, before passive effects: the earliest point at
+      // which the results are on screen, and so the earliest Enter can arrive.
+      onCommit: () => {
+        if (!pressEnterOnResults || !document.querySelector('[role="option"]')) return;
+        pressEnterOnResults = false;
+        screen
+          .getByRole("combobox", { name: "搜尋公司、案件或文件" })
+          .dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+          );
+      },
+    });
+    const input = await screen.findByRole("combobox", { name: "搜尋公司、案件或文件" });
+    fireEvent.change(input, { target: { value: "Aurora" } });
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    pressEnterOnResults = true;
     await waitFor(() =>
       expect(api.navigate).toHaveBeenCalledWith({
         href: "/clients/c-aurora?returnTo=%2Ftoday",

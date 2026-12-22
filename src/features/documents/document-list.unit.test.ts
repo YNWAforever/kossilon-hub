@@ -194,4 +194,60 @@ describe("document register query contract (no database)", () => {
     expect(queries.at(-1)!.text).toContain("c.data_origin<>'fixture'");
     expect(pageRead).toHaveBeenLastCalledWith({ includeFixtures: false });
   });
+
+  describe("for a signed-in client", () => {
+    const client = {
+      authUserId: "client-1",
+      userId: null,
+      role: "Client" as const,
+      teamId: null,
+      active: true,
+    };
+    const companies = [
+      "30000000-0000-0000-0000-000000000001",
+      "30000000-0000-0000-0000-000000000002",
+    ];
+
+    it("lists every company they belong to when none is named", async () => {
+      const { sql } = recordingSql([]);
+      const repository = createDocumentRepository({ sql });
+      const pageRead = vi.spyOn(repository, "listDocumentPage");
+      await listDocumentPageForActor(
+        client,
+        { limit: 50 },
+        {
+          repository,
+          authorizeDocument: async () => {},
+          listClientCompanyIds: async () => companies,
+        },
+      );
+      expect(pageRead).toHaveBeenLastCalledWith({
+        limit: 50,
+        companyIds: companies,
+        includeFixtures: false,
+      });
+    });
+
+    it("reads nothing for a client with no active company", async () => {
+      const { sql, queries } = recordingSql([]);
+      const page = await listDocumentPageForActor(
+        client,
+        {},
+        {
+          repository: createDocumentRepository({ sql }),
+          authorizeDocument: async () => {},
+          listClientCompanyIds: async () => [],
+        },
+      );
+      expect(page).toEqual({ documents: [], nextCursor: null });
+      expect(queries).toHaveLength(0);
+    });
+
+    it("filters by company in the query itself", async () => {
+      const { sql, queries } = recordingSql([]);
+      await createDocumentRepository({ sql }).listDocumentPage({ companyIds: companies });
+      expect(queries.at(-1)!.text).toContain("d.company_id = any(");
+      expect(queries.at(-1)!.values).toContainEqual(companies);
+    });
+  });
 });

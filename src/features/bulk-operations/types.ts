@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { optionalSearch } from "@/lib/optional-search";
 import { ANNUAL_RETURN_STATUSES } from "@/features/annual-return/types";
 import { documentSearchFields } from "@/features/documents/list-filters";
 export const resourceSchema = z.enum([
@@ -19,7 +20,7 @@ export const selectionSchema = z.discriminatedUnion("mode", [
 ]);
 export const scopeFiltersSchema = z
   .object({
-    q: z.string().trim().min(1).max(120).optional(),
+    q: optionalSearch(120),
     ownerId: z.string().guid().optional(),
     reviewerId: z.string().guid().optional(),
     teamId: z.string().guid().optional(),

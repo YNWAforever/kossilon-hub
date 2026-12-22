@@ -1,3 +1,4 @@
+import { formatDateTime } from "@/lib/format-date";
 import { useState } from "react";
 import { parseMoney, rejectMoneyInput } from "./money-input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -86,12 +87,7 @@ function formatBytes(value: number): string {
 }
 
 function formatDate(value: string | null): string {
-  if (!value) return "—";
-  return new Date(value).toLocaleString("zh-HK", {
-    timeZone: "Asia/Hong_Kong",
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  return value ? formatDateTime(value) : "—";
 }
 
 function newKey(): string {

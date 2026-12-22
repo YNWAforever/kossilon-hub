@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act } from "react";
+import { hydrateRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AuthSession } from "@/features/auth/session";
@@ -59,6 +62,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
+  history.replaceState(null, "", "/login");
   vi.clearAllMocks();
   vi.stubEnv("VITE_ENABLE_DEMO_AUTH", "false");
   mockSession = null;
@@ -429,6 +433,24 @@ describe("LoginPage denied state", () => {
     }
   });
 
+  // The automatic sign-out used to wipe the explanation within a second, leaving
+  // a blank sign-in form and no reason for being sent back to it.
+  it("keeps the explanation on screen after the automatic sign-out", async () => {
+    const originalHref = window.location.href;
+    history.pushState(null, "", "/login?denied=1&redirect=%2Ftoday");
+    try {
+      const first = render(<LoginPage />);
+      await waitFor(() => expect(window.location.search).toBe("?redirect=%2Ftoday&notice=denied"));
+      first.unmount();
+      signOut.mockClear();
+      render(<LoginPage />);
+      expect(screen.getByRole("alert").textContent).toContain("未獲授權使用");
+      expect(signOut).not.toHaveBeenCalled();
+    } finally {
+      history.replaceState(null, "", originalHref);
+    }
+  });
+
   it("allows navigating away after successfully signing in as a different account", async () => {
     // Starts from the same stale-but-still-valid session as the race test
     // above, then drives the actual recovery path the denied banner
@@ -525,5 +547,31 @@ describe("LoginPage sign-in options", () => {
     } finally {
       history.replaceState(null, "", originalHref);
     }
+  });
+});
+
+describe("details entered before the page finishes loading", () => {
+  let root: Root | undefined;
+  let container: HTMLDivElement;
+
+  afterEach(async () => {
+    await act(async () => root?.unmount());
+    container.remove();
+  });
+
+  it("keeps the email and password and signs in with them", async () => {
+    container = document.body.appendChild(document.createElement("div"));
+    container.innerHTML = renderToString(<LoginPage />);
+    // What a quick typist or a password manager does to the server's HTML.
+    container.querySelector<HTMLInputElement>("#login-email")!.value = "amy@example.test";
+    container.querySelector<HTMLInputElement>("#login-password")!.value = "typed-early";
+
+    await act(async () => {
+      root = hydrateRoot(container, <LoginPage />);
+    });
+    fireEvent.submit(container.querySelector("form")!);
+
+    await waitFor(() => expect(login).toHaveBeenCalledWith("amy@example.test", "typed-early"));
+    expect(screen.getByLabelText<HTMLInputElement>("電郵").value).toBe("amy@example.test");
   });
 });

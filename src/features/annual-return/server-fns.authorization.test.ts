@@ -39,6 +39,7 @@ describe("production annual return command authorization", () => {
     const repository = {
       assignOwner: vi.fn(),
       updateStatus: vi.fn(),
+      stepBackStatus: vi.fn(),
       getCase: vi.fn(),
       updateChecklistItem: vi.fn(),
       updatePayment: vi.fn(),

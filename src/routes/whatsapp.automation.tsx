@@ -123,7 +123,7 @@ function DemoWhatsAppAutomationRoute() {
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="通訊"
+        eyebrow="工作"
         title="WhatsApp 追件"
         actions={(["open", "sent", "all"] as const).map((value) => (
           <Button

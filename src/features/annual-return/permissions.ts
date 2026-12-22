@@ -6,6 +6,7 @@ export type AnnualReturnAction =
   | "update_payment"
   | "update_filing_proof"
   | "change_status"
+  | "step_back"
   | "complete"
   | "create_case";
 
@@ -37,6 +38,7 @@ export type AnnualReturnActionPermission =
 
 const OPERATIONAL_DENIAL_REASON =
   "Only assigned staff, reviewers, team managers, or admins can update this case.";
+const STEP_BACK_DENIAL_REASON = "只有管理員、所屬團隊經理或覆核人可以退回案件。";
 const COMPLETION_DENIAL_REASON =
   "Only admins, team managers, or assigned reviewers can complete annual return cases.";
 
@@ -70,14 +72,14 @@ export function getAnnualReturnActionPermission(
     return { allowed: true };
   }
 
-  if (action === "complete") {
+  if (action === "complete" || action === "step_back") {
     if (actorManagesCaseTeam(actor, case_) || actor.id === case_.reviewerId) {
       return { allowed: true };
     }
 
     return {
       allowed: false,
-      reason: COMPLETION_DENIAL_REASON,
+      reason: action === "step_back" ? STEP_BACK_DENIAL_REASON : COMPLETION_DENIAL_REASON,
     };
   }
 

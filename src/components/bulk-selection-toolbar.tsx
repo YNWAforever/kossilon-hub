@@ -1,3 +1,5 @@
+import { describeWorkItemTitle } from "@/features/work-items/title";
+import { formatDateTime } from "@/lib/format-date";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Layers } from "lucide-react";
 import { Link } from "@tanstack/react-router";
@@ -315,7 +317,7 @@ function SelectionControls({
         </>
       ) : null}
       <p>
-        每頁{pageSize}；已載入{page.length}；全部{total ?? "未知"}
+        每頁{pageSize}；已載入{page.length}；{total === null ? "總數未載入" : `全部${total}`}
       </p>
       <div className="flex flex-wrap gap-3">
         <Button
@@ -358,7 +360,7 @@ function SelectionControls({
         <summary>核對已載入紀錄與排除項</summary>
         <div className="max-h-60 overflow-auto">
           {page.map((p) => (
-            <label className="block" key={p.id}>
+            <label className="flex items-center gap-2" key={p.id}>
               <input
                 type="checkbox"
                 aria-label={`選取 ${p.label}`}
@@ -563,6 +565,8 @@ function SelectionControls({
     </div>
   );
 }
+const describeJobItem = (label: string) =>
+  [...new Set(label.split(" · ").map(describeWorkItemTitle))].join(" · ");
 function BulkJobProgress({
   actorScope,
   jobId,
@@ -654,7 +658,7 @@ function BulkJobProgress({
   });
   const busy = resume.isPending || cancel.isPending || retry.isPending || reconcile.isPending;
   return (
-    <div className="space-y-2 border-t pt-3">
+    <div className="space-y-2">
       <label>
         已保存工作
         <Select
@@ -667,8 +671,7 @@ function BulkJobProgress({
             .flatMap((p) => p.jobs)
             .map((j) => (
               <option key={j.jobId} value={j.jobId}>
-                {new Date(j.createdAt).toLocaleString("zh-HK", { timeZone: "Asia/Hong_Kong" })} ·{" "}
-                {j.total}筆 · {stateLabel(jobStateLabels, j.state)}
+                {formatDateTime(j.createdAt)} · {j.total}筆 · {stateLabel(jobStateLabels, j.state)}
               </option>
             ))}
         </Select>
@@ -698,9 +701,10 @@ function BulkJobProgress({
             ； 範圍：{stateLabel(resourceLabels, first.resource ?? "未知")} · {first.total}筆
           </p>
           <p>
-            建立者：{first.createdBy ?? "未知"}；建立時間：{first.createdAt ?? "未知"}
+            建立者：你；建立時間：
+            {first.createdAt ? formatDateTime(first.createdAt) : "未知"}
           </p>
-          <p>最後進度更新：{first.updatedAt ?? "未知"}</p>
+          <p>最後進度更新：{first.updatedAt ? formatDateTime(first.updatedAt) : "未知"}</p>
           <p className="break-all">批准內容指紋：{first.payloadHash ?? "未知"}</p>
           <p>
             工作狀態：
@@ -763,10 +767,10 @@ function BulkJobProgress({
                 <>
                   {first.resource === "annual_return_case" ? (
                     <Link to="/annual-returns/$id" params={{ id: i.resourceId }}>
-                      {i.resourceLabel}
+                      {describeJobItem(i.resourceLabel)}
                     </Link>
                   ) : (
-                    <span>{i.resourceLabel}</span>
+                    <span>{describeJobItem(i.resourceLabel)}</span>
                   )}{" "}
                   ·{" "}
                 </>

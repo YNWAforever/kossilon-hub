@@ -94,7 +94,7 @@ export function ActionGrid({ items }: { items: readonly ActionItem[] }) {
 }
 
 export function ActionHome({
-  eyebrow = "主頁",
+  eyebrow,
   title,
   subtitle,
   notice,

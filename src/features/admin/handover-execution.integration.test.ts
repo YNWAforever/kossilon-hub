@@ -450,7 +450,8 @@ async function extendJourney(context: {
   };
   const conflictMessage = /^責任或員工版本已改變，請重新預覽。$/;
   const currentAdminMessage = /^Forbidden: current verified active Admin profile required\.$/;
-  const workEligibilityMessage = /^接手人不符合此工作的角色、技能或分工要求。$/;
+  const workEligibilityMessage =
+    /^此工作的接手人須為已勾選「可處理周年申報工作」的「同事」，並與另一職責分開。請先個別重新分配「.+」，再交接其餘責任。$/;
   // Fixed per-scenario oracles: an unexpected SQL/transport/programming error
   // must never be accepted as evidence of a domain or authorization refusal.
   const denialMessages = new Map<string, RegExp>([
@@ -466,10 +467,13 @@ async function extendJourney(context: {
     ["wrong-current-auth-id", currentAdminMessage],
     ["wrong-current-user-id", currentAdminMessage],
     ["inactive-receiver", /^接手人及所屬團隊必須有效。$/],
-    ["foreign-team-receiver", /^接手人必須屬於案件的業務團隊。$/],
+    [
+      "foreign-team-receiver",
+      /^接手人必須屬於案件的業務團隊。請先個別重新分配「.+」，再交接其餘責任。$/,
+    ],
     ["missing-required-skill", workEligibilityMessage],
     ["default-staff-role-required", workEligibilityMessage],
-    ["cross-duty-conflict", /^負責與覆核職責衝突。$/],
+    ["cross-duty-conflict", /^負責與覆核職責衝突。請先個別重新分配「.+」，再交接其餘責任。$/],
     ["same-owner-reviewer", /^負責及覆核接手人必須分開。$/],
     ["source-cannot-receive", /^接手人不能是來源員工。$/],
     ["missing-owner-selection", /^請選擇所有所需的負責及覆核接手人。$/],

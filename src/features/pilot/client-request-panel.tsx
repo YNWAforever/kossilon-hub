@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { ConfirmAction } from "@/components/confirm-action";
+import { formatDateTime } from "@/lib/format-date";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import {
@@ -79,13 +82,14 @@ export function ClientRequestPanel() {
     }
   }
 
-  async function revokeItem(id: string) {
+  async function revokeItem(id: string, companyName: string) {
     if (pending) return;
     setPending(true);
     setError("");
     try {
       const ok = await revoke.mutateAsync(id);
       if (!ok) throw new Error("Unavailable");
+      toast.success(`已撤銷 ${companyName} 的連結。`);
       await client.invalidateQueries({ queryKey: ["pilot", "client-requests"] });
     } catch {
       setError("未能撤銷連結。請重新載入並核對最新狀態。");
@@ -207,7 +211,7 @@ export function ClientRequestPanel() {
                     <td className="p-2">{item.companyName}</td>
                     <td className="p-2">{clientResponseKindLabels[item.kind]}</td>
                     <td className={`p-2 ${statusTones[status]}`}>{statusLabels[status]}</td>
-                    <td className="p-2">{item.expiresAt.slice(0, 10)}</td>
+                    <td className="p-2">{formatDateTime(item.expiresAt)}</td>
                     <td className="p-2">
                       {item.responseChoice ? (
                         <>
@@ -222,15 +226,23 @@ export function ClientRequestPanel() {
                     </td>
                     <td className="p-2">
                       {status === "open" ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={pending}
-                          aria-label={`撤銷 ${item.companyName} 的連結`}
-                          onClick={() => void revokeItem(item.id)}
-                        >
-                          撤銷
-                        </Button>
+                        <ConfirmAction
+                          title={`撤銷「${item.companyName}」的回覆連結？`}
+                          description="客戶手上的連結會即時失效，不能再用作回覆。"
+                          undoNote="撤銷後不能復原；如仍需回覆，要建立新連結。"
+                          confirmLabel="確認撤銷連結"
+                          onConfirm={() => void revokeItem(item.id, item.companyName)}
+                          trigger={
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={pending}
+                              aria-label={`撤銷 ${item.companyName} 的連結`}
+                            >
+                              撤銷
+                            </Button>
+                          }
+                        />
                       ) : null}
                     </td>
                   </tr>

@@ -10,12 +10,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { ActiveChecklistTemplateSummary } from "@/features/checklist-templates/server-fns";
+import { serviceTypeLabel } from "@/features/checklist-templates/types";
 import type { ClientAssignmentOptions } from "@/features/clients/types";
 import { createAnnualReturnCase } from "../server-fns";
 import type { EligibleCompanyForCase } from "../repository";
 import { dataOriginLabel } from "@/features/clients/data-origin";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
+import { userErrorMessage } from "@/lib/user-error-message";
 
 type Props = {
   companySearch?: string;
@@ -148,7 +150,7 @@ export function CreateCaseDialog({
       onCreated(created.id);
       onOpenChange(false);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "未能建立案件。";
+      const message = userErrorMessage(error, "未能建立案件。");
       toast.error(message);
     } finally {
       setSaving(false);
@@ -239,7 +241,7 @@ export function CreateCaseDialog({
               >
                 {templates.map((template) => (
                   <option key={template.id} value={template.id}>
-                    {template.name} — {template.serviceType}
+                    {`${template.name}（${serviceTypeLabel(template.serviceType)}）`}
                   </option>
                 ))}
               </Select>

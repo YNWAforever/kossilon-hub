@@ -208,6 +208,15 @@ describe("annual return guidance", () => {
     expect(receipted.title).toBe("回條已登記");
   });
 
+  it.each(["Filed", "Completed"] as const)("does not call a %s case overdue", (currentStatus) => {
+    const guidance = buildAnnualCaseGuidance(
+      { ...baseCase, currentStatus },
+      { today: "2026-12-22" },
+    );
+    expect(guidance.dueLabel).toBe("");
+    expect(guidance.urgency).toBe("normal");
+  });
+
   it("reports overdue urgency using the operation date", () => {
     const guidance = buildAnnualCaseGuidance(baseCase, { today: "2026-08-13" });
     expect(guidance.urgency).toBe("overdue");

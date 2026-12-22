@@ -62,6 +62,20 @@ const DISPOSITION_TONES: Record<NarRowDisposition, string> = {
   needsCompanyMapping: "bg-status-orange-soft text-status-orange-text",
 };
 
+type StagedRow = {
+  disposition: NarRowDisposition;
+  appliedAt: string | null;
+  currentMappingCompanyId?: string | null;
+};
+/** The disposition is what staging found; a mapping or an apply since then supersedes it. */
+const isNewlyMapped = (row: StagedRow) =>
+  row.disposition === "needsCompanyMapping" && Boolean(row.currentMappingCompanyId);
+function rowStatus(row: StagedRow): { label: string; tone: string } {
+  if (row.appliedAt) return { label: "已套用", tone: DISPOSITION_TONES.new };
+  if (isNewlyMapped(row)) return { label: "已對應公司", tone: DISPOSITION_TONES.new };
+  return { label: DISPOSITION_LABELS[row.disposition], tone: DISPOSITION_TONES[row.disposition] };
+}
+
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes).buffer);
   return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join(
@@ -201,7 +215,7 @@ function ImportsWorkspace({
   if (!allowed)
     return (
       <main className="flex-1 p-6">
-        <PageHeader eyebrow="案件與客戶" title="月表匯入" />
+        <PageHeader eyebrow="工作" title="月表匯入" />
         <p>只有已核實的在職管理員可以覆核跨公司月表。</p>
       </main>
     );
@@ -210,7 +224,7 @@ function ImportsWorkspace({
   return (
     <main className="flex-1 space-y-6 p-6">
       <PageHeader
-        eyebrow="案件與客戶"
+        eyebrow="工作"
         title="月表匯入"
         subtitle="匯入 NAR Monthly Working 月表，逐行覆核後才套用。"
       />
@@ -353,7 +367,11 @@ function ImportsWorkspace({
                   key={key}
                   className={`rounded-md px-2 py-1 text-xs font-medium ${DISPOSITION_TONES[key]}`}
                 >
-                  {DISPOSITION_LABELS[key]} {review.counts[key]}
+                  {`${DISPOSITION_LABELS[key]} ${
+                    key === "needsCompanyMapping"
+                      ? review.counts[key] - review.rows.filter(isNewlyMapped).length
+                      : review.counts[key]
+                  }`}
                 </span>
               ))}
             </div>
@@ -370,9 +388,9 @@ function ImportsWorkspace({
                     </p>
                   </div>
                   <span
-                    className={`rounded-md px-2 py-1 text-xs font-medium ${DISPOSITION_TONES[row.disposition]}`}
+                    className={`rounded-md px-2 py-1 text-xs font-medium ${rowStatus(row).tone}`}
                   >
-                    {DISPOSITION_LABELS[row.disposition]}
+                    {rowStatus(row).label}
                   </span>
                 </div>
 
@@ -404,7 +422,8 @@ function ImportsWorkspace({
                       size="sm"
                       id={`map-${row.id}`}
                       aria-label={`將客戶編號 ${row.externalClientId} 對應公司`}
-                      defaultValue=""
+                      key={companiesQuery.isSuccess ? "ready" : "loading"}
+                      defaultValue={row.currentMappingCompanyId ?? row.matchedCompanyId ?? ""}
                       onChange={(event) => {
                         if (!event.target.value) return;
                         setPendingMapping({

@@ -377,7 +377,7 @@ export function PortfolioPanel({
   return (
     <main className="min-w-0 flex-1 space-y-5 p-4 md:p-6">
       <PageHeader
-        eyebrow="系統運作"
+        eyebrow="工作"
         title="客戶組合與例外"
         subtitle={page ? `香港工作日 ${page.businessDate} · 每分鐘更新` : undefined}
         actions={

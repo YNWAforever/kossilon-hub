@@ -57,7 +57,7 @@ it("clears the submitted document and version when its search changes", async ()
       actorScope="actorA"
     />,
   );
-  fireEvent.change(screen.getByLabelText("搜尋Proof文件"), { target: { value: "B" } });
+  fireEvent.change(screen.getByLabelText("搜尋Proof"), { target: { value: "B" } });
   expect(changed).toHaveBeenCalledWith("");
   expect(selected).toHaveBeenCalledWith(undefined);
 });
@@ -77,7 +77,7 @@ it("does not claim no evidence while more authorised pages exist and searches th
       actorScope="actorA"
     />,
   );
-  const more = await screen.findByRole("button", { name: "載入更多Proof文件" });
+  const more = await screen.findByRole("button", { name: "載入更多Proof" });
   expect(screen.queryByText("此案件沒有合適的已核實文件")).toBeNull();
   fireEvent.click(more);
   await waitFor(() =>
@@ -85,7 +85,7 @@ it("does not claim no evidence while more authorised pages exist and searches th
       data: { caseId: "case", category: "payment", q: "", limit: 100, cursor: "next" },
     }),
   );
-  fireEvent.change(screen.getByLabelText("搜尋Proof文件"), { target: { value: "5001" } });
+  fireEvent.change(screen.getByLabelText("搜尋Proof"), { target: { value: "5001" } });
   await waitFor(() =>
     expect(mocks.documents).toHaveBeenCalledWith({
       data: { caseId: "case", category: "payment", q: "5001", limit: 100, cursor: undefined },

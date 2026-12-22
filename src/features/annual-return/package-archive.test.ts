@@ -44,13 +44,49 @@ describe("approved package archive byte contract", () => {
       contents.push(new TextDecoder().decode(bytes));
       offset = start + size;
     }
-    expect(names).toEqual(["manifest.json", "README.txt", `documents/${version}.bin`]);
+    expect(names).toEqual([
+      "manifest.json",
+      "README.txt",
+      `documents/payment-proof-${version}.bin`,
+    ]);
     expect(contents[0]).toBe(payload);
     expect(contents[2]).toBe("synthetic safe bytes only");
     expect(view.getUint32(offset, true)).toBe(0x02014b50);
     expect(view.getUint32(zip.length - 22, true)).toBe(0x06054b50);
     expect(view.getUint16(zip.length - 12, true)).toBe(3);
   });
+  it.each([
+    ["%PDF-1.7 synthetic", "Signed NAR1 / 簽署", "signed-nar1", "pdf"],
+    ["\u00ff\u00d8\u00ff synthetic", "../../etc", "etc", "jpg"],
+    ["\u0089PNG\r\n\u001a\n synthetic", undefined, "document", "png"],
+    ["unknown bytes", "簽署", "document", "bin"],
+  ])(
+    "names %j by requirement and detected type",
+    async (text, requirementKey, label, extension) => {
+      const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0));
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const zip = await buildApprovedPackageArchive(
+        JSON.stringify({
+          manifest: {
+            entries: [
+              {
+                requirementKey,
+                documentId: doc,
+                documentVersionId: version,
+                contentSha256: digest,
+              },
+            ],
+          },
+          paymentEvidence: null,
+        }),
+        async () => ({ body: bytes.buffer, checksum: digest, documentId: doc, versionId: version }),
+      );
+      const names = [
+        ...new TextDecoder("latin1").decode(zip).matchAll(/documents\/[\w.-]+(?=PK)/g),
+      ];
+      expect(names.map(String)).toEqual([`documents/${label}-${version}.${extension}`]);
+    },
+  );
   it("rejects changed hash/version or traversal and stops before exceeding the byte limit", async () => {
     await expect(
       buildApprovedPackageArchive(payload, async () => ({

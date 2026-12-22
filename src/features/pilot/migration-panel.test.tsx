@@ -53,6 +53,31 @@ async function preview(paste = GUIDED_MIGRATION_HEADERS.join("\t")) {
 }
 
 describe("GuidedMigrationPanel", () => {
+  it("names the missing columns without asking the server", async () => {
+    render(<GuidedMigrationPanel initialPaste={"CR\tBR\tCompanyName\n1234567\t12345678\tA"} />);
+    fireEvent.click(screen.getByRole("button", { name: "預覽公司匯入" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "首列缺少欄名：IncorporationDate、BasisDate、RegisteredOffice、CompanySecretary、OwnerEmail、ReturnYear、MadeUpDate、FilingDueDate",
+    );
+    expect(api.previewGuidedMigration).not.toHaveBeenCalled();
+  });
+
+  it("says what is wrong with an invalid row", async () => {
+    api.previewGuidedMigration.mockResolvedValue({
+      ...review,
+      items: [
+        {
+          ...review.items[1],
+          issues: ["invalid-identifier", "invalid-date", "invalid-row"],
+        },
+      ],
+    });
+    render(<GuidedMigrationPanel initialPaste={GUIDED_MIGRATION_HEADERS.join("\t")} />);
+    fireEvent.click(screen.getByRole("button", { name: "預覽公司匯入" }));
+    expect(await screen.findByText(/CR 或 BR 號碼不正確/)).toBeTruthy();
+    expect(screen.getByText(/日期無效/)).toBeTruthy();
+  });
+
   it("previews additions and skipped rows, then imports only selected ready rows", async () => {
     await preview();
     expect(screen.getByText("資料無效")).toBeTruthy();

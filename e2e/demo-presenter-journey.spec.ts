@@ -26,7 +26,9 @@ test("the demo picker offers every persona and signs in as the presenter", async
   // The redirect effect used to accept only the Chinese login route, which left
   // an English visitor on the sign-in page indefinitely.
   await expect(page).not.toHaveURL(/\/login/, { timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: "今日工作" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "主頁", exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
 });
 
 test("English sign-in reaches the workspace", async ({ page }) => {
@@ -34,7 +36,9 @@ test("English sign-in reaches the workspace", async ({ page }) => {
   await page.getByText("Amy Chan", { exact: false }).first().click();
 
   await expect(page).not.toHaveURL(/\/en\/login/, { timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: "今日工作" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "主頁", exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
 });
 
 test("the presenter route reaches a filing and the client preview", async ({ page }) => {

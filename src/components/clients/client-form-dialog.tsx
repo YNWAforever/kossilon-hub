@@ -58,7 +58,7 @@ function emptyForm(options: ClientAssignmentOptions): FormState {
     ownerId: options.owners[0]?.id ?? "",
     teamId: options.teams[0]?.id ?? "",
     contactName: "",
-    contactRole: "Primary contact",
+    contactRole: "主要聯絡人",
     contactEmail: "",
     contactPhone: "",
   };
@@ -77,7 +77,7 @@ function formFor(client: ClientDetail): FormState {
     ownerId: client.ownerId,
     teamId: client.teamId,
     contactName: "",
-    contactRole: "Primary contact",
+    contactRole: "主要聯絡人",
     contactEmail: "",
     contactPhone: "",
   };

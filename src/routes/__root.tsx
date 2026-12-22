@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { userErrorMessage } from "@/lib/user-error-message";
 import {
   HeadContent,
   Outlet,
@@ -101,7 +102,8 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
         <p className="mt-2 text-sm text-muted-foreground">請重新整理頁面再試。</p>
 
         <p className="mt-4 break-words rounded-md bg-muted px-4 py-3 text-left text-sm text-foreground">
-          {message || "沒有提供錯誤訊息。"}
+          {/* The raw message stays in 技術詳情 below for support. */}
+          {userErrorMessage(error, "頁面發生未預期的錯誤。")}
         </p>
 
         <details className="mt-3 text-left">

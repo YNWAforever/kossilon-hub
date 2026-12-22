@@ -81,9 +81,22 @@ describe("/admin production console, gated by role", () => {
 
     const html = await renderAdmin();
 
-    expect(html).toContain("員工與團隊管理");
+    expect(html).toContain("用戶管理：員工與團隊");
     expect(html).toContain("邀請未啟用");
     expect(html).not.toContain("須具備管理員權限");
+  });
+
+  it("keeps every panel inside the page's one content area", async () => {
+    const html = await renderAdmin();
+
+    // The panels used to follow </main>, so they lost its margins and ran edge
+    // to edge while the staff list above them did not.
+    const end = html.lastIndexOf("</main>");
+    expect(html.indexOf("開通申請")).toBeGreaterThan(-1);
+    expect(html.indexOf("整合設定")).toBeGreaterThan(-1);
+    expect(html.indexOf("開通申請")).toBeLessThan(end);
+    expect(html.indexOf("整合設定")).toBeLessThan(end);
+    expect(html.indexOf("正在讀取商業方案")).toBeLessThan(end);
   });
 
   it("shows a denied state to a non-admin", async () => {

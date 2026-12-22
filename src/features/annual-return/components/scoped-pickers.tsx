@@ -180,7 +180,7 @@ export function DocumentPicker({
   return (
     <div className="min-w-0">
       <label className="text-sm">
-        搜尋{label}文件
+        搜尋{label}
         <Input
           className="min-h-11 w-full"
           value={query}
@@ -230,7 +230,7 @@ export function DocumentPicker({
           disabled={documentsQuery.isFetchingNextPage}
           onClick={() => void documentsQuery.fetchNextPage({ cancelRefetch: false })}
         >
-          載入更多{label}文件
+          載入更多{label}
         </Button>
       ) : null}
       {documentsQuery.error ? (

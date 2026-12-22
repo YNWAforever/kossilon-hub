@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
-import { labelValue } from "@/lib/format-label";
 import { formatDate } from "@/lib/format-date";
 import { listDocumentPage } from "@/features/documents/server-fns";
 import { fetchDocumentFile, saveDocumentFile } from "@/features/documents/download-client";
@@ -10,8 +9,11 @@ import { SafeDocumentPreview } from "@/features/documents/safe-preview";
 import { documentSafetyOf } from "@/features/documents/safety";
 import type { DocumentSummary } from "@/features/documents/repository";
 import type { CompanyWorkItem } from "../company-work";
+import { companyWorkStatusLabel, companyWorkTitle } from "../labels";
+import { paymentStatusLabel } from "@/features/annual-return/labels";
 import { clientCaseReturnPath } from "../client-return-context";
 import type { CompanyWorkQuery } from "./company-work-query";
+import { formatHKD } from "@/lib/format-money";
 
 const businessLabels = {
   annual_return: "周年申報",
@@ -31,7 +33,7 @@ function followUp(item: CompanyWorkItem) {
   )
     return "付款待跟進；開啟案件核對金額及憑證。";
   if (item.status === "Documents pending") return "文件待收或待覆核；開啟案件核對缺件及安全狀態。";
-  return `案件狀態：${labelValue(item.status)}；開啟案件核對下一步。`;
+  return `案件狀態：${companyWorkStatusLabel(item)}；開啟案件核對下一步。`;
 }
 
 export function ClientWorkOverview({
@@ -81,16 +83,16 @@ export function ClientWorkOverview({
           >
             <div>
               <p>
-                {businessLabels[item.kind]} · {labelValue(item.title)}
+                {businessLabels[item.kind]} · {companyWorkTitle(item)}
               </p>
               <p className="text-xs text-muted-foreground">
-                {labelValue(item.status)}
+                {companyWorkStatusLabel(item)}
                 {item.dueDate ? ` · 到期日 ${formatDate(item.dueDate)}` : ""}
               </p>
             </div>
             <Link
               className="min-h-11 py-3 underline"
-              aria-label={`開啟${businessLabels[item.kind]}案件 ${item.title}`}
+              aria-label={`開啟${businessLabels[item.kind]}案件 ${companyWorkTitle(item)}`}
               to={businessRoutes[item.kind]}
               params={{ id: item.id }}
               search={{ returnTo: clientCaseReturnPath(companyId, returnTo) }}
@@ -107,8 +109,9 @@ export function ClientWorkOverview({
             .filter((item) => item.paymentStatus)
             .map((item) => (
               <p key={`${item.kind}:${item.id}`} className="text-sm">
-                {businessLabels[item.kind]} {item.title} · {labelValue(item.paymentStatus)}
-                {item.amount !== null ? ` · HKD ${item.amount}` : ""}
+                {businessLabels[item.kind]} {companyWorkTitle(item)} ·{" "}
+                {paymentStatusLabel(item.paymentStatus)}
+                {item.amount !== null ? ` · ${formatHKD(item.amount)}` : ""}
               </p>
             ))}
         </div>

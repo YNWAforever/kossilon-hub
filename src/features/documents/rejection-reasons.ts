@@ -49,3 +49,9 @@ export function composeRejectionReason(code: DocumentRejectionReasonCode, note?:
   const composed = `${head} — ${trimmed}`;
   return composed.length <= 500 ? composed : `${composed.slice(0, 499)}…`;
 }
+
+/** The stored reason as a client reads it: the leading code is for machines. */
+export function rejectionReasonText(reason: string): string {
+  const known = DOCUMENT_REJECTION_REASONS.find(({ code }) => reason.startsWith(`${code}: `));
+  return known ? reason.slice(known.code.length + 2) : reason;
+}

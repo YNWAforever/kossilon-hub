@@ -51,6 +51,7 @@ const LABELS: Record<string, string> = {
   requested: "已要求",
   verified: "已核對",
   quarantined: "隔離中",
+  available: "可供使用",
   unscanned: "未掃描",
   clean: "安全",
   unsafe: "不安全",
@@ -60,7 +61,7 @@ const LABELS: Record<string, string> = {
   payment: "付款",
   packet: "交件套件",
   submission: "遞交記錄",
-  receipt: "回條",
+  receipt: "遞交回條",
   other: "其他",
   "client-portal": "客戶入口",
   "staff-packet": "同事交件套件",
@@ -73,9 +74,11 @@ const LABELS: Record<string, string> = {
   "payment-proof": "付款證明",
   register: "登記冊",
   "filing-confirmation": "遞交確認",
+  // A document or payment proof nobody has checked yet. Not a payment status:
+  // those are stored as "Payment pending" (features/annual-return/labels.ts).
+  pending: "待覆核",
   // Payment
   paid: "已付款",
-  pending: "待付款",
   partial: "部分付款",
   // Work and delivery
   none: "正常",

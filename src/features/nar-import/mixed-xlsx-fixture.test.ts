@@ -120,6 +120,9 @@ describe("R26.4 mixed 500-row XLSX through the real workbook and NAR readers", (
       expect(row.issues.filter((issue) => issue.code === "duplicate-invoice-number")).toEqual([
         expect.objectContaining({ severity: "attention" }),
       ]);
+      const message = row.issues.find((i) => i.code === "duplicate-invoice-number")!.message;
+      expect(message).toContain("等 499 行");
+      expect(message.length).toBeLessThan(120);
       expect(
         dispositionFor(row, {
           matchedCompanyId: `mapped-${row.externalClientId}`,

@@ -1,12 +1,13 @@
 import { ROLE_LABELS } from "@/features/auth/role-labels";
 import { z } from "zod";
+import { optionalSearch } from "@/lib/optional-search";
 export const STAFF_ROLES = ["Admin", "Manager", "Staff", "Client"] as const;
 
 /** Display labels; the role values themselves are stored and compared in code. */
 export const STAFF_ROLE_LABELS: Record<(typeof STAFF_ROLES)[number], string> = ROLE_LABELS;
 export const staffFiltersSchema = z
   .object({
-    q: z.string().trim().min(1).max(120).optional(),
+    q: optionalSearch(120),
     role: z.enum(STAFF_ROLES).optional(),
     teamId: z.string().guid().optional(),
     active: z.boolean().optional(),
@@ -21,6 +22,8 @@ export const updateStaffSchema = z
     role: z.enum(STAFF_ROLES),
     teamId: z.string().guid().nullable(),
     active: z.boolean(),
+    /** Left out, the current setting is kept. */
+    annualReturnTasks: z.boolean().optional(),
   })
   .strict();
 export const reassignmentPreviewSchema = z
@@ -108,6 +111,8 @@ export type StaffMember = {
   openWorkItems: number;
   lastLogin: null;
   stateMismatch: boolean;
+  /** Holds the skill every annual-return work item asks of its assignee. */
+  annualReturnTasks: boolean;
 };
 export type StaffPage = { staff: StaffMember[]; nextCursor: string | null };
 export type HandoverPreview = {

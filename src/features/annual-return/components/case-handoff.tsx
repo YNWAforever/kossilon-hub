@@ -7,7 +7,19 @@ import { DOCUMENT_CATEGORIES } from "@/features/documents/types";
 import { annualReturnQueryKeys } from "../query-keys";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
+import { formatDateTime } from "@/lib/format-date";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { InternalLink } from "@/components/internal-link";
 const categories = DOCUMENT_CATEGORIES;
+/** A staff member's name for display; the user id is never shown. */
+const staffName = (name: string | null | undefined) => name?.trim() || "未知同事";
+const when = (instant: string | null | undefined) => (instant ? formatDateTime(instant) : "未記錄");
+const RETURN_OUTCOME_LABELS: Record<string, string> = {
+  rejected: "要求補件／拒收",
+  partial: "部分回件",
+  accepted: "對方聲稱接收（待核對）",
+  unmatched: "未能匹配",
+};
 export function CaseHandoff({
   caseId,
   locked,
@@ -18,7 +30,7 @@ export function CaseHandoff({
   actorScope?: string;
 }) {
   const client = useQueryClient(),
-    key = ["annual-return", "handoff", caseId];
+    key = annualReturnQueryKeys.handoff(caseId);
   const workflow = useQuery({
     queryKey: key,
     queryFn: () => getCaseHandoffs({ data: { caseId } }),
@@ -48,15 +60,13 @@ export function CaseHandoff({
   }, [p?.sourceVersion]);
   const refresh = async () => {
     setConfirmed(false);
-    await Promise.all([
-      client.invalidateQueries({ queryKey: key }),
-      client.invalidateQueries({ queryKey: annualReturnQueryKeys.all }),
-    ]);
+    await client.invalidateQueries({ queryKey: annualReturnQueryKeys.all });
   };
   const command = useMutation({
     mutationFn: (input: Parameters<typeof runHandoffCommand>[0]["data"]) =>
       runHandoffCommand({ data: input }),
     onSuccess: refresh,
+    onError: refresh,
     retry: false,
   });
   const archive = useMutation({
@@ -69,8 +79,8 @@ export function CaseHandoff({
       if (!response.ok)
         throw new Error(
           response.status === 409
-            ? "套件版本已變，請重新覆核"
-            : "套件匯出失敗，請核對權限、文件及儲存狀態",
+            ? "套件版本已變，請重新覆核。"
+            : "套件匯出失敗，請核對權限、文件及儲存狀態。",
         );
       return { body: await response.blob(), fileName: `approved-package-${h!.id}.zip` };
     },
@@ -91,59 +101,65 @@ export function CaseHandoff({
   return (
     <section className="space-y-4 border-b pb-4">
       <h2 className="text-base font-semibold">套件批准、交件及回件</h2>
-      <p className="text-sm text-muted-foreground">
-        匯出不等於提交。人工紀錄是操作員陳述；目的地收據亦不等於監管已受理。所有寫入重新核對權限及當前版本。
-      </p>
-      <p className="text-sm text-status-yellow-text">
-        未配置外部交件連接器；現時只提供人工流程，未驗證系統傳送。
-      </p>
+      {locked ? null : (
+        <>
+          <p className="text-sm text-muted-foreground">
+            匯出不等於提交。人工紀錄是操作員陳述；目的地收據亦不等於監管已受理。所有寫入重新核對權限及當前版本。
+          </p>
+          <p className="text-sm text-status-yellow-text">
+            未配置外部交件連接器；現時只提供人工流程，未驗證系統傳送。
+          </p>
+        </>
+      )}
       {workflow.isPending ? (
         <p>載入交件紀錄…</p>
       ) : workflow.error ? (
-        <p role="alert">無法載入交件紀錄：{workflow.error.message}</p>
+        <p role="alert">無法載入交件紀錄：{userErrorMessage(workflow.error, "請稍後再試。")}</p>
       ) : (
         <>
           {data?.handoffs.length === 0 && data.returns.length === 0 ? (
             <p className="text-sm">未有人工交件或回件紀錄；這不代表外部沒有異常。</p>
           ) : null}
-          <div className="space-y-2 rounded-md border p-3">
-            <p className="break-all text-xs">
-              當前 manifest SHA256：{p?.manifestSha256 ?? "未有可批准套件"}
-            </p>
-            {/* The packet section lists every blocker with a link to fix it;
-                repeating the list here doubled the page. */}
-            {openBlockers > 0 ? (
-              <p className="text-sm text-status-yellow-text">
-                尚有 {openBlockers} 項事項須先處理，未能批准。
-                <a href="#case-blockers" className="ml-1 underline">
-                  查看交件阻礙事項
-                </a>
+          {locked ? null : (
+            <div className="space-y-2 rounded-md border p-3">
+              <p className="break-all text-xs">
+                當前清單 SHA256：{p?.manifestSha256 ?? "未有可批准套件"}
               </p>
-            ) : null}
-            <label className="flex gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
-                disabled={disabled || !p?.readyForApproval}
-              />
-              已核對當前文件、付款及 manifest，批准此版本
-            </label>
-            <Button
-              type="button"
-              disabled={disabled || !confirmed || !p?.sourceVersion || !p.manifestSha256}
-              onClick={() =>
-                command.mutate({
-                  command: "approve",
-                  caseId,
-                  expectedVersion: p!.sourceVersion!,
-                  manifestSha256: p!.manifestSha256!,
-                })
-              }
-            >
-              批准當前套件
-            </Button>
-          </div>
+              {/* The packet section lists every blocker with a link to fix it;
+                repeating the list here doubled the page. */}
+              {openBlockers > 0 ? (
+                <p className="text-sm text-status-yellow-text">
+                  尚有 {openBlockers} 項事項須先處理，未能批准。
+                  <a href="#case-blockers" className="ml-1 underline">
+                    查看交件阻礙事項
+                  </a>
+                </p>
+              ) : null}
+              <label className="flex gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                  disabled={disabled || !p?.readyForApproval}
+                />
+                已核對當前文件、付款及清單，批准此版本
+              </label>
+              <Button
+                type="button"
+                disabled={disabled || !confirmed || !p?.sourceVersion || !p.manifestSha256}
+                onClick={() =>
+                  command.mutate({
+                    command: "approve",
+                    caseId,
+                    expectedVersion: p!.sourceVersion!,
+                    manifestSha256: p!.manifestSha256!,
+                  })
+                }
+              >
+                批准當前套件
+              </Button>
+            </div>
+          )}
           {data?.handoffs.length ? (
             <>
               <label className="block text-sm">
@@ -160,35 +176,41 @@ export function CaseHandoff({
                 >
                   {data.handoffs.map((row) => (
                     <option key={row.id} value={row.id}>
-                      {handoffFactLabel(row.deliveryFact)} · {row.createdAt}
+                      {row.status === "cancelled" ? "已撤回" : handoffFactLabel(row.deliveryFact)} ·{" "}
+                      {when(row.createdAt)}
                     </option>
                   ))}
                 </Select>
               </label>
-              <p className="text-sm">{handoffFactLabel(h?.deliveryFact ?? null)}</p>
+              <p className="text-sm">
+                {h?.status === "cancelled" ? "已撤回" : handoffFactLabel(h?.deliveryFact ?? null)}
+              </p>
               <p className="break-all text-xs">
-                批准 manifest：{h?.manifestSha256} · 批准人：{h?.approvedBy}
+                核准清單：{h?.manifestSha256} · 批准人：{staffName(h?.approvedByName)}
               </p>
               {h?.manualRecordedAt ? (
                 <p className="text-sm">
-                  人工操作員：{h.manualRecordedBy} · 操作時間：{h.manualOccurredAt} · 記錄時間：
-                  {h.manualRecordedAt} · 參考：{h.manualReference} · {h.manualNote}
+                  人工操作員：{staffName(h.manualRecordedByName)} · 操作時間：
+                  {when(h.manualOccurredAt)} · 記錄時間：{when(h.manualRecordedAt)} · 參考：
+                  {h.manualReference} · {h.manualNote}
                 </p>
               ) : null}
-              <Button
-                type="button"
-                disabled={
-                  disabled ||
-                  !current ||
-                  !p?.sourceVersion ||
-                  ["unknown"].includes(h?.deliveryFact ?? "") ||
-                  ["cancelled", "failed"].includes(h?.status ?? "")
-                }
-                onClick={() => archive.mutate()}
-              >
-                匯出已批准 ZIP（未提交）
-              </Button>
-              {h?.status === "prepared" ? (
+              {locked ? null : (
+                <Button
+                  type="button"
+                  disabled={
+                    disabled ||
+                    !current ||
+                    !p?.sourceVersion ||
+                    ["unknown"].includes(h?.deliveryFact ?? "") ||
+                    ["cancelled", "failed"].includes(h?.status ?? "")
+                  }
+                  onClick={() => archive.mutate()}
+                >
+                  匯出已批准 ZIP（未提交）
+                </Button>
+              )}
+              {!locked && h?.status === "prepared" ? (
                 <>
                   <form
                     className="space-y-3 rounded-md border p-3"
@@ -293,7 +315,7 @@ export function CaseHandoff({
                   </Button>
                 </>
               ) : null}
-              {h?.manualRecordedAt || h?.providerAccepted ? (
+              {!locked && (h?.manualRecordedAt || h?.providerAccepted) ? (
                 <form
                   className="space-y-3 rounded-md border p-3"
                   onSubmit={(e) => {
@@ -327,10 +349,12 @@ export function CaseHandoff({
                     先在文件頁上載回件；附件會留在掃描隔離流程。核對不會自動記付款、已交件或結案。
                   </p>
                   <Button asChild variant="link" className="underline">
-                    <a href={`/documents?caseId=${caseId}`}>上載及覆核回件附件</a>
+                    <InternalLink href={`/documents?caseId=${caseId}`}>
+                      上載及覆核回件附件
+                    </InternalLink>
                   </Button>
                   <label className="block text-sm">
-                    回件指向的 manifest SHA256
+                    回件指向的清單 SHA256
                     <Input
                       required
                       pattern="[a-f0-9]{64}"
@@ -339,6 +363,13 @@ export function CaseHandoff({
                       onChange={(e) => setReturnHash(e.target.value)}
                     />
                   </label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setReturnHash(h?.manifestSha256 ?? "")}
+                  >
+                    使用此套件的清單編號
+                  </Button>
                   <label className="block text-sm">
                     回件參考
                     <Input
@@ -406,18 +437,21 @@ export function CaseHandoff({
                 {r.source === "manual"
                   ? "人工登記"
                   : r.source === "provider"
-                    ? "provider 紀錄"
+                    ? "交件服務商紀錄"
                     : "歷史來源未確認"}{" "}
-                · {r.outcome} · {r.reference} · {r.detail}
+                · {RETURN_OUTCOME_LABELS[r.outcome] ?? r.outcome} · {r.reference} · {r.detail}
               </p>
               <p className="break-all text-xs">
-                原套件 manifest：{data.handoffs.find((x) => x.id === r.handoffId)?.manifestSha256} ·
-                回件 manifest：{r.returnedManifestSha256 ?? "未確認"}
+                原套件清單：{data.handoffs.find((x) => x.id === r.handoffId)?.manifestSha256} ·
+                回件清單：{r.returnedManifestSha256 ?? "未確認"}
               </p>
               {r.reconciledAt ? (
                 <p className="text-sm">
-                  已人手核對：{r.reconciledAt} · {r.reconciliationNote}；拒收／部分回件仍需處理。
+                  已人手核對：{when(r.reconciledAt)} · {r.reconciliationNote}
+                  ；拒收／部分回件仍需處理。
                 </p>
+              ) : locked ? (
+                <p className="text-sm">未核對</p>
               ) : (
                 <>
                   <label className="block text-sm">
@@ -446,7 +480,7 @@ export function CaseHandoff({
                       })
                     }
                   >
-                    核對原 manifest 及回件證據
+                    核對原清單及回件證據
                   </Button>
                 </>
               )}
@@ -456,7 +490,8 @@ export function CaseHandoff({
       )}
       {command.error || archive.error ? (
         <p role="alert" className="text-sm text-destructive">
-          {command.error?.message ?? archive.error?.message}；請重新載入及核對，不會自動重試。
+          {userErrorMessage(command.error ?? archive.error, "操作未能完成。")}
+          請重新載入及核對，不會自動重試。
         </p>
       ) : null}
     </section>

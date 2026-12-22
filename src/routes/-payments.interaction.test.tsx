@@ -241,6 +241,81 @@ describe("production payments route", () => {
     expect(serverFns.record).not.toHaveBeenCalled();
   });
 
+  async function oneProof(document: object = {}, payment: object = {}) {
+    const caseId = crypto.randomUUID();
+    const case_ = {
+      id: caseId,
+      companyName: "One proof company",
+      currentStatus: "Payment pending",
+      readiness: { sourceVersion: "a".repeat(32) },
+      payment: {
+        id: crypto.randomUUID(),
+        amount: 1800,
+        receivedAmount: 0,
+        balance: 1800,
+        status: "Payment pending",
+        evidenceEntries: [],
+        ...payment,
+      },
+    };
+    serverFns.listAnnualReturnCases.mockResolvedValue([case_]);
+    serverFns.listDocuments.mockResolvedValue([
+      {
+        id: crypto.randomUUID(),
+        caseId,
+        category: "payment",
+        fileName: "one.pdf",
+        uploadStatus: "available",
+        scanVerdictSource: "provider",
+        reviewStatus: "pending",
+        currentVersionId: crypto.randomUUID(),
+        ...document,
+      },
+    ]);
+    renderPayments();
+    await screen.findByText(/one\.pdf/);
+    return case_;
+  }
+  async function saveAmount(amount: string) {
+    fireEvent.change(await screen.findByLabelText("憑證金額"), { target: { value: amount } });
+    fireEvent.change(screen.getByLabelText("憑證收款日期"), { target: { value: "2026-09-30" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存憑證資料" }));
+  }
+  it("keeps the entry and says why when the server refuses it", async () => {
+    await oneProof();
+    serverFns.record.mockRejectedValue(
+      new Error("Duplicate payment proof cannot create additional credit."),
+    );
+    await saveAmount("1000");
+    expect(await screen.findByText(/此付款憑證已記錄過/)).toBeTruthy();
+    expect((screen.getByLabelText("憑證金額") as HTMLInputElement).value).toBe("1000");
+    expect(screen.queryByText(/未能確認付款覆核結果/)).toBeNull();
+  });
+  it("still asks for a read-back when the result is unknown", async () => {
+    await oneProof();
+    serverFns.record.mockRejectedValue(new Error("lost response"));
+    await saveAmount("1000");
+    expect(await screen.findByText(/未能確認付款覆核結果/)).toBeTruthy();
+  });
+  it("warns when the amount is more than what is owed", async () => {
+    await oneProof();
+    fireEvent.change(await screen.findByLabelText("憑證金額"), { target: { value: "1800.01" } });
+    expect(screen.getByText(/高於餘額 HK\$1,800\.00/)).toBeTruthy();
+  });
+  it("shows a returned proof without an entry form", async () => {
+    await oneProof({
+      reviewStatus: "rejected",
+      rejectionReason: "unreadable: 無法辨認／影像不清 — 第 2 頁",
+    });
+    expect(await screen.findByText(/已退回：無法辨認／影像不清 — 第 2 頁/)).toBeTruthy();
+    expect(screen.queryByLabelText("憑證金額")).toBeNull();
+    expect(screen.queryByRole("button", { name: "退回補傳" })).toBeNull();
+  });
+  it("does not call a payment marked received 未收款", async () => {
+    await oneProof({}, { status: "Payment received" });
+    expect(screen.getByText("已標記為已付款，未有已核對憑證")).toBeTruthy();
+    expect(screen.queryByText("未收款")).toBeNull();
+  });
   it("does not claim there is nothing to review when the query failed", async () => {
     // On error `data` is undefined so the filtered list is empty, and isLoading is
     // false because the status is `error`. Without an isError guard the screen

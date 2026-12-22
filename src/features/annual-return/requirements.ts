@@ -1,4 +1,5 @@
 import type { DocumentSafety } from "@/features/documents/safety";
+import { requirementName } from "./requirement-template";
 
 /**
  * Whether a requirement is answered, and by whom it is owed.
@@ -163,6 +164,6 @@ export function requirementsAwaitingUs(
  */
 export function describeRequirement(instance: RequirementInstanceState): string {
   return instance.partyName
-    ? `${instance.requirementKey}（${instance.partyName}）`
-    : instance.requirementKey;
+    ? `${requirementName(instance.requirementKey)}（${instance.partyName}）`
+    : requirementName(instance.requirementKey);
 }

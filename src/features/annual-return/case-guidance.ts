@@ -11,6 +11,7 @@ import {
   type AnnualReturnChecklistItem,
   type AnnualReturnStatus,
 } from "./types";
+import { hasOpenFilingDeadline } from "./workflow";
 
 export type AnnualGuidanceKind =
   | "none"
@@ -106,9 +107,16 @@ export function buildAnnualCaseGuidance(
   const statusLabel = annualReturnStatusLabel(caseItem.currentStatus);
 
   const days = daysBetween(options.today ?? hongKongBusinessDate(), caseItem.filingDueDate);
+  const finished = !hasOpenFilingDeadline(caseItem.currentStatus);
   const urgency: ActionUrgency =
-    days < 0 ? "overdue" : days === 0 ? "today" : days <= 7 ? "soon" : "normal";
-  const dueLabel = days < 0 ? `已逾期 ${-days} 日` : days === 0 ? "今日到期" : `尚餘 ${days} 日`;
+    finished || days > 7 ? "normal" : days < 0 ? "overdue" : days === 0 ? "today" : "soon";
+  const dueLabel = finished
+    ? ""
+    : days < 0
+      ? `已逾期 ${-days} 日`
+      : days === 0
+        ? "今日到期"
+        : `尚餘 ${days} 日`;
 
   let kind: AnnualGuidanceKind;
   let title: string;

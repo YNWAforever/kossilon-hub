@@ -1,6 +1,7 @@
 import { defaultStringifySearch } from "@tanstack/react-router";
 import { z } from "zod";
 import { caseReturnPath } from "@/features/annual-return/daily-view-state";
+import { searchTextFromUrl } from "@/lib/search-text-from-url";
 
 const clientCursor = z
   .string()
@@ -16,7 +17,7 @@ const clientCursor = z
     }
   }, "Invalid client cursor; return to the first page.");
 const searchSchema = z.object({
-  q: z.string().max(200).default(""),
+  q: z.preprocess(searchTextFromUrl, z.string().max(200).default("")),
   status: z.enum(["all", "active", "inactive"]).default("all"),
   team: z.union([z.literal("all"), z.string().guid()]).default("all"),
   includeFixtures: z.preprocess(

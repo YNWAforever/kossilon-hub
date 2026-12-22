@@ -401,6 +401,7 @@ async function rehearse(signal: AbortSignal) {
         active: true,
         expectedVersion: 4,
         stateMismatch: false,
+        annualReturnTasks: false,
       }),
     ]);
     expect(await readRepo.listAudit(await actorAt(1), ids.users[0])).toHaveLength(3);

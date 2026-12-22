@@ -373,6 +373,10 @@ export function createIncorporationRepository(
     return withTransaction(sql, async (tx) => {
       await assertActor(tx, input.actorId);
       await assertItemBelongsToCase(tx, input.caseId, input.itemId);
+      const [row] = await tx<{ status: string }[]>`
+        select status from incorporation_cases where id = ${input.caseId} for update
+      `;
+      if (row?.status === "Completed") throw new Error("案件已完成，文件清單不能再更改。");
 
       const hasReceived = input.status === "Received" || input.status === "Verified";
       const hasVerified = input.status === "Verified";
@@ -422,6 +426,12 @@ export function createIncorporationRepository(
             `Cannot complete a case from status ${current.status}; it must be Filed with Registrar.`,
           );
         }
+        // Completion creates the company, so the document check cannot rest on
+        // the screen that offers the button.
+        const unverified = current.checklist.filter(
+          (item) => item.required && item.status !== "Verified",
+        ).length;
+        if (unverified > 0) throw new Error(`尚有 ${unverified} 項所需文件未核對，未能完成案件。`);
 
         const annualReturnBasisDate = oneYearLater(input.incorporationDate);
 

@@ -224,3 +224,8 @@ describe("isNilMarker", () => {
     expect(isNilMarker("")).toBe(false);
   });
 });
+
+it("refuses a slash date whose year has too many digits", () => {
+  expect(parseSlashDateText("5/9/202512")).toBeNull();
+  expect(parseSlashDateText("5/9/2025 12")?.iso).toBe("2025-09-05");
+});

@@ -75,7 +75,7 @@ function DemoWhatsAppInbox() {
         {/* The conversation rail is this screen's header — an inbox has no room
             for a page title above it, so PageHeader sits inside the rail. */}
         <div className="border-b p-4">
-          <PageHeader eyebrow="通訊" title="WhatsApp 收件箱" />
+          <PageHeader eyebrow="工作" title="WhatsApp 收件箱" />
         </div>
         <div className="divide-y">
           {enquiries.map((enquiry) => (

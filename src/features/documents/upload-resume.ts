@@ -1,3 +1,4 @@
+import { isValidationFailure } from "@/lib/validation-failure";
 import { z } from "zod";
 import { DOCUMENT_CATEGORIES } from "./types";
 
@@ -101,23 +102,6 @@ const PERMANENT_REJECTIONS = [
   /\bdoes not belong to the (case|company)\b/,
   /^Operating profile does not allow document uploads\b/,
 ];
-
-function isValidationFailure(error: Error) {
-  if (error.name === "ZodError") return true;
-  try {
-    const issues: unknown = JSON.parse(error.message);
-    return (
-      Array.isArray(issues) &&
-      issues.length > 0 &&
-      issues.every(
-        (issue) =>
-          typeof issue === "object" && issue !== null && "code" in issue && "path" in issue,
-      )
-    );
-  } catch {
-    return false;
-  }
-}
 
 /**
  * M10: only a lost or unexplained outcome is "uncertain" (the server may have

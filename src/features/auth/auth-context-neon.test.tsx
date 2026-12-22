@@ -98,7 +98,8 @@ describe("Neon Auth context magic-link login", () => {
     await waitFor(() => expect(createNeonAuthClient).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Request magic link" }));
 
-    expect(await screen.findByText("Email address is not allowed.")).toBeTruthy();
+    // better-auth's English message is not shown; the screen says what failed.
+    expect(await screen.findByText("未能傳送登入連結。")).toBeTruthy();
     expect(screen.queryByText("Internal response details")).toBeNull();
   });
 });
@@ -173,7 +174,7 @@ describe("Neon Auth context Google login", () => {
     await waitFor(() => expect(createNeonAuthClient).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
 
-    expect(await screen.findByText("Google sign-in is not configured.")).toBeTruthy();
+    expect(await screen.findByText("未能完成 Google 登入。")).toBeTruthy();
   });
 });
 
@@ -270,6 +271,31 @@ describe("Neon session recovery", () => {
     );
     await waitFor(() => expect(screen.getByTestId("hydrated").textContent).toBe("true"));
   }
+
+  it("keeps what is on screen while the sign-in service loads its configuration", async () => {
+    let configure!: (value: { url: string }) => void;
+    getNeonAuthClientConfiguration.mockReturnValue(
+      new Promise((resolve) => {
+        configure = resolve;
+      }),
+    );
+    render(
+      <AuthProvider>
+        <input aria-label="email" />
+        <SessionConsumer />
+      </AuthProvider>,
+    );
+    const field = screen.getByLabelText<HTMLInputElement>("email");
+    fireEvent.change(field, { target: { value: "typed while loading" } });
+    expect(screen.getByTestId("hydrated").textContent).toBe("false");
+
+    await act(async () => configure({ url: "https://auth.example.test" }));
+    await waitFor(() => expect(screen.getByTestId("hydrated").textContent).toBe("true"));
+
+    // The same element, not a rebuilt one: the login form lives in here.
+    expect(screen.getByLabelText("email")).toBe(field);
+    expect(field.value).toBe("typed while loading");
+  });
 
   it("does not report sign-in success when the session read rejects, and releases loading", async () => {
     await mount();

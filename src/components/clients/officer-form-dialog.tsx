@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import {
@@ -12,6 +13,8 @@ import {
 import { appointClientOfficer } from "@/features/clients/server-fns";
 import { IDENTIFICATION_TYPE_LABELS, OFFICER_TYPE_LABELS } from "@/features/clients/labels";
 import type { IdentificationType, OfficerType } from "@/features/clients/types";
+import { userErrorMessage } from "@/lib/user-error-message";
+import { hongKongBusinessDate } from "@/lib/hong-kong-time";
 
 type Props = {
   open: boolean;
@@ -22,28 +25,8 @@ type Props = {
 
 const labelClass = "text-[10px] uppercase tracking-wider text-muted-foreground";
 
-const HONG_KONG_TIME_ZONE = "Asia/Hong_Kong";
-
-function datePart(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
-  const part = parts.find((candidate) => candidate.type === type);
-
-  if (!part) {
-    throw new Error(`Unable to derive ${type} from Hong Kong business date.`);
-  }
-
-  return part.value;
-}
-
-function today(): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: HONG_KONG_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-
-  return `${datePart(parts, "year")}-${datePart(parts, "month")}-${datePart(parts, "day")}`;
-}
+/** The Hong Kong business date, as the default for a new record. */
+const today = () => hongKongBusinessDate();
 
 export function OfficerFormDialog({ open, onOpenChange, companyId, onSaved }: Props) {
   const [officerType, setOfficerType] = useState<OfficerType>("director");
@@ -85,10 +68,11 @@ export function OfficerFormDialog({ open, onOpenChange, companyId, onSaved }: Pr
         },
       });
 
+      toast.success("已委任高級人員。");
       onSaved();
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "未能委任高級人員。");
+      setError(userErrorMessage(caught, "未能委任高級人員。"));
     } finally {
       setSaving(false);
     }

@@ -78,7 +78,9 @@ describe("ShareholdingFormDialog", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "記錄股權" }));
 
-    expect(await screen.findByText("Client not found.")).toBeTruthy();
+    expect(
+      await screen.findByText("找不到相關記錄，可能已被刪除或移動。請重新載入。"),
+    ).toBeTruthy();
   });
 
   it("rejects a malformed share count without calling the server", async () => {
