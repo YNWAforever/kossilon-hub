@@ -176,6 +176,128 @@ export function chinesePdf(): ArrayBuffer {
   return buildPdf(document([content], fonts, fontResource));
 }
 
+const utf16Hex = (text: string) =>
+  Array.from({ length: text.length }, (_, index) =>
+    text.charCodeAt(index).toString(16).toUpperCase().padStart(4, "0"),
+  ).join("");
+
+/** A ToUnicode map saying that every code is itself the character. */
+const UNICODE_CODES_MAP =
+  "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /KossilonUnicode def " +
+  "1 begincodespacerange <0000> <FFFF> endcodespacerange " +
+  "1 beginbfrange <4E00> <9FFF> <4E00> endbfrange endcmap end end";
+
+/** A font that names a CMap instead of carrying one: no glyphs and, unless asked, no ToUnicode map. */
+const namedCMapFont =
+  (cmap: string, ordering: string, toUnicode = false) =>
+  (font: number) => [
+    `<< /Type /Font /Subtype /Type0 /BaseFont /KossilonCJK /Encoding /${cmap} /DescendantFonts [${font + 1} 0 R]${toUnicode ? ` /ToUnicode ${font + 3} 0 R` : ""} >>`,
+    `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /KossilonCJK /CIDSystemInfo << /Registry (Adobe) /Ordering (${ordering}) /Supplement 0 >> /DW 1000 /FontDescriptor ${font + 2} 0 R >>`,
+    "<< /Type /FontDescriptor /FontName /KossilonCJK /Flags 4 /FontBBox [-200 -200 1200 1200] /ItalicAngle 0 /Ascent 1000 /Descent -200 /StemV 80 >>",
+    stream(UNICODE_CODES_MAP),
+  ];
+const OBJECTS_PER_FONT = 4;
+
+const hexLine = (hex: string) => `BT /F1 12 Tf 72 720 Td <${hex}> Tj ET`;
+
+export type CjkFont = {
+  cmap: string;
+  ordering: "CNS1" | "GB1" | "Japan1" | "Korea1";
+  text: string;
+  /** The raw string in the CMap's own encoding, when that is not UTF-16. */
+  codes?: string;
+  /** Carry a ToUnicode map as well, so pdf.js needs no table for this font. */
+  toUnicode?: true;
+};
+
+/**
+ * CJK text through predefined CMaps such as `UniCNS-UCS2-H`. Each inner list is
+ * one page, with one line per font; a string is a line of Helvetica.
+ * This is the shape reportlab's `UnicodeCIDFont` and PyMuPDF's built-in CJK
+ * fonts write. `ordering` is stated separately from `cmap` because real files
+ * contradict themselves: reportlab's MSung-Light pairs a GB1 CMap with CNS1.
+ */
+export function cjkPagesPdf(...pages: (CjkFont | string)[][]): ArrayBuffer {
+  const cjkFonts = pages.flat().filter((entry) => typeof entry !== "string");
+  const nameOf = (entry: CjkFont | string) =>
+    typeof entry === "string" ? "/F0" : `/F${cjkFonts.indexOf(entry) + 1}`;
+  return buildPdf(
+    document(
+      pages.map((page) =>
+        page
+          .map((entry, index) =>
+            (typeof entry === "string" ? line(entry) : hexLine(entry.codes ?? utf16Hex(entry.text)))
+              .replace("/F1", nameOf(entry))
+              .replace("720 Td", `${720 - index * 20} Td`),
+          )
+          .join("\n"),
+      ),
+      (first) => [
+        ...helvetica(),
+        ...cjkFonts.flatMap((font, index) =>
+          namedCMapFont(
+            font.cmap,
+            font.ordering,
+            font.toUnicode,
+          )(first + 1 + index * OBJECTS_PER_FONT),
+        ),
+      ],
+      (first) =>
+        `/Font << /F0 ${first} 0 R ${cjkFonts.map((_, index) => `/F${index + 1} ${first + 1 + index * OBJECTS_PER_FONT} 0 R`).join(" ")} >>`,
+    ),
+  );
+}
+
+/** `cjkPagesPdf` with one font on each page. */
+export const predefinedCMapPdf = (...cjkFonts: CjkFont[]): ArrayBuffer =>
+  cjkPagesPdf(...cjkFonts.map((font) => [font]));
+
+/** `pages` pages of vector drawing, `lines` strokes on each, and no text. */
+export function drawingPdf(pages: number, lines: number): ArrayBuffer {
+  return buildPdf(
+    document(
+      Array.from({ length: pages }, () => "0 0 m 9 9 l S\n".repeat(lines)),
+      () => [],
+      () => "",
+    ),
+  );
+}
+
+/** Shows text in a font naming a CMap that does not exist, so nothing can decode it. */
+export function undecodableFontPdf(): ArrayBuffer {
+  return buildPdf(
+    document(
+      [hexLine(utf16Hex(CHINESE_PHRASE))],
+      namedCMapFont("Kossilon-Unknown-H", "CNS1"),
+      fontResource,
+    ),
+  );
+}
+
+/** Page 1 is readable English; page 2 is `undecodableFontPdf`'s page. */
+export function partlyUndecodablePdf(): ArrayBuffer {
+  return buildPdf(
+    document(
+      [line(ENGLISH_PHRASE), hexLine(utf16Hex(CHINESE_PHRASE)).replace("/F1", "/F2")],
+      (font) => [...helvetica(), ...namedCMapFont("Kossilon-Unknown-H", "CNS1")(font + 1)],
+      (font) => `/Font << /F1 ${font} 0 R /F2 ${font + 1} 0 R >>`,
+    ),
+  );
+}
+
+/** One page holding a real (one-pixel) image and no text: a scan with its picture. */
+export function scannedImagePdf(): ArrayBuffer {
+  return buildPdf(
+    document(
+      ["q 595 0 0 842 0 0 cm /Im1 Do Q"],
+      () => [
+        "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\nA\nendstream",
+      ],
+      (image) => `/XObject << /Im1 ${image} 0 R >>`,
+    ),
+  );
+}
+
 /** Real PNG magic followed by filler: sniffed as an image, never parsed. */
 export function pngBytes(): ArrayBuffer {
   return new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).buffer;

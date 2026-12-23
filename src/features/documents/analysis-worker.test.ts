@@ -489,7 +489,7 @@ describe("text extraction in the analysis pass", () => {
           text: "hello",
           pageCount: 2,
           truncated: false,
-          extractorVersion: "1",
+          extractorVersion: "2",
           evidence: expect.objectContaining({
             documentVersionId: VERSION_ID,
             sha256: HASH,
@@ -534,6 +534,34 @@ describe("text extraction in the analysis pass", () => {
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatchObject({ outcome: "uncertain", tier: "classification" });
     expect(notes[0].detail).toContain("PasswordException");
+  });
+
+  /**
+   * The row still says what was read, but a reviewer must not be left to take
+   * "no text" -- or part of the text -- as all there was.
+   */
+  it.each([
+    [{ method: "none", pageCount: 1, undecodableText: true }, "The document's text"],
+    [
+      {
+        method: "text-layer",
+        text: "hello",
+        pageCount: 2,
+        truncated: false,
+        undecodableText: true,
+      },
+      "Part of the document's text",
+    ],
+  ] as const)("notes text it could not decode (%o)", async (extraction, subjectOfNote) => {
+    const test = harness({ extraction });
+
+    await drainDocumentAnalysisJobs({ now: NOW }, test.dependencies);
+
+    expect(test.storedTexts).toHaveLength(1);
+    const notes = test.written[0].filter((finding) => finding.ruleKey === "extraction:text-layer");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ outcome: "uncertain", severity: "info" });
+    expect(notes[0].detail).toContain(`${subjectOfNote} could not be read (undecodable-text)`);
   });
 
   /**

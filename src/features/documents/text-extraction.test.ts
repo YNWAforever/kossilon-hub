@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CHINESE_PHRASE,
   ENGLISH_PHRASE,
   SECOND_PAGE_MARKER,
   chinesePdf,
+  cjkPagesPdf,
+  drawingPdf,
   encryptedPdf,
   englishPdf,
   imageOnlyPdf,
@@ -11,9 +14,13 @@ import {
   longTextPdf,
   twoLongPagesPdf,
   manyPagePdf,
+  partlyUndecodablePdf,
   pngBytes,
+  predefinedCMapPdf,
+  scannedImagePdf,
   threePagePdf,
   truncatedPdf,
+  undecodableFontPdf,
 } from "@/test/synthetic-pdf";
 import {
   MAX_EXTRACTED_CHARS,
@@ -46,6 +53,23 @@ vi.mock("unpdf", async (importOriginal) => {
     },
   };
 });
+
+const cnsPdf = () =>
+  predefinedCMapPdf({ cmap: "UniCNS-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE });
+
+const SOUND_CNS = { cmap: "UniCNS-UCS2-H", ordering: "CNS1", text: "香港公司" } as const;
+const SOUND_GB = { cmap: "UniGB-UCS2-H", ordering: "GB1", text: "年度申报表" } as const;
+const SOUND_JAPANESE = { cmap: "UniJIS-UCS2-H", ordering: "Japan1", text: "登記簿" } as const;
+/** As reportlab writes MSung-Light: the CMap is GB1's, the collection CNS1's. */
+const MSUNG = { cmap: "UniGB-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE } as const;
+const GBK_AS_CNS = { cmap: "GBK-EUC-H", ordering: "CNS1", text: "", codes: "D6D0CEC4" } as const;
+/** Codes are CNS1 glyph numbers, which only CNS1's table can turn into text. */
+const IDENTITY_CNS = {
+  cmap: "Identity-H",
+  ordering: "CNS1",
+  text: "一乙丁七",
+  codes: "0253025402550256",
+} as const;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -100,6 +124,266 @@ describe("extractPdfText", () => {
     if (result.method !== "text-layer") return;
     expect(result.text).toBe(CHINESE_PHRASE);
   });
+
+  /**
+   * Fonts that name a predefined CMap and embed no map of their own. These used
+   * to come back as "no text layer", which is a claim that the file is a scan.
+   */
+  it.each([
+    { cmap: "UniCNS-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE },
+    { cmap: "UniCNS-UTF16-H", ordering: "CNS1", text: CHINESE_PHRASE },
+    { cmap: "UniGB-UCS2-H", ordering: "GB1", text: "年度申报表测试" },
+    { cmap: "UniGB-UTF16-H", ordering: "GB1", text: "年度申报表测试" },
+    { cmap: "UniJIS-UCS2-H", ordering: "Japan1", text: "年次報告書テスト" },
+    { cmap: "UniJIS-UTF16-H", ordering: "Japan1", text: "年次報告書テスト" },
+    { cmap: "UniKS-UCS2-H", ordering: "Korea1", text: "연차보고서" },
+    // Big5, and a CMap that is itself defined on top of another one.
+    { cmap: "ETenms-B5-H", ordering: "CNS1", text: "中文", codes: "A4A4A4E5" },
+  ] as const)("reads text shown through the predefined CMap $cmap", async (font) => {
+    const result = await extractPdfText({
+      body: predefinedCMapPdf(font),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: font.text,
+      pageCount: 1,
+      truncated: false,
+    });
+  });
+
+  /**
+   * reportlab's MSung-Light: a GB1 CMap in a font that declares CNS1. Following
+   * both to the letter gives other, plausible Chinese characters. The codes are
+   * UCS-2, so they already are the text.
+   */
+  it("reads Unicode codes as they are when a font's CMap and collection disagree", async () => {
+    const result = await extractPdfText({
+      body: predefinedCMapPdf({ cmap: "UniGB-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE }),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: CHINESE_PHRASE,
+      pageCount: 1,
+      truncated: false,
+    });
+  });
+
+  /** Every one of these has a font that contradicts itself beside one that does not. */
+  it.each([
+    ["shares its CMap", [[SOUND_GB], [MSUNG]], `${SOUND_GB.text}\n${MSUNG.text}`],
+    ["shares its collection", [[SOUND_CNS], [MSUNG]], `${SOUND_CNS.text}\n${MSUNG.text}`],
+    ["comes after it", [[MSUNG], [SOUND_CNS]], `${MSUNG.text}\n${SOUND_CNS.text}`],
+    ["shares its page", [[MSUNG, SOUND_CNS]], `${MSUNG.text}\n${SOUND_CNS.text}`],
+    ["is Japanese", [[MSUNG, SOUND_JAPANESE]], `${MSUNG.text}\n${SOUND_JAPANESE.text}`],
+  ] as const)("reads a disagreeing font and a sound one that %s", async (_, pages, text) => {
+    const result = await extractPdfText({
+      body: cjkPagesPdf(...pages.map((page) => [...page])),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text,
+      pageCount: pages.length,
+      truncated: false,
+    });
+  });
+
+  /** Its codes are glyph numbers, so taking them for characters gives other letters. */
+  it("does not mistake an Identity-H font for a disagreeing one", async () => {
+    const result = await extractPdfText({
+      body: cjkPagesPdf([{ ...SOUND_GB, toUnicode: true }, IDENTITY_CNS]),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: `${SOUND_GB.text}\n${IDENTITY_CNS.text}`,
+      pageCount: 1,
+      truncated: false,
+    });
+  });
+
+  it.each([
+    ["whose codes are not Unicode", [GBK_AS_CNS]],
+    ["whose page needs the same table read both ways", [MSUNG, IDENTITY_CNS]],
+  ] as const)("withholds only the page of a disagreeing font %s", async (_, page) => {
+    const result = await extractPdfText({
+      body: cjkPagesPdf([ENGLISH_PHRASE], [...page], ["Last page"]),
+      contentType: "application/pdf",
+      includePages: true,
+    });
+
+    expect(result).toMatchObject({
+      method: "text-layer",
+      text: `${ENGLISH_PHRASE}\n\nLast page`,
+      pageCount: 3,
+      undecodableText: true,
+      pages: [{ text: ENGLISH_PHRASE }, { text: "", spans: [] }, { text: "Last page" }],
+    });
+  });
+
+  it("reports no text when every page is withheld", async () => {
+    const result = await extractPdfText({
+      body: cjkPagesPdf([GBK_AS_CNS]),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({ method: "none", pageCount: 1, undecodableText: true });
+  });
+
+  /**
+   * Hong Kong names use characters beyond U+FFFF. pdf.js keeps only the second
+   * half of one its tables lack, and Postgres refuses half a character in JSON.
+   */
+  it.each([
+    ["UniCNS-UTF16-H", "CNS1"],
+    ["UniGB-UTF16-H", "GB1"],
+    ["UniGB-UTF16-H", "CNS1"],
+    ["UniJIS-UTF16-H", "Japan1"],
+  ] as const)("reads rare characters whole through %s in %s", async (cmap, ordering) => {
+    const text = "\u9673\u{282E2}\u{20BB7}\u660E";
+    const result = await extractPdfText({
+      body: predefinedCMapPdf({ cmap, ordering, text }),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({ method: "text-layer", text, pageCount: 1, truncated: false });
+  });
+
+  /**
+   * reportlab writes UTF-16 through a UCS-2 CMap, which has no four-byte codes:
+   * read literally, the rare character is lost and all text after it is garbled.
+   */
+  it.each([
+    ["UniGB-UCS2-H", "CNS1"],
+    ["UniCNS-UCS2-H", "CNS1"],
+  ] as const)(
+    "reads names through %s in %s without garbling what follows",
+    async (cmap, ordering) => {
+      const text = "\u9673\u{282E2}\u555F\u5553\u660E \u8463\u4E8B";
+      const result = await extractPdfText({
+        body: predefinedCMapPdf({ cmap, ordering, text }),
+        contentType: "application/pdf",
+      });
+
+      expect(result).toEqual({ method: "text-layer", text, pageCount: 1, truncated: false });
+    },
+  );
+
+  it("never returns half a character, even when it cannot tell which one it was", async () => {
+    // Both lose their first half and leave the same second one.
+    const result = await extractPdfText({
+      body: predefinedCMapPdf({
+        cmap: "UniGB-UTF16-H",
+        ordering: "GB1",
+        text: "\u9673\u{202E2}\u{282E2}",
+      }),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: "\u9673\uFFFD\uFFFD",
+      pageCount: 1,
+      truncated: false,
+      undecodableText: true,
+    });
+  });
+
+  it("stops explaining empty pages once it has done enough work", async () => {
+    const result = await extractPdfText({
+      body: drawingPdf(4, 150_000),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({ method: "none", pageCount: 4 });
+    expect(pagesRead).toEqual([1, 2, 3, 4, 1, 2]);
+  });
+
+  it("does not explain empty pages to a caller that only needs readability", async () => {
+    const result = await extractPdfText({
+      body: undecodableFontPdf(),
+      contentType: "application/pdf",
+      readabilityOnly: true,
+    });
+
+    expect(result).toEqual({ method: "none", pageCount: 1 });
+    expect(pagesRead).toEqual([1]);
+  });
+
+  it("reads fonts of different collections side by side", async () => {
+    const result = await extractPdfText({
+      body: predefinedCMapPdf(
+        { cmap: "UniGB-UCS2-H", ordering: "GB1", text: "年度申报表测试" },
+        { cmap: "UniCNS-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE },
+      ),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: `年度申报表测试\n${CHINESE_PHRASE}`,
+      pageCount: 2,
+      truncated: false,
+    });
+  });
+
+  /** Text is on the page; only its font defeats us. Not the same as a scan. */
+  it("says so when a page's text is in a font it cannot decode", async () => {
+    const result = await extractPdfText({
+      body: undecodableFontPdf(),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({ method: "none", pageCount: 1, undecodableText: true });
+  });
+
+  it("does not present a partly decoded document as complete", async () => {
+    const result = await extractPdfText({
+      body: partlyUndecodablePdf(),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: ENGLISH_PHRASE,
+      pageCount: 2,
+      truncated: false,
+      undecodableText: true,
+    });
+  });
+
+  it("still reports a page holding only an image as having no text", async () => {
+    const result = await extractPdfText({
+      body: scannedImagePdf(),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({ method: "none", pageCount: 1 });
+  });
+
+  it.each([
+    ["no page", undecodableFontPdf, "manual"],
+    ["only some pages", partlyUndecodablePdf, "text-layer"],
+  ] as const)(
+    "gives undecodable text as the evidence gap when %s decoded",
+    async (_, pdf, method) => {
+      const body = pdf();
+      const evidence = await extractVersionedEvidence({
+        documentVersionId: "11111111-1111-4111-8111-111111111111",
+        sha256: createHash("sha256").update(new Uint8Array(body)).digest("hex"),
+        body,
+        contentType: "application/pdf",
+      });
+
+      expect(evidence).toMatchObject({ method, unknownReason: "undecodable-text" });
+    },
+  );
 
   it("counts every page", async () => {
     const result = await extractPdfText({ body: threePagePdf(), contentType: "application/pdf" });
@@ -259,6 +543,7 @@ describe("extractPdfText", () => {
 
     await extractPdfText({ body: englishPdf(), contentType: "application/pdf" });
     await extractPdfText({ body: chinesePdf(), contentType: "application/pdf" });
+    await extractPdfText({ body: cnsPdf(), contentType: "application/pdf" });
 
     const urls = [...log.mock.calls, ...warn.mock.calls]
       .flat()
@@ -286,6 +571,8 @@ describe("extractPdfText", () => {
 
     await extractPdfText({ body: chinesePdf(), contentType: "application/pdf" });
     await extractPdfText({ body: englishPdf(), contentType: "application/pdf" });
+    await extractPdfText({ body: cnsPdf(), contentType: "application/pdf" });
+    await extractPdfText({ body: undecodableFontPdf(), contentType: "application/pdf" });
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
