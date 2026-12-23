@@ -82,8 +82,9 @@ export type StoredExtraction = Exclude<ExtractionResult, { method: "unreadable" 
  * pdf.js options for a Worker reading untrusted bytes.
  *
  * No eval, no system fonts, no font faces: nothing here renders, it only reads
- * text. `standardFontDataUrl` and `cMapUrl` are set to `undefined` explicitly:
- * unpdf fills both from the local `pdfjs-dist` whenever it thinks it is in Node
+ * text. `standardFontDataUrl`, `cMapUrl` and `wasmUrl` (image decoders) are set
+ * to `undefined` explicitly: unpdf fills all three from the local `pdfjs-dist`
+ * whenever it thinks it is in Node
  * (`process.release.name === "node"`, which `nodejs_compat` can make true in a
  * Worker), and outside real Node pdf.js loads those URLs with `fetch()`. Our
  * options are spread after unpdf's defaults, so `undefined` wins and there is
@@ -96,6 +97,7 @@ const PDF_OPTIONS = {
   stopAtErrors: true,
   standardFontDataUrl: undefined,
   cMapUrl: undefined,
+  wasmUrl: undefined,
 } as const;
 
 /** Postgres `text` cannot store NUL; the rest is whitespace at the edges. */

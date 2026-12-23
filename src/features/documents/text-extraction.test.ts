@@ -29,11 +29,13 @@ import {
  * extractor actually asked pdf.js to parse.
  */
 const pagesRead = vi.hoisted(() => [] as number[]);
+const optionsPassed = vi.hoisted(() => [] as unknown[]);
 vi.mock("unpdf", async (importOriginal) => {
   const actual = await importOriginal<typeof import("unpdf")>();
   return {
     ...actual,
     getDocumentProxy: async (...args: Parameters<typeof actual.getDocumentProxy>) => {
+      optionsPassed.push(args[1]);
       const pdf = await actual.getDocumentProxy(...args);
       const getPage = pdf.getPage.bind(pdf);
       pdf.getPage = (pageNumber: number) => {
@@ -48,6 +50,7 @@ vi.mock("unpdf", async (importOriginal) => {
 afterEach(() => {
   vi.restoreAllMocks();
   pagesRead.length = 0;
+  optionsPassed.length = 0;
 });
 
 describe("extractPdfText", () => {
@@ -262,6 +265,19 @@ describe("extractPdfText", () => {
       .map(String)
       .filter((line) => /standard_fonts|cmaps|file:\/\//.test(line));
     expect(urls).toEqual([]);
+  });
+
+  /**
+   * Reading text never decodes an image, so a decoder URL would leave no log
+   * line for the test above. The override itself is what keeps it unset.
+   */
+  it("overrides every resource URL unpdf fills in by default", async () => {
+    await extractPdfText({ body: englishPdf(), contentType: "application/pdf" });
+
+    expect(optionsPassed).toHaveLength(1);
+    for (const key of ["standardFontDataUrl", "cMapUrl", "wasmUrl"]) {
+      expect(optionsPassed[0]).toHaveProperty(key, undefined);
+    }
   });
 
   /** The Worker must not reach out to a CDN for font or CMap data while reading a client's document. */
