@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CHINESE_PHRASE,
@@ -11,9 +12,13 @@ import {
   longTextPdf,
   twoLongPagesPdf,
   manyPagePdf,
+  partlyUndecodablePdf,
   pngBytes,
+  predefinedCMapPdf,
+  scannedImagePdf,
   threePagePdf,
   truncatedPdf,
+  undecodableFontPdf,
 } from "@/test/synthetic-pdf";
 import {
   MAX_EXTRACTED_CHARS,
@@ -46,6 +51,9 @@ vi.mock("unpdf", async (importOriginal) => {
     },
   };
 });
+
+const cnsPdf = () =>
+  predefinedCMapPdf({ cmap: "UniCNS-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE });
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -100,6 +108,143 @@ describe("extractPdfText", () => {
     if (result.method !== "text-layer") return;
     expect(result.text).toBe(CHINESE_PHRASE);
   });
+
+  /**
+   * Fonts that name a predefined CMap and embed no map of their own. These used
+   * to come back as "no text layer", which is a claim that the file is a scan.
+   */
+  it.each([
+    { cmap: "UniCNS-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE },
+    { cmap: "UniCNS-UTF16-H", ordering: "CNS1", text: CHINESE_PHRASE },
+    { cmap: "UniGB-UCS2-H", ordering: "GB1", text: "年度申报表测试" },
+    { cmap: "UniGB-UTF16-H", ordering: "GB1", text: "年度申报表测试" },
+    { cmap: "UniJIS-UCS2-H", ordering: "Japan1", text: "年次報告書テスト" },
+    { cmap: "UniJIS-UTF16-H", ordering: "Japan1", text: "年次報告書テスト" },
+    { cmap: "UniKS-UCS2-H", ordering: "Korea1", text: "연차보고서" },
+    // Big5, and a CMap that is itself defined on top of another one.
+    { cmap: "ETenms-B5-H", ordering: "CNS1", text: "中文", codes: "A4A4A4E5" },
+  ] as const)("reads text shown through the predefined CMap $cmap", async (font) => {
+    const result = await extractPdfText({
+      body: predefinedCMapPdf(font),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: font.text,
+      pageCount: 1,
+      truncated: false,
+    });
+  });
+
+  /**
+   * reportlab's MSung-Light: a GB1 CMap in a font that declares CNS1. Following
+   * both to the letter gives other, plausible Chinese characters. The codes are
+   * UCS-2, so they already are the text.
+   */
+  it("reads Unicode codes as they are when a font's CMap and collection disagree", async () => {
+    const result = await extractPdfText({
+      body: predefinedCMapPdf({ cmap: "UniGB-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE }),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: CHINESE_PHRASE,
+      pageCount: 1,
+      truncated: false,
+    });
+  });
+
+  it.each([
+    [
+      "the codes are not Unicode",
+      [{ cmap: "GBK-EUC-H", ordering: "CNS1", text: "", codes: "D6D0CEC4" }],
+    ],
+    [
+      "a sound font shares the CMap",
+      [
+        { cmap: "UniGB-UCS2-H", ordering: "GB1", text: "年度申报表测试" },
+        { cmap: "UniGB-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE },
+      ],
+    ],
+  ] as const)("withholds the text of a disagreeing font when %s", async (_, fonts) => {
+    const result = await extractPdfText({
+      body: predefinedCMapPdf(...fonts),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({ method: "none", pageCount: fonts.length, undecodableText: true });
+  });
+
+  it("reads fonts of different collections side by side", async () => {
+    const result = await extractPdfText({
+      body: predefinedCMapPdf(
+        { cmap: "UniGB-UCS2-H", ordering: "GB1", text: "年度申报表测试" },
+        { cmap: "UniCNS-UCS2-H", ordering: "CNS1", text: CHINESE_PHRASE },
+      ),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: `年度申报表测试\n${CHINESE_PHRASE}`,
+      pageCount: 2,
+      truncated: false,
+    });
+  });
+
+  /** Text is on the page; only its font defeats us. Not the same as a scan. */
+  it("says so when a page's text is in a font it cannot decode", async () => {
+    const result = await extractPdfText({
+      body: undecodableFontPdf(),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({ method: "none", pageCount: 1, undecodableText: true });
+  });
+
+  it("does not present a partly decoded document as complete", async () => {
+    const result = await extractPdfText({
+      body: partlyUndecodablePdf(),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({
+      method: "text-layer",
+      text: ENGLISH_PHRASE,
+      pageCount: 2,
+      truncated: false,
+      undecodableText: true,
+    });
+  });
+
+  it("still reports a page holding only an image as having no text", async () => {
+    const result = await extractPdfText({
+      body: scannedImagePdf(),
+      contentType: "application/pdf",
+    });
+
+    expect(result).toEqual({ method: "none", pageCount: 1 });
+  });
+
+  it.each([
+    ["no page", undecodableFontPdf, "manual"],
+    ["only some pages", partlyUndecodablePdf, "text-layer"],
+  ] as const)(
+    "gives undecodable text as the evidence gap when %s decoded",
+    async (_, pdf, method) => {
+      const body = pdf();
+      const evidence = await extractVersionedEvidence({
+        documentVersionId: "11111111-1111-4111-8111-111111111111",
+        sha256: createHash("sha256").update(new Uint8Array(body)).digest("hex"),
+        body,
+        contentType: "application/pdf",
+      });
+
+      expect(evidence).toMatchObject({ method, unknownReason: "undecodable-text" });
+    },
+  );
 
   it("counts every page", async () => {
     const result = await extractPdfText({ body: threePagePdf(), contentType: "application/pdf" });
@@ -259,6 +404,7 @@ describe("extractPdfText", () => {
 
     await extractPdfText({ body: englishPdf(), contentType: "application/pdf" });
     await extractPdfText({ body: chinesePdf(), contentType: "application/pdf" });
+    await extractPdfText({ body: cnsPdf(), contentType: "application/pdf" });
 
     const urls = [...log.mock.calls, ...warn.mock.calls]
       .flat()
@@ -286,6 +432,8 @@ describe("extractPdfText", () => {
 
     await extractPdfText({ body: chinesePdf(), contentType: "application/pdf" });
     await extractPdfText({ body: englishPdf(), contentType: "application/pdf" });
+    await extractPdfText({ body: cnsPdf(), contentType: "application/pdf" });
+    await extractPdfText({ body: undecodableFontPdf(), contentType: "application/pdf" });
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });

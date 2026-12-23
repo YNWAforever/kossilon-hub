@@ -17,6 +17,7 @@ import { makeFinding, type Finding, type AnalysisProvenance } from "./findings";
 import { documentSafetyOf, type DocumentSafety } from "./safety";
 import {
   EXTRACTOR_VERSION,
+  UNDECODABLE_TEXT,
   evidenceFromExtraction,
   type ExtractionResult,
   type StoredExtraction,
@@ -141,14 +142,18 @@ function providerNote(documentVersionId: string, detail: string): Finding {
   });
 }
 
-function extractionNote(documentVersionId: string, errorClass: string): Finding {
+function extractionNote(
+  documentVersionId: string,
+  errorClass: string,
+  unread = "The document's text",
+): Finding {
   return makeFinding({
     ruleKey: "extraction:text-layer",
     ruleVersion: EXTRACTOR_VERSION,
     tier: "classification",
     outcome: "uncertain",
     severity: "info",
-    detail: `The document's text could not be read (${errorClass}), so no check that needs its words could run.`,
+    detail: `${unread} could not be read (${errorClass}), so no check that needs its words could run.`,
     citation: { kind: "version", documentVersionId, pageFrom: null, pageTo: null },
   });
 }
@@ -361,7 +366,15 @@ export async function drainDocumentAnalysisJobs(
       ...contentEvidenceFindings(evidence, subject.expectations ?? []),
       ...(extraction.method === "unreadable"
         ? [extractionNote(subject.version.id, extraction.errorClass)]
-        : []),
+        : extraction.undecodableText
+          ? [
+              extractionNote(
+                subject.version.id,
+                UNDECODABLE_TEXT,
+                extraction.method === "text-layer" ? "Part of the document's text" : undefined,
+              ),
+            ]
+          : []),
     ];
 
     let providerStatus = "not-run";

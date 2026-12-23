@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { createLiveDocumentScanner } from "./live-scanner";
 import type { DocumentStorage } from "./types";
 import { createHash } from "node:crypto";
-import { englishPdf, encryptedPdf, truncatedPdf, imageOnlyPdf } from "@/test/synthetic-pdf";
+import {
+  englishPdf,
+  encryptedPdf,
+  truncatedPdf,
+  imageOnlyPdf,
+  undecodableFontPdf,
+} from "@/test/synthetic-pdf";
 
 const CONTENT = new Uint8Array(englishPdf());
 const CHECKSUM = createHash("sha256").update(CONTENT).digest("hex");
@@ -136,8 +142,12 @@ describe("createLiveDocumentScanner", () => {
     });
   });
 
-  it("allows a structurally readable image-only PDF after the provider verdict without inventing text", async () => {
-    const body = imageOnlyPdf();
+  it.each([
+    ["image-only PDF", imageOnlyPdf],
+    // A font we cannot decode is our limit, not a fault in the client's file.
+    ["PDF whose font cannot be decoded", undecodableFontPdf],
+  ])("allows a structurally readable %s after the provider verdict", async (_name, pdf) => {
+    const body = pdf();
     const checksum = createHash("sha256").update(new Uint8Array(body)).digest("hex");
     const scanner = createLiveDocumentScanner({
       config,
