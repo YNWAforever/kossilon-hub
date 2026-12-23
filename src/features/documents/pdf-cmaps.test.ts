@@ -7,14 +7,16 @@ const CMAPS = fileURLToPath(new URL("../../../node_modules/pdfjs-dist/cmaps/", i
 
 describe("bundled CMaps", () => {
   /** A CMap missing from the bundle would make its documents unreadable again. */
-  it("serves every CMap pdf.js ships, byte for byte", async () => {
+  it("serves every CMap pdf.js ships, byte for byte or as its superset", async () => {
     const names = readdirSync(CMAPS).filter((name) => name.endsWith(".bcmap"));
     expect(names.length).toBeGreaterThan(160);
 
     const factory = new (cmapSource().BinaryDataFactory)();
     for (const filename of names) {
       const data = await factory.fetch({ kind: "cMapUrl", filename });
-      expect(Buffer.from(data).equals(readFileSync(CMAPS + filename)), filename).toBe(true);
+      // UCS-2 CMaps are answered with their UTF-16 supersets.
+      const served = filename.replace(/^(Uni(?:CNS|GB|JIS|KS))-UCS2-([HV]\.)/, "$1-UTF16-$2");
+      expect(Buffer.from(data).equals(readFileSync(CMAPS + served)), filename).toBe(true);
     }
   });
 

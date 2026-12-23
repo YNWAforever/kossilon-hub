@@ -215,6 +215,7 @@ export function createLiveDocumentScanner(
           const readable = await extractPdfText({
             body: stored.body,
             contentType: input.contentType,
+            readabilityOnly: true,
           });
           controller.signal.throwIfAborted();
           if (readable.method === "unreadable")

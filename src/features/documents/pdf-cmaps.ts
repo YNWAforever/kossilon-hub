@@ -27,9 +27,29 @@ export function collectionOf(cmap: string): Collection {
   return "Japan1";
 }
 
-const UNICODE_TABLE = /^Adobe-(\w+)-UCS2$/;
-/** CMaps whose input codes are themselves the characters. */
-const UNICODE_CODES = /^Uni.*-(UCS2|UTF16)-/;
+/** Whether this file turns a collection's CIDs into characters, rather than codes into CIDs. */
+export const isUnicodeTable = (name: string): boolean => /^Adobe-(\w+)-UCS2$/.test(name);
+
+export type CMapGroup = { key: string; collection: Collection; unicodeCodes: boolean };
+
+/** CMaps that decode alike: into the same collection, and whether from Unicode codes. */
+export function cmapGroupOf(cmap: string): CMapGroup {
+  const collection = collectionOf(cmap);
+  // CMaps whose input codes are themselves the characters.
+  const unicodeCodes = /^Uni.*-(UCS2|UTF16)-/.test(cmap);
+  return { key: `${collection}:${unicodeCodes}`, collection, unicodeCodes };
+}
+
+/**
+ * The UTF-16 CMap that stands in for a UCS-2 one. Writers such as reportlab put
+ * four-byte characters through UCS-2 CMaps, which have no such codes, and pdf.js
+ * then loses its place and garbles the rest of the string. The two agree on
+ * two-byte codes, except that UCS-2's older glyphs turn a few characters into
+ * others or into none (U+5553, common in Hong Kong names).
+ */
+const supersetOf = (filename: string): string =>
+  filename.replace(/^(Uni(?:CNS|GB|JIS|KS))-UCS2-([HV]\.)/, "$1-UTF16-$2");
+
 /** A valid binary CMap with a header and no entries. */
 const EMPTY_CMAP = [0];
 
@@ -43,17 +63,16 @@ export type CMapSource = ReturnType<typeof cmapSource>;
  * selects an entry, never a path. Standard fonts and image decoders are
  * refused, as they were when no URL was configured for them.
  */
-export function cmapSource(emptyTables: ReadonlySet<Collection> = new Set()) {
+export function cmapSource(isEmptied: (name: string) => boolean = () => false) {
   const requested = new Set<string>();
 
   class BinaryDataFactory {
     async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
-      const load = kind === "cMapUrl" ? CMAPS.get(filename) : undefined;
+      const load = kind === "cMapUrl" ? CMAPS.get(supersetOf(filename)) : undefined;
       if (!load) throw new Error(`${kind} data is not bundled.`);
       const name = filename.replace(/\.bcmap$/, "");
       requested.add(name);
-      if (UNICODE_TABLE.test(name) && emptyTables.has(collectionOf(name)))
-        return new Uint8Array(EMPTY_CMAP);
+      if (isEmptied(name)) return new Uint8Array(EMPTY_CMAP);
       const dataUrl = await load();
       // A new array each time: pdf.js may take ownership of what it is handed.
       return Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(",") + 1)), (character) =>
@@ -62,31 +81,5 @@ export function cmapSource(emptyTables: ReadonlySet<Collection> = new Set()) {
     }
   }
 
-  return { BinaryDataFactory, disagreement: () => disagreementIn(requested) };
-}
-
-/**
- * Whether a font's CMap and its declared collection disagree, judged from what
- * pdf.js asked for: it turns codes into CIDs with the CMap, then CIDs into
- * characters with the declared collection's table. reportlab's MSung-Light
- * pairs a GB1 CMap with CNS1, and the result is wrong but plausible Chinese.
- *
- * `tables` are the ones to empty on a second read: pdf.js then falls back to
- * the code itself, which is the character when every CMap takes Unicode codes.
- * `null` means that is not safe -- some code is not Unicode, or a sound font
- * uses the same CMap and nothing here tells the two apart.
- */
-function disagreementIn(
-  requested: ReadonlySet<string>,
-): { tables: ReadonlySet<Collection> | null } | undefined {
-  const names = [...requested];
-  const cmaps = names.filter((name) => !UNICODE_TABLE.test(name));
-  const cmapCollections = new Set(cmaps.map(collectionOf));
-  const tables = new Set(names.filter((name) => UNICODE_TABLE.test(name)).map(collectionOf));
-  const orphans = new Set([...tables].filter((table) => !cmapCollections.has(table)));
-  // No CMap at all is an Identity font, whose codes are the collection's CIDs.
-  if (cmaps.length === 0 || orphans.size === 0) return undefined;
-  const recoverable =
-    cmaps.every((name) => UNICODE_CODES.test(name)) && orphans.size === tables.size;
-  return { tables: recoverable ? orphans : null };
+  return { BinaryDataFactory, requested: requested as ReadonlySet<string> };
 }

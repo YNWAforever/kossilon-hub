@@ -61,10 +61,10 @@ export const MAX_EXTRACTED_CHARS = 200_000;
 export const MAX_EXTRACTED_PAGES = 200;
 
 /**
- * `undecodableText`: at least one page shows text in a font pdf.js could not
- * decode, so what is reported here is less than the document says. Not
- * `unreadable`, which makes the scanner refuse the file: the file is fine, and
- * the limit is ours.
+ * `undecodableText`: a page has text we could not decode, or could not trust,
+ * so what is reported here is less than the document says. Failed fonts are
+ * looked for only on pages that gave no text. Not `unreadable`, which makes the
+ * scanner refuse the file: the file is fine, and the limit is ours.
  */
 export type ExtractionResult =
   | {
@@ -126,11 +126,12 @@ export function cleanExtractedText(text: string): string {
 }
 
 type CMapSource = import("./pdf-cmaps").CMapSource;
+type PageGlyphs = import("./pdf-glyphs").PageGlyphs;
 
 async function openPdf(
   body: ArrayBuffer,
   cmaps: CMapSource,
-  overrides: { stopAtErrors?: boolean; maxImageSize?: number } = {},
+  overrides: { stopAtErrors?: boolean; maxImageSize?: number; fontExtraProperties?: boolean } = {},
 ): Promise<PDFDocumentProxy> {
   // Loaded lazily so nothing that merely imports this module pays for pdf.js.
   const { getDocumentProxy } = await import("unpdf");
@@ -147,10 +148,10 @@ async function openPdf(
  * Page by page, stopping once the text limit is passed: the limit bounds the
  * work done, not only what is stored.
  */
-async function readPageTexts(pdf: PDFDocumentProxy): Promise<string[]> {
+async function readPageTexts(pdf: PDFDocumentProxy, lastPage = pdf.numPages): Promise<string[]> {
   const texts: string[] = [];
   let length = 0;
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+  for (let pageNumber = 1; pageNumber <= lastPage; pageNumber++) {
     const text = await pageText(pdf, pageNumber);
     texts.push(text);
     length += text.length + 1;
@@ -160,45 +161,149 @@ async function readPageTexts(pdf: PDFDocumentProxy): Promise<string[]> {
 }
 
 /**
- * Whether any of these pages, which gave no text, shows text in a font pdf.js
- * failed to load. `getTextContent` drops such text silently, so this reads the
- * drawing operators, where the font's failure is visible.
- *
- * A second open because the answer needs other options: `maxImageSize: 0` drops
- * every image undecoded, so a scan costs little here, and dropping one is an
- * error under `stopAtErrors`.
+ * Drawing operators read before giving up on the remaining pages. A page of
+ * dense text has a few thousand; a drawing can have any number, and a page's
+ * list is built whole before it can be counted.
  */
-async function showsUndecodableText(body: ArrayBuffer, pageNumbers: number[]): Promise<boolean> {
-  if (pageNumbers.length === 0) return false;
-  try {
-    const { OPS, AnnotationMode } = await import("unpdf/pdfjs");
-    const { cmapSource } = await import("./pdf-cmaps");
-    const pdf = await openPdf(body, cmapSource(), { stopAtErrors: false, maxImageSize: 0 });
-    try {
-      for (const pageNumber of pageNumbers) {
-        const page = await pdf.getPage(pageNumber);
-        const { fnArray, argsArray } = await page.getOperatorList({
-          annotationMode: AnnotationMode.DISABLE,
-        });
-        let fontFailed = false;
-        for (const [index, operator] of fnArray.entries()) {
-          const [first] = argsArray[index] ?? [];
-          // A font that failed is published as its error message.
-          if (operator === OPS.setFont && page.commonObjs.has(first))
-            fontFailed ||= typeof page.commonObjs.get(first) === "string";
-          // ...and turns every string it is asked to show into no glyphs.
-          if (operator === OPS.showText && fontFailed && first.length === 0) return true;
+const MAX_OPERATORS = 250_000;
+
+/** Glyphs of these pages, in order. Fewer entries than pages means the limit was reached. */
+async function readPageGlyphs(pdf: PDFDocumentProxy, pageNumbers: number[]): Promise<PageGlyphs[]> {
+  const { OPS, AnnotationMode } = await import("unpdf/pdfjs");
+  const { wholeCharacter } = await import("./pdf-glyphs");
+  const pages: PageGlyphs[] = [];
+  let operators = 0;
+  for (const pageNumber of pageNumbers) {
+    if (operators > MAX_OPERATORS) break;
+    const page = await pdf.getPage(pageNumber);
+    const { fnArray, argsArray } = await page.getOperatorList({
+      annotationMode: AnnotationMode.DISABLE,
+    });
+    operators += fnArray.length;
+
+    const glyphs: PageGlyphs = { fonts: new Map(), undecodable: false, halves: new Map() };
+    const saved: { font: string; failed: boolean }[] = [];
+    let current = { font: "", failed: false };
+    for (const [index, operator] of fnArray.entries()) {
+      if (operator === OPS.save || operator === OPS.paintFormXObjectBegin) {
+        saved.push(current);
+      } else if (operator === OPS.restore || operator === OPS.paintFormXObjectEnd) {
+        current = saved.pop() ?? current;
+      } else if (operator === OPS.setFont) {
+        const [id] = argsArray[index] as [string];
+        // A font that failed is published as its error message.
+        const failed = page.commonObjs.has(id) && typeof page.commonObjs.get(id) === "string";
+        // The id is prefixed with the opened document's own, which differs each time.
+        current = { font: id.replace(/^g_d\d+_/, ""), failed };
+      } else if (operator === OPS.showText) {
+        const [shown] = argsArray[index] as [
+          (number | { unicode: string; originalCharCode: number })[],
+        ];
+        // ...and turns every string it is asked to show into no glyphs.
+        if (current.failed && shown.length === 0) glyphs.undecodable = true;
+        let text = "";
+        for (const glyph of shown) {
+          if (typeof glyph === "number") continue;
+          text += glyph.unicode;
+          const whole = wholeCharacter(glyph.originalCharCode);
+          if (whole && glyph.unicode === whole[1])
+            glyphs.halves.set(whole[1], (glyphs.halves.get(whole[1]) ?? new Set()).add(whole));
         }
+        glyphs.fonts.set(current.font, (glyphs.fonts.get(current.font) ?? "") + text);
       }
-      return false;
-    } finally {
-      await pdf.loadingTask.destroy();
+    }
+    pages.push(glyphs);
+    page.cleanup();
+  }
+  return pages;
+}
+
+/**
+ * Opens the document again to read its glyphs from the drawing operators, which
+ * show what `getTextContent` hides. `maxImageSize: 0` drops every image
+ * undecoded, so a scan costs little here, and dropping one is an error under
+ * `stopAtErrors`. `fontExtraProperties` adds each glyph's original code.
+ */
+async function readGlyphs(
+  body: ArrayBuffer,
+  pageNumbers: number[],
+  isEmptied?: (name: string) => boolean,
+): Promise<PageGlyphs[]> {
+  const { cmapSource } = await import("./pdf-cmaps");
+  const pdf = await openPdf(body, cmapSource(isEmptied), {
+    stopAtErrors: false,
+    maxImageSize: 0,
+    fontExtraProperties: true,
+  });
+  try {
+    return await readPageGlyphs(pdf, pageNumbers);
+  } finally {
+    await pdf.loadingTask.destroy();
+  }
+}
+
+/**
+ * Checks what pdf.js read, and repairs or withholds what it got wrong: a page
+ * whose text cannot be trusted comes back empty, since wrong text is worse than
+ * none. `undecodable` says that some page has text missing from the result.
+ */
+async function checkPageTexts(
+  body: ArrayBuffer,
+  read: string[],
+  requested: ReadonlySet<string>,
+): Promise<{ texts: string[]; undecodable: boolean }> {
+  let texts = read;
+  let undecodable = false;
+  const { hasHalves, restoreHalves, settleDisagreement } = await import("./pdf-glyphs");
+
+  try {
+    const settled = await settleDisagreement(requested, read.length, (pageNumbers, isEmptied) =>
+      readGlyphs(body, pageNumbers, isEmptied),
+    );
+    if (settled) {
+      const { cmapSource } = await import("./pdf-cmaps");
+      const reopened = await openPdf(body, cmapSource(settled.isEmptied));
+      try {
+        const emptied = await readPageTexts(reopened, read.length);
+        texts = settled.pages.map((page, index) =>
+          page === "as-read" ? read[index] : page === "emptied" ? (emptied[index] ?? "") : "",
+        );
+      } finally {
+        await reopened.loadingTask.destroy();
+      }
+      undecodable = settled.pages.some(
+        (page, index) => page === "withheld" || (page === "emptied" && !texts[index]),
+      );
     }
   } catch {
-    // The document was already read once. Failing to explain an empty page must
-    // not turn that result into `unreadable`, which would refuse the upload.
-    return false;
+    // Nothing is known about any page, so none of the text can be vouched for.
+    return { texts: read.map(() => ""), undecodable: true };
   }
+
+  const suspects = texts.flatMap((text, index) =>
+    !cleanExtractedText(text) || hasHalves(text) ? [index] : [],
+  );
+  if (suspects.length === 0) return { texts, undecodable };
+  let glyphs: PageGlyphs[] = [];
+  try {
+    glyphs = await readGlyphs(
+      body,
+      suspects.map((index) => index + 1),
+    );
+  } catch {
+    // The document was already read once. Failing to explain a page must not
+    // turn that result into `unreadable`, which would refuse the upload.
+  }
+  texts = [...texts];
+  for (const [position, index] of suspects.entries()) {
+    const page = glyphs[position];
+    if (hasHalves(texts[index])) {
+      const before = texts[index].split("\uFFFD").length;
+      texts[index] = restoreHalves(texts[index], page?.halves);
+      undecodable ||= texts[index].split("\uFFFD").length > before;
+    } else undecodable ||= page?.undecodable ?? false;
+  }
+  return { texts, undecodable };
 }
 
 /** A page's text as unpdf's `extractText` builds it: each item, a newline after `hasEOL`. */
@@ -228,6 +333,11 @@ export async function extractPdfText(input: {
   /** Accepted so the call site reads honestly; deliberately not consulted. */
   contentType: string | null;
   includePages?: boolean;
+  /**
+   * For a caller asking only whether the file can be read, as the scanner does.
+   * The text is then unchecked and must not be shown or stored.
+   */
+  readabilityOnly?: boolean;
 }): Promise<ExtractionResult> {
   // Sniffed, not declared: the declaration is whatever the uploader said.
   const head = new Uint8Array(input.body, 0, Math.min(16, input.body.byteLength));
@@ -243,27 +353,12 @@ export async function extractPdfText(input: {
         return { method: "unreadable", errorClass: "too-many-pages" };
       }
 
-      let texts = await readPageTexts(pdf);
-      const disagreement = cmaps.disagreement();
-      if (disagreement) {
-        // What was read is wrong, not missing. Read it again the way that is
-        // right for these fonts, or withhold it: wrong text is worse than none.
-        if (!disagreement.tables)
-          return { method: "none", pageCount: totalPages, undecodableText: true };
-        const reopened = await openPdf(input.body, cmapSource(disagreement.tables));
-        try {
-          texts = await readPageTexts(reopened);
-        } finally {
-          await reopened.loadingTask.destroy();
-        }
-      }
+      const read = await readPageTexts(pdf);
+      const { texts, undecodable: hasUndecodable } = input.readabilityOnly
+        ? { texts: read, undecodable: false }
+        : await checkPageTexts(input.body, read, cmaps.requested);
+      const undecodable = hasUndecodable ? { undecodableText: true as const } : {};
       const clean = cleanExtractedText(mergePageTexts(texts));
-      const emptyPages = texts.flatMap((text, index) =>
-        cleanExtractedText(text) ? [] : [index + 1],
-      );
-      const undecodable = (await showsUndecodableText(input.body, emptyPages))
-        ? { undecodableText: true as const }
-        : {};
       if (clean.length === 0) return { method: "none", pageCount: totalPages, ...undecodable };
 
       // Pages left unread are truncation too, even when what was read fits.

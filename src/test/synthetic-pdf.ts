@@ -181,41 +181,84 @@ const utf16Hex = (text: string) =>
     text.charCodeAt(index).toString(16).toUpperCase().padStart(4, "0"),
   ).join("");
 
-/** A font that names a CMap instead of carrying one: no glyphs, no ToUnicode map. */
-const namedCMapFont = (cmap: string, ordering: string) => (font: number) => [
-  `<< /Type /Font /Subtype /Type0 /BaseFont /KossilonCJK /Encoding /${cmap} /DescendantFonts [${font + 1} 0 R] >>`,
-  `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /KossilonCJK /CIDSystemInfo << /Registry (Adobe) /Ordering (${ordering}) /Supplement 0 >> /DW 1000 /FontDescriptor ${font + 2} 0 R >>`,
-  "<< /Type /FontDescriptor /FontName /KossilonCJK /Flags 4 /FontBBox [-200 -200 1200 1200] /ItalicAngle 0 /Ascent 1000 /Descent -200 /StemV 80 >>",
-];
+/** A ToUnicode map saying that every code is itself the character. */
+const UNICODE_CODES_MAP =
+  "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /KossilonUnicode def " +
+  "1 begincodespacerange <0000> <FFFF> endcodespacerange " +
+  "1 beginbfrange <4E00> <9FFF> <4E00> endbfrange endcmap end end";
+
+/** A font that names a CMap instead of carrying one: no glyphs and, unless asked, no ToUnicode map. */
+const namedCMapFont =
+  (cmap: string, ordering: string, toUnicode = false) =>
+  (font: number) => [
+    `<< /Type /Font /Subtype /Type0 /BaseFont /KossilonCJK /Encoding /${cmap} /DescendantFonts [${font + 1} 0 R]${toUnicode ? ` /ToUnicode ${font + 3} 0 R` : ""} >>`,
+    `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /KossilonCJK /CIDSystemInfo << /Registry (Adobe) /Ordering (${ordering}) /Supplement 0 >> /DW 1000 /FontDescriptor ${font + 2} 0 R >>`,
+    "<< /Type /FontDescriptor /FontName /KossilonCJK /Flags 4 /FontBBox [-200 -200 1200 1200] /ItalicAngle 0 /Ascent 1000 /Descent -200 /StemV 80 >>",
+    stream(UNICODE_CODES_MAP),
+  ];
+const OBJECTS_PER_FONT = 4;
 
 const hexLine = (hex: string) => `BT /F1 12 Tf 72 720 Td <${hex}> Tj ET`;
 
-type PredefinedCMapFont = {
+export type CjkFont = {
   cmap: string;
   ordering: "CNS1" | "GB1" | "Japan1" | "Korea1";
   text: string;
   /** The raw string in the CMap's own encoding, when that is not UTF-16. */
   codes?: string;
+  /** Carry a ToUnicode map as well, so pdf.js needs no table for this font. */
+  toUnicode?: true;
 };
 
 /**
- * CJK text through predefined CMaps such as `UniCNS-UCS2-H`, one page per font.
+ * CJK text through predefined CMaps such as `UniCNS-UCS2-H`. Each inner list is
+ * one page, with one line per font; a string is a line of Helvetica.
  * This is the shape reportlab's `UnicodeCIDFont` and PyMuPDF's built-in CJK
  * fonts write. `ordering` is stated separately from `cmap` because real files
  * contradict themselves: reportlab's MSung-Light pairs a GB1 CMap with CNS1.
  */
-export function predefinedCMapPdf(...cjkFonts: PredefinedCMapFont[]): ArrayBuffer {
+export function cjkPagesPdf(...pages: (CjkFont | string)[][]): ArrayBuffer {
+  const cjkFonts = pages.flat().filter((entry) => typeof entry !== "string");
+  const nameOf = (entry: CjkFont | string) =>
+    typeof entry === "string" ? "/F0" : `/F${cjkFonts.indexOf(entry) + 1}`;
   return buildPdf(
     document(
-      cjkFonts.map((font, index) =>
-        hexLine(font.codes ?? utf16Hex(font.text)).replace("/F1", `/F${index + 1}`),
+      pages.map((page) =>
+        page
+          .map((entry, index) =>
+            (typeof entry === "string" ? line(entry) : hexLine(entry.codes ?? utf16Hex(entry.text)))
+              .replace("/F1", nameOf(entry))
+              .replace("720 Td", `${720 - index * 20} Td`),
+          )
+          .join("\n"),
       ),
-      (first) =>
-        cjkFonts.flatMap((font, index) =>
-          namedCMapFont(font.cmap, font.ordering)(first + index * 3),
+      (first) => [
+        ...helvetica(),
+        ...cjkFonts.flatMap((font, index) =>
+          namedCMapFont(
+            font.cmap,
+            font.ordering,
+            font.toUnicode,
+          )(first + 1 + index * OBJECTS_PER_FONT),
         ),
+      ],
       (first) =>
-        `/Font << ${cjkFonts.map((_, index) => `/F${index + 1} ${first + index * 3} 0 R`).join(" ")} >>`,
+        `/Font << /F0 ${first} 0 R ${cjkFonts.map((_, index) => `/F${index + 1} ${first + 1 + index * OBJECTS_PER_FONT} 0 R`).join(" ")} >>`,
+    ),
+  );
+}
+
+/** `cjkPagesPdf` with one font on each page. */
+export const predefinedCMapPdf = (...cjkFonts: CjkFont[]): ArrayBuffer =>
+  cjkPagesPdf(...cjkFonts.map((font) => [font]));
+
+/** `pages` pages of vector drawing, `lines` strokes on each, and no text. */
+export function drawingPdf(pages: number, lines: number): ArrayBuffer {
+  return buildPdf(
+    document(
+      Array.from({ length: pages }, () => "0 0 m 9 9 l S\n".repeat(lines)),
+      () => [],
+      () => "",
     ),
   );
 }
