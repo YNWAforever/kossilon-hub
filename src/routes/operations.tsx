@@ -333,7 +333,7 @@ function OperationsRoute() {
               <p className="mt-2 text-sm">
                 執行範圍：
                 {view.executionScope === "safe-maintenance-only"
-                  ? "八項維護；文件掃描每批一件，未配置掃描器時只報告隊列"
+                  ? "十項維護；文件掃描每批一件，文件分析及過期上載清理依批處理，未配置掃描器時只報告隊列"
                   : "歷史範圍待核對"}
                 。真正排程仍須平台證據；人手執行不計。
               </p>

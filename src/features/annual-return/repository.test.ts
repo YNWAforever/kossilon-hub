@@ -2146,7 +2146,7 @@ describe.skipIf(!databaseUrl)("annual return repository", () => {
   );
 
   it(
-    "allows the status server action rules to complete a ready case from a non-adjacent status",
+    "refuses completion from a non-adjacent status even when every evidence blocker is satisfied",
     async () => {
       const fixture = await createMutableAnnualReturnFixture({
         sequence: 12,
@@ -2161,7 +2161,12 @@ describe.skipIf(!databaseUrl)("annual return repository", () => {
       const current = await repository.getCase(fixture.caseId);
 
       expect(current).not.toBeNull();
-      expect(() => assertAnnualReturnStatusActionAllowed(current!, "Completed")).not.toThrow();
+      expect(() => assertAnnualReturnStatusActionAllowed(current!, "Completed")).toThrow(
+        "Cannot move from Documents pending to Completed.",
+      );
+      await expect(
+        repository.updateStatus(fixture.caseId, "Completed", USER_AMY_ID),
+      ).rejects.toThrow("Cannot move from Documents pending to Completed.");
     },
     INTEGRATION_TEST_TIMEOUT_MS,
   );

@@ -1,7 +1,9 @@
 import "dotenv/config";
 import { describe, expect, it } from "vitest";
 
-import { runRuntimeMaintenanceTick } from "./maintenance-trigger-runtime";
+import { createMaintenanceJobRepository } from "@/features/operations/maintenance-job-repository";
+import { createSqlClient } from "@/server/db/client";
+import { runRuntimeMaintenanceTick, SAFE_SCHEDULED_JOBS } from "./maintenance-trigger-runtime";
 import type { MaintenanceJobKind } from "./maintenance-trigger";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -54,6 +56,45 @@ describe.skipIf(!databaseUrl)("scheduled reminder sweep on the live runtime", ()
           allowedJobs: ["dispatchDue" as MaintenanceJobKind],
         }),
       ).rejects.toThrow(/Unapproved scheduled job/);
+    },
+    TIMEOUT,
+  );
+});
+
+describe.skipIf(!databaseUrl)("durable maintenance job-kind contract", () => {
+  it(
+    "admits every approved job kind at the database constraint",
+    async () => {
+      class Rollback extends Error {}
+      const sql = createSqlClient(databaseUrl!, { max: 1 });
+      let verified = false;
+      try {
+        await sql
+          .begin(async (tx) => {
+            const store = createMaintenanceJobRepository({ sql: tx });
+            const now = new Date().toISOString();
+            const leaseExpiresAt = new Date(Date.now() + 60_000).toISOString();
+            for (const job of SAFE_SCHEDULED_JOBS) {
+              const claim = await store.claim({
+                trigger: "manual",
+                scheduledAt: now,
+                job,
+                runId: `job-kind-contract-${job}-${Date.now()}`,
+                now,
+                leaseExpiresAt,
+              });
+              expect(claim?.token).toEqual(expect.any(String));
+            }
+            verified = true;
+            throw new Rollback();
+          })
+          .catch((error) => {
+            if (!(error instanceof Rollback)) throw error;
+          });
+      } finally {
+        await sql.end();
+      }
+      expect(verified).toBe(true);
     },
     TIMEOUT,
   );

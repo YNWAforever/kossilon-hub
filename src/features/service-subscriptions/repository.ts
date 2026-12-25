@@ -7,7 +7,7 @@ import {
 } from "@/server/db/client";
 import { oneYearLater } from "@/lib/date-math";
 import { dueMilestone, type ReminderMilestone } from "@/lib/reminder-cadence";
-import { enqueueNotification } from "@/features/notifications/outbox";
+import { enqueueNotification, notificationRecipientKey } from "@/features/notifications/outbox";
 import {
   currentReminderChannels,
   reminderSkipDescription,
@@ -121,6 +121,27 @@ export function createServiceSubscriptionRepository(
     return rows[0]?.assigned_team_id ?? null;
   }
 
+  async function cancelUnsentSubscriptionReminders(
+    tx: TransactionSqlClient,
+    input: { subscriptionId: string; companyId: string; reason: string },
+  ): Promise<void> {
+    await tx`
+      update notification_outbox
+      set status = 'cancelled', updated_at = now(),
+          last_error_code = 'subscription_changed',
+          last_error_message = ${input.reason}
+      where company_id = ${input.companyId}
+        and idempotency_key like ${`service-subscription-reminder:${input.subscriptionId}:%`}
+        and redacted_at is null
+        and dispatch_started_attempt is null
+        and (
+          (status in ('pending', 'failed') and attempt_count < max_attempts)
+          or status = 'processing'
+        )
+        and last_error_code is distinct from 'subscription_changed'
+    `;
+  }
+
   async function assertActor(tx: TransactionSqlClient, actorId: string): Promise<void> {
     const rows = await tx<{ id: string }[]>`
       select id from users where id = ${actorId} and active limit 1
@@ -190,6 +211,11 @@ export function createServiceSubscriptionRepository(
           // the unique constraint means there is at most one row per pair,
           // ever, so "add" on an existing cancelled row updates it in place
           // rather than trying (and failing) to insert a second one.
+          await cancelUnsentSubscriptionReminders(tx, {
+            subscriptionId: existing[0].id,
+            companyId: input.companyId,
+            reason: "Subscription was reactivated with a new renewal period.",
+          });
           await tx`
             update service_subscriptions
             set status = 'Active', fee = ${input.fee}, renewal_date = ${input.renewalDate},
@@ -243,6 +269,11 @@ export function createServiceSubscriptionRepository(
         set renewal_date = ${nextRenewalDate}, updated_at = now()
         where id = ${input.subscriptionId} and company_id = ${input.companyId}
       `;
+      await cancelUnsentSubscriptionReminders(tx, {
+        subscriptionId: input.subscriptionId,
+        companyId: input.companyId,
+        reason: "Subscription was renewed before the prior reminder was dispatched.",
+      });
 
       return hydrateByIdForCompany(tx, input.subscriptionId, input.companyId);
     });
@@ -270,6 +301,11 @@ export function createServiceSubscriptionRepository(
         set status = 'Cancelled', cancelled_at = now(), updated_at = now()
         where id = ${input.subscriptionId} and company_id = ${input.companyId}
       `;
+      await cancelUnsentSubscriptionReminders(tx, {
+        subscriptionId: input.subscriptionId,
+        companyId: input.companyId,
+        reason: "Subscription was cancelled before its reminder was dispatched.",
+      });
 
       return hydrateByIdForCompany(tx, input.subscriptionId, input.companyId);
     });
@@ -346,7 +382,7 @@ export function createServiceSubscriptionRepository(
         }
         if (!locked.activation_id) return "skipped" as const;
         const { channel, recipient } = target;
-        const key = `service-subscription-reminder:${candidate.id}:${subscription.renewalDate}:${milestone}:${channel}:${recipient}`;
+        const key = `service-subscription-reminder:${candidate.id}:${subscription.renewalDate}:${milestone}:${channel}:${await notificationRecipientKey(recipient)}`;
         const notification = {
           companyId: locked.company_id,
           channel,

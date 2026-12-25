@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isUnknownDeliveryErrorCode } from "@/features/notifications/delivery-outcome";
 
 export type ManualReminderOutboxRow = {
   status: string;
@@ -6,13 +7,15 @@ export type ManualReminderOutboxRow = {
   lastErrorCode: string | null;
   dispatchStartedAttempt: number | null;
   redactedAt: string | null;
+  attemptCount: number;
+  maxAttempts: number;
 };
 
 export type ManualReminderCommandReceipt =
   | { state: "absent" }
   | { state: "redacted" }
   | {
-      state: "queued" | "sent" | "failed" | "unknown";
+      state: "queued" | "retrying" | "sent" | "failed" | "unknown";
       messageId: string | null;
     };
 
@@ -31,14 +34,19 @@ export function classifyManualReminderCommand(
   if (row.payload === null || row.redactedAt !== null) return { state: "redacted" };
 
   const messageId = messageIdFromPayload(row.payload);
-  if (row.lastErrorCode === "dispatch_outcome_unknown" || row.dispatchStartedAttempt !== null) {
+  if (isUnknownDeliveryErrorCode(row.lastErrorCode) || row.dispatchStartedAttempt !== null) {
     return { state: "unknown", messageId };
   }
   if (row.status === "pending" || row.status === "processing") {
     return { state: "queued", messageId };
   }
   if (row.status === "sent") return { state: "sent", messageId };
-  if (row.status === "failed" || row.status === "cancelled") {
+  if (row.status === "failed") {
+    return row.attemptCount < row.maxAttempts
+      ? { state: "retrying", messageId }
+      : { state: "failed", messageId };
+  }
+  if (row.status === "cancelled") {
     return { state: "failed", messageId };
   }
   return { state: "unknown", messageId };
@@ -64,6 +72,8 @@ export function manualReminderReceiptCopy(receipt: ManualReminderCommandReceipt)
       return "此指令沒有登記。可再按發送，沿用同一指令。";
     case "queued":
       return "此提醒已排入，尚未確認送達。請勿再送同一指令。";
+    case "retrying":
+      return "此提醒暫時未能送出，系統會重試。請勿再按發送，以免重複提醒。";
     case "sent":
       return "此提醒已送出。再按發送會建立新的提醒。";
     case "failed":

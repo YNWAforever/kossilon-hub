@@ -194,6 +194,23 @@ describe("useAnnualReturnReminderCommand", () => {
     expect(send.mock.calls[1][0].recipientPhone).toBe("+852 9123 4567");
   });
 
+  it("reuses the same command while a failed delivery is waiting to retry", async () => {
+    const storage = memoryStorage();
+    const send = vi.fn<(input: SendInput) => Promise<unknown>>(async () => ({ ok: true }));
+    mocks.read.mockResolvedValue({ state: "retrying", messageId: "msg-retry" });
+    renderHarness(storage, send);
+    await fill();
+    fireEvent.click(screen.getByRole("button", { name: "發送提醒" }));
+    await screen.findByText(/系統會重試/);
+    expect(screen.getByText(/系統會重試/).textContent).toContain("msg-retry");
+    const first = send.mock.calls[0][0].commandUuid;
+
+    fireEvent.click(screen.getByRole("button", { name: "發送提醒" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+
+    expect(send.mock.calls[1][0].commandUuid).toBe(first);
+  });
+
   it("keeps the latest unresolved command ahead of an older spelling's cached receipt", async () => {
     const storage = memoryStorage();
     const send = vi.fn<(input: SendInput) => Promise<unknown>>(async () => ({ ok: true }));

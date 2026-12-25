@@ -189,7 +189,7 @@ export function useAnnualReturnReminderCommand({
   });
 
   const receipt = commandQuery.data;
-  const closed = Boolean(receipt && receipt.state !== "absent");
+  const closed = Boolean(receipt && receipt.state !== "absent" && receipt.state !== "retrying");
   const readBlocked =
     (commandUuid !== null && failedReadCommand === commandUuid) || commandQuery.isError;
   const pending =

@@ -202,6 +202,29 @@ describe("a dispatch whose outcome is unknown is never re-sent", () => {
       expect.not.objectContaining({ spendAttempts: true }),
     );
   });
+  it("terminates WOZTELL's explicitly unreachable recipient without retrying", async () => {
+    const repo = repository([notification({ attemptCount: 1, maxAttempts: 5 })]);
+    const transport: NotificationTransport = {
+      dispatch: vi.fn(async () => {
+        throw Object.assign(new Error("The phone is not on WhatsApp."), {
+          code: "woztell_err_100",
+          errCode: 100,
+          unreachableRecipient: true,
+        });
+      }),
+    };
+
+    const summary = await createNotificationDispatcher(repo, transport).dispatchDue(
+      "2026-07-12T00:00:00.000Z",
+    );
+
+    expect(repo.markRetry).not.toHaveBeenCalled();
+    expect(repo.markFailed).toHaveBeenCalledWith(
+      notification().id,
+      expect.objectContaining({ errorCode: "woztell_err_100", spendAttempts: true }),
+    );
+    expect(summary.permanentlyFailed).toBe(1);
+  });
 });
 
 describe("notification dispatcher", () => {
@@ -237,6 +260,7 @@ describe("notification dispatcher", () => {
 
     const result = await transport.dispatch({
       id: "notification-email",
+      idempotencyKey: "notification-email",
       channel: "email",
       notificationType: "annual_return_reminder_1_week",
       recipient: "client@example.test",

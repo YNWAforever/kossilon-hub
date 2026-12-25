@@ -50,7 +50,7 @@ describe("createResendNotificationTransport", () => {
     const headers = seenInit?.headers as Record<string, string>;
     expect(headers.authorization).toBe("Bearer re_test_key");
     expect(headers["content-type"]).toBe("application/json");
-    expect(headers["idempotency-key"]).toBe("notification-outbox/test-key");
+    expect(headers["idempotency-key"]).toMatch(/^notification-outbox\/[0-9a-f]{64}$/);
     expect(JSON.parse(String(seenInit?.body))).toEqual({
       from: "Kossilon Hub <auth@example.test>",
       to: ["client@example.test"],
@@ -117,6 +117,27 @@ describe("createResendNotificationTransport", () => {
       message: "Resend rejected the send with HTTP 500.",
       code: "resend_500",
     });
+  });
+
+  it("hashes a long idempotency key into a bounded header without losing retry stability", async () => {
+    const seen: string[] = [];
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      seen.push(headers["idempotency-key"]);
+      return successResponse("resend-msg-long");
+    });
+    const longKey = `notification-outbox/annual-return-reminder:${"a".repeat(36)}:1_month:email:${"u".repeat(60)}@${"a".repeat(56)}.${"b".repeat(55)}.example.test`;
+    expect(longKey.length).toBeGreaterThan(256);
+    const item = notification({ idempotencyKey: longKey });
+
+    await createResendNotificationTransport(config, fetchImpl).dispatch(item);
+    await createResendNotificationTransport(config, fetchImpl).dispatch(item);
+
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(seen[1]);
+    expect(seen[0].length).toBeLessThanOrEqual(256);
+    expect(seen[0]).not.toContain("example.test");
+    expect(seen[0]).not.toContain("a".repeat(36));
   });
 
   it("throws when a successful response is missing a provider message id", async () => {

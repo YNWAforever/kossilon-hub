@@ -181,6 +181,16 @@ describe.skipIf(!databaseUrl)("incorporation intake integration", () => {
         status: "Documents pending",
         actorId: owner.id,
       });
+      await expect(
+        repository.updateCaseStatus({
+          caseId: created.id,
+          status: "Ready to file",
+          actorId: owner.id,
+        }),
+      ).rejects.toThrow(/未核對/);
+      await setupSql`
+        update incorporation_checklist_items set status = 'Verified' where case_id = ${created.id}
+      `;
       await repository.updateCaseStatus({
         caseId: created.id,
         status: "Ready to file",
@@ -202,6 +212,9 @@ describe.skipIf(!databaseUrl)("incorporation intake integration", () => {
         incorporationDate: "2026-08-01",
         actorId: owner.id,
       };
+      await setupSql`
+        update incorporation_checklist_items set status = 'Missing' where case_id = ${created.id}
+      `;
       await expect(repository.completeCase(completion)).rejects.toThrow(
         /尚有 \d+ 項所需文件未核對，未能完成案件。/,
       );
@@ -292,6 +305,9 @@ describe.skipIf(!databaseUrl)("incorporation intake integration", () => {
       });
       caseId = created.id;
 
+      await setupSql`
+        update incorporation_checklist_items set status = 'Verified' where case_id = ${created.id}
+      `;
       await repository.updateCaseStatus({
         caseId: created.id,
         status: "Documents pending",
@@ -307,10 +323,6 @@ describe.skipIf(!databaseUrl)("incorporation intake integration", () => {
         status: "Filed with Registrar",
         actorId: owner.id,
       });
-
-      await setupSql`
-        update incorporation_checklist_items set status = 'Verified' where case_id = ${created.id}
-      `;
 
       // Two independent connections racing to complete the SAME case
       // concurrently — this is what actually exercises the `for update` lock

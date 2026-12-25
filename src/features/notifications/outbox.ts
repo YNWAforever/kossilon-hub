@@ -1,4 +1,5 @@
 import type postgres from "postgres";
+
 import {
   createSqlClient,
   getSqlClient,
@@ -12,11 +13,13 @@ import type {
   NotificationDelivery,
   NotificationOutboxRecord,
 } from "./types";
+import { staleNotificationCutoff } from "./types";
 import {
   currentOperatingProfile,
   isAutomaticReminderNotification,
 } from "@/features/runtime/operating-profile";
 import { CLIENT_SEND_WINDOW_EXEMPT_LIKE } from "./send-window";
+import { sha256Hex } from "@/lib/sha256";
 
 type QueryClient = SqlClient | postgres.TransactionSql;
 
@@ -142,20 +145,48 @@ export function nextRetryAt(attempt: number, now: string): string {
   return new Date(Date.parse(now) + delaySeconds * 1000).toISOString();
 }
 
-export function notificationIdempotencyKey(input: {
+/**
+ * Idempotency keys must distinguish recipients without retaining their email
+ * address or phone number after the outbox row is redacted.
+ */
+export async function notificationRecipientKey(
+  recipient: string | null | undefined,
+): Promise<string> {
+  if (recipient === null || recipient === undefined) return "none";
+  return sha256Hex(recipient);
+}
+
+/**
+ * Replaces a legacy plaintext recipient embedded in an existing key while
+ * preserving the surrounding key shape and any replay lookup contract.
+ */
+export async function redactNotificationIdempotencyKey(
+  key: string,
+  recipient: string | null,
+  rowId: string,
+): Promise<string> {
+  if (!recipient) return key;
+  const segments = key.split(":");
+  if (!segments.includes(recipient)) return key;
+  return sha256Hex(`${recipient}\u0000${rowId}`).then((replacement) =>
+    segments.map((segment) => (segment === recipient ? replacement : segment)).join(":"),
+  );
+}
+
+export async function notificationIdempotencyKey(input: {
   companyId: string;
   workItemId?: string | null;
   channel: string;
   notificationType: string;
   recipient?: string | null;
-}): string {
+}): Promise<string> {
   return [
     "notification",
     input.companyId,
     input.workItemId ?? "none",
     input.channel,
     input.notificationType,
-    input.recipient ?? "none",
+    await notificationRecipientKey(input.recipient),
   ].join(":");
 }
 
@@ -201,13 +232,13 @@ export async function enqueueNotification(
   }
   const idempotencyKey =
     input.idempotencyKey ??
-    notificationIdempotencyKey({
+    (await notificationIdempotencyKey({
       companyId: input.companyId,
       workItemId: input.workItemId,
       channel: input.channel,
       notificationType: input.notificationType,
       recipient: input.recipient,
-    });
+    }));
   const rows = await client<NotificationRow[]>`
     insert into notification_outbox (
       work_item_id, company_id, channel, notification_type, idempotency_key,
@@ -373,6 +404,7 @@ export function createNotificationOutboxRepository(
         const rows = await tx<NotificationRow[]>`
           select * from notification_outbox
           where attempt_count < max_attempts
+            and created_at >= ${staleNotificationCutoff(now)}
             -- Origin is a predicate of the CLAIM, not only of the cancel pass that
             -- runs just before it. Those are two statements and the five-minute
             -- cron holds no lease, so a reminder enqueued for a fixture-origin
@@ -476,13 +508,15 @@ export function createNotificationOutboxRepository(
         -- 'failed', so this settles the row permanently.
         set status = 'cancelled', updated_at = now(),
           last_error_code = 'stale-superseded'
-        where status in ('pending', 'failed')
+        where (
+          (status in ('pending', 'failed') and next_attempt_at <= ${now})
+          or (status = 'processing' and dispatch_started_attempt is null)
+        )
           -- Same reason as the fixture-origin sweep above: a redacted row must
           -- keep last_error_code null or the retention constraint throws, and
           -- this runs at the head of the dispatch path where one throw would
           -- fail the pass forever.
           and redacted_at is null
-          and next_attempt_at <= ${now}
           and created_at < ${olderThan}
         returning id
       `;
@@ -500,16 +534,20 @@ export function createNotificationOutboxRepository(
      * whether it applied, exactly like the terminal writes below.
      */
     async markDispatchStarted(id, input) {
-      const rows = await sql<{ id: string }[]>`
-        update notification_outbox
-        set dispatch_started_attempt = ${input.attemptCount}, updated_at = now()
-        where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}
-          and company_id in (select id from companies where data_origin = 'client')
-          and ${dispatchAllowed(sql)} and ${reminderAllowed(sql, true)}
-          and not exists(select 1 from annual_return_cases h where h.company_id=notification_outbox.company_id and h.import_origin='historical' and (h.id::text=notification_outbox.payload->>'caseId' or exists(select 1 from work_items hw where hw.id=notification_outbox.work_item_id and hw.annual_return_case_id=h.id)))
-        returning id
-      `;
-      return rows.length === 1;
+      return withTransaction(sql, async (tx) => {
+        const suppressions = await suppressionStores(tx);
+        const rows = await tx<{ id: string }[]>`
+          update notification_outbox
+          set dispatch_started_attempt = ${input.attemptCount}, updated_at = now()
+          where id = ${id} and status = 'processing' and attempt_count = ${input.attemptCount}
+            and company_id in (select id from companies where data_origin = 'client')
+            and ${dispatchAllowed(tx)} and ${reminderAllowed(tx, true)}
+            and ${recipientNotSuppressed(tx, suppressions)}
+            and not exists(select 1 from annual_return_cases h where h.company_id=notification_outbox.company_id and h.import_origin='historical' and (h.id::text=notification_outbox.payload->>'caseId' or exists(select 1 from work_items hw where hw.id=notification_outbox.work_item_id and hw.annual_return_case_id=h.id)))
+          returning id
+        `;
+        return rows.length === 1;
+      });
     },
     /**
      * Terminal send. In the same statement as `status = 'sent'`, and only for a
@@ -648,12 +686,13 @@ export function createNotificationOutboxRepository(
         set status = 'cancelled', updated_at = now(),
           last_error_code = 'recipient_suppressed',
           last_error_message = 'The address bounced, complained or is suppressed by the email provider.'
-        where status in ('pending', 'failed')
+        where (
+          (status in ('pending', 'failed') and attempt_count < max_attempts and next_attempt_at <= ${now})
+          or (status = 'processing' and dispatch_started_attempt is null)
+        )
           -- Same reason as the fixture-origin sweep: a redacted row must keep
           -- last_error_code null or the retention constraint throws.
           and redacted_at is null
-          and attempt_count < max_attempts
-          and next_attempt_at <= ${now}
           and not ${recipientNotSuppressed(sql, suppressions)}
         returning id
       `;
@@ -785,17 +824,9 @@ export function createNotificationOutboxRepository(
         throw new Error("Outbox redaction limit must be between 1 and 5000.");
       }
 
-      const rows = await sql<{ id: string }[]>`
-        update notification_outbox
-        set redacted_at = now(),
-            recipient = null,
-            payload = null,
-            provider_message_id = null,
-            last_error_code = null,
-            last_error_message = null,
-            updated_at = now()
-        where id in (
-          select id from notification_outbox
+      return withTransaction(sql, async (tx) => {
+        const rows = await tx<{ id: string; idempotency_key: string; recipient: string | null }[]>`
+          select id, idempotency_key, recipient from notification_outbox
           where redacted_at is null
             and retention_until <= ${now}
             and (
@@ -805,11 +836,23 @@ export function createNotificationOutboxRepository(
           order by retention_until asc
           limit ${limit}
           for update skip locked
-        )
-        returning id
-      `;
-
-      return { redacted: rows.length };
+        `;
+        for (const row of rows) {
+          await tx`
+            update notification_outbox
+            set redacted_at = now(),
+                recipient = null,
+                payload = null,
+                provider_message_id = null,
+                last_error_code = null,
+                last_error_message = null,
+                idempotency_key = ${await redactNotificationIdempotencyKey(row.idempotency_key, row.recipient, row.id)},
+                updated_at = now()
+            where id = ${row.id}
+          `;
+        }
+        return { redacted: rows.length };
+      });
     },
     async close() {
       if (ownsClient && "end" in sql) await sql.end();

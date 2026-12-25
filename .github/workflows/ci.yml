@@ -185,6 +185,11 @@ jobs:
           grep -q 'hooks.hook("cloudflare:scheduled"' .output/server/index.mjs \
             || { echo "cloudflare:scheduled hook missing from the built Worker"; exit 1; }
 
+      - name: Build production Vercel target
+        env:
+          NITRO_PRESET: vercel
+        run: npm run build
+
   historical-reminder-layout:
     name: PostgreSQL 18 historical reminder layout
     runs-on: ubuntu-latest

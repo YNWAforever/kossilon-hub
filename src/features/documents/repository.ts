@@ -235,6 +235,25 @@ export function validateDocumentUploadRequest(input: DocumentUploadRequest): voi
   }
 }
 
+function assertUploadCaseWritable(
+  row:
+    | {
+        company_id: string;
+        current_status: string;
+        locked_at: unknown;
+        completed_at: unknown;
+      }
+    | undefined,
+  companyId: string,
+): void {
+  if (!row || row.company_id !== companyId) {
+    throw new Error("Case does not belong to the company.");
+  }
+  if (row.locked_at !== null || row.completed_at !== null || row.current_status === "Completed") {
+    throw new Error("Completed annual return cases are locked.");
+  }
+}
+
 export function assertDocumentCompanyAccess(
   actor: AuthenticatedActor,
   companyId: string,
@@ -525,6 +544,13 @@ export type DocumentRepository = {
   deleteUploadChunks(intentId: string): Promise<void>;
   /** Also deletes staged chunks of every intent that is no longer open. */
   expireUploads(now: string): Promise<DocumentUploadIntent[]>;
+  listPendingUploadObjectDeletions(limit?: number): Promise<
+    {
+      id: string;
+      objectKey: string;
+    }[]
+  >;
+  markUploadObjectDeleted(intentId: string, now: string): Promise<void>;
   listStalledQuarantine(now: string, limit?: number): Promise<DocumentUploadIntent[]>;
   close(): Promise<void>;
 };
@@ -657,10 +683,17 @@ export function createDocumentRepository(
       return withTransaction(sql, async (tx) => {
         // Shared lock order with ordinary replacement and case evidence writes.
         if (input.caseId) {
-          const cases = await tx<{ company_id: string }[]>`
-            select company_id from annual_return_cases where id = ${input.caseId} for update`;
-          if (!cases[0] || cases[0].company_id !== input.companyId)
-            throw new Error("Case does not belong to the company.");
+          const cases = await tx<
+            {
+              company_id: string;
+              current_status: string;
+              locked_at: unknown;
+              completed_at: unknown;
+            }[]
+          >`
+          select company_id, current_status, locked_at, completed_at
+          from annual_return_cases where id = ${input.caseId} for update`;
+          assertUploadCaseWritable(cases[0], input.companyId);
         }
         if (input.recovery) {
           if (
@@ -839,12 +872,29 @@ export function createDocumentRepository(
         const [candidate] = await tx<
           IntentRow[]
         >`select * from document_upload_intents where id=${input.intentId}`;
+        let lockedCase:
+          | {
+              company_id: string;
+              current_status: string;
+              locked_at: unknown;
+              completed_at: unknown;
+            }
+          | undefined;
         if (candidate?.case_id) {
           const [caseRow] = await tx<
-            { company_id: string }[]
-          >`select company_id from annual_return_cases where id=${candidate.case_id} for update`;
-          if (!caseRow || caseRow.company_id !== candidate.company_id)
+            {
+              company_id: string;
+              current_status: string;
+              locked_at: unknown;
+              completed_at: unknown;
+            }[]
+          >`
+            select company_id, current_status, locked_at, completed_at
+            from annual_return_cases where id=${candidate.case_id} for update`;
+          if (!caseRow || caseRow.company_id !== candidate.company_id) {
             throw new Error("Case does not belong to the company.");
+          }
+          lockedCase = caseRow;
         }
         const intents = await tx<
           IntentRow[]
@@ -862,6 +912,7 @@ export function createDocumentRepository(
           assertCommittedUploadMatchesDocument(intent, document);
           return { ...document, availability: availabilityOf(row) };
         }
+        if (candidate?.case_id) assertUploadCaseWritable(lockedCase, candidate.company_id);
         if (intent.status !== "created") throw new Error("Upload intent cannot be finalized.");
         if (Date.parse(intent.expiresAt) <= Date.now()) throw new Error("Upload intent expired.");
         const [recovery] = await tx<
@@ -1305,6 +1356,30 @@ export function createDocumentRepository(
         where c.intent_id = i.id
           and (i.status <> 'created' or i.document_id is not null or i.expires_at <= ${now})`;
       return rows.map(mapIntent);
+    },
+
+    async listPendingUploadObjectDeletions(limit = 500) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 5000) {
+        throw new Error("Upload cleanup limit must be between 1 and 5000.");
+      }
+      const rows = await sql<{ id: string; object_key: string }[]>`
+        select id, object_key from document_upload_intents
+        where status = 'expired'
+          and document_id is null
+          and object_deleted_at is null
+        order by expires_at asc, id asc
+        limit ${limit}`;
+      return rows.map((row) => ({ id: row.id, objectKey: row.object_key }));
+    },
+
+    async markUploadObjectDeleted(intentId, now) {
+      await sql`
+        update document_upload_intents
+        set object_deleted_at = coalesce(object_deleted_at, ${now}), updated_at = now()
+        where id = ${intentId}
+          and status = 'expired'
+          and document_id is null
+          and object_deleted_at is null`;
     },
 
     async stageUploadChunk(input) {

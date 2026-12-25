@@ -180,4 +180,43 @@ describe("durable scheduler boundary", () => {
     expect(result.counts.unknown).toBe(1);
     expect(runJob).toHaveBeenCalledOnce();
   });
+  it("keeps unresolved delivery and policy counts in the durable dispatch summary", async () => {
+    const repository = store();
+    const result = await createMaintenanceTrigger({
+      store: repository,
+      runJob: async () => ({
+        channelConfigured: 1,
+        claimed: 3,
+        sent: 1,
+        retried: 0,
+        permanentlyFailed: 0,
+        sentButUnrecorded: 1,
+        staleSuperseded: 1,
+        suppressedRecipient: 2,
+        suppressedFixtureOrigin: 0,
+        deferredForSendWindow: 1,
+        cancelledNoLongerApplicable: 2,
+        privateField: 4,
+      }),
+    }).runMaintenanceTick({
+      trigger: "scheduled",
+      scheduledAt: slot,
+      runId: "delivery-summary",
+      allowedJobs: ["dispatchNotifications"],
+    });
+
+    expect(result.jobs[0].result).toEqual({
+      channelConfigured: 1,
+      claimed: 3,
+      sent: 1,
+      retried: 0,
+      permanentlyFailed: 0,
+      sentButUnrecorded: 1,
+      staleSuperseded: 1,
+      suppressedRecipient: 2,
+      suppressedFixtureOrigin: 0,
+      deferredForSendWindow: 1,
+      cancelledNoLongerApplicable: 2,
+    });
+  });
 });

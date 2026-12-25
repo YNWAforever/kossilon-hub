@@ -399,10 +399,22 @@ export function createIncorporationRepository(
   ): Promise<IncorporationCase> {
     return withTransaction(sql, async (tx) => {
       await assertActor(tx, input.actorId);
+      await tx`select id from incorporation_cases where id = ${input.caseId} for update`;
 
       const current = await hydrateOrThrow(tx, input.caseId);
       if (!isAllowedIntakeStatusTransition(current.status, input.status)) {
         throw new Error(`Cannot move a case from ${current.status} to ${input.status}.`);
+      }
+      if (input.status === "Ready to file" || input.status === "Filed with Registrar") {
+        const [pending] = await tx<{ count: number }[]>`
+          select count(*)::int as count from incorporation_checklist_items
+          where case_id = ${input.caseId} and required and status <> 'Verified'
+        `;
+        if (pending.count > 0) {
+          throw new Error(
+            `尚有 ${pending.count} 項所需文件未核對，不能推進案件至「${input.status === "Ready to file" ? "可遞交" : "已遞交公司註冊處"}」。`,
+          );
+        }
       }
 
       await tx`

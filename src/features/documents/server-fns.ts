@@ -28,6 +28,7 @@ import {
   documentSafetyOf,
 } from "./safety";
 import { createDeterministicDocumentScanner } from "./scanner";
+import { cleanupExpiredUploadObjects } from "./expiry-cleanup";
 import { DOCUMENT_CATEGORIES, type DocumentStorage, type IdentifiedDocumentScanner } from "./types";
 import {
   createDocumentStorage,
@@ -1010,9 +1011,12 @@ export async function cleanupExpiredUploadsForActor(
 ) {
   const staff = assertStaffAccess(actor);
   if (staff.role !== "Admin") throw new Error("Forbidden: Admin access is required.");
-  const expired = await dependencies.repository.expireUploads(new Date().toISOString());
-  await Promise.all(expired.map((candidate) => dependencies.storage.delete(candidate.objectKey)));
-  return { expired: expired.length };
+  const result = await cleanupExpiredUploadObjects(
+    dependencies.repository,
+    () => dependencies.storage,
+    new Date().toISOString(),
+  );
+  return { expired: result.expired };
 }
 export const cleanupExpiredUploadsSchema = z.object({}).strict().optional();
 export const cleanupExpiredUploads = createServerFn({ method: "POST" })

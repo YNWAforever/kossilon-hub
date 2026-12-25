@@ -10,7 +10,9 @@ export type MaintenanceJobKind =
   // anything: every scheduled job was a janitor of a queue nothing filled.
   | "runReminderSweeps"
   | "dispatchNotifications"
-  | "runDocumentPipeline";
+  | "runDocumentPipeline"
+  | "runDocumentAnalysis"
+  | "cleanupExpiredUploads";
 export type TriggerKind = "scheduled" | "manual";
 export type JobOutcome = "succeeded" | "failed";
 export type JobState = JobOutcome | "skipped" | "unknown";
@@ -153,7 +155,12 @@ export function createMaintenanceTrigger(input: {
               "sent",
               "retried",
               "permanentlyFailed",
+              "sentButUnrecorded",
               "staleSuperseded",
+              "suppressedRecipient",
+              "suppressedFixtureOrigin",
+              "deferredForSendWindow",
+              "cancelledNoLongerApplicable",
               "policyBlocked",
             ],
             runDocumentPipeline: [
@@ -174,6 +181,17 @@ export function createMaintenanceTrigger(input: {
               "oldestScanAgeSeconds",
               "policyBlocked",
             ],
+            runDocumentAnalysis: [
+              "storageConfigured",
+              "claimed",
+              "analysed",
+              "awaitingScan",
+              "retried",
+              "failed",
+              "superseded",
+              "providerSkipped",
+            ],
+            cleanupExpiredUploads: ["expired", "deleted", "failed"],
           };
           if (result && typeof result === "object")
             safeResult = Object.fromEntries(

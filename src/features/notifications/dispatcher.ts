@@ -406,6 +406,17 @@ export function createNotificationDispatcher(
             continue;
           }
 
+          if (
+            error instanceof Error &&
+            "unreachableRecipient" in error &&
+            error.unreachableRecipient === true
+          ) {
+            if (await repository.markFailed(notification.id, { ...input, spendAttempts: true }))
+              summary.permanentlyFailed += 1;
+            else summary.superseded += 1;
+            continue;
+          }
+
           if (notification.attemptCount >= notification.maxAttempts) {
             if (await repository.markFailed(notification.id, input)) summary.permanentlyFailed += 1;
             else summary.superseded += 1;

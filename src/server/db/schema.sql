@@ -1946,15 +1946,16 @@ create index if not exists notification_outbox_dispatch_marker_idx
 create table if not exists maintenance_job_runs (
   id uuid primary key default gen_random_uuid(),
   scheduled_for timestamptz not null,
-  -- Union of both lineages plus the proactive jobs. A fresh database never had
-  -- the three historical kinds and production always did; 0085 converges them on
-  -- this list rather than narrowing production, which would fail on any row that
-  -- already recorded one of them.
+  -- Union of both lineages plus the proactive and document maintenance jobs.
+  -- A fresh database never had the three historical kinds and production always
+  -- did; 0085 and 0105 widen this list rather than narrowing production, which
+  -- would fail on any row that already recorded one of them.
   job_kind text not null check (job_kind in (
     'evaluateEscalations','settleNotificationAttempts','redactNotifications',
     'escalateStalledQuarantine','runBulkOperations','drainInboundMediaDownloads',
     'runNarImportStageJobs','runBulkAssignments',
-    'runReminderSweeps','dispatchNotifications','runDocumentPipeline'
+    'runReminderSweeps','dispatchNotifications','runDocumentPipeline',
+    'cleanupExpiredUploads','runDocumentAnalysis'
   )),
   trigger_source text not null check (trigger_source in ('scheduled','manual')),
   run_id text not null,
@@ -3272,3 +3273,14 @@ drop index commercial_checkout_active_uidx;
 create unique index commercial_checkout_active_uidx
   on commercial_checkout_sessions (workspace_id, invoice_id)
   where status in ('creating','open');
+
+-- from 0104_upload_object_cleanup.sql
+-- Expiry marks an upload intent dead, but deleting its stored object is a
+-- separate external side effect. Track that second fact on the row so a failed
+-- or interrupted storage deletion remains retryable without repeating forever
+-- after it succeeds.
+alter table document_upload_intents add column if not exists object_deleted_at timestamptz;
+
+create index if not exists document_upload_intents_object_cleanup_idx
+  on document_upload_intents (expires_at, id)
+  where status = 'expired' and document_id is null and object_deleted_at is null;

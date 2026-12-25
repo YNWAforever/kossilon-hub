@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   store: undefined as unknown as MaintenanceJobStore,
   drafts: [] as MaintenanceRunDraft[],
   effects: [] as string[],
+  extendedEffects: [] as string[],
   loseSummary: false,
   ledger: undefined as unknown as SchemaLedger,
   facts: [] as {
@@ -92,6 +93,44 @@ vi.mock("@/features/documents/repository", () => ({
     async close() {},
   }),
 }));
+vi.mock("@/features/documents/server-fns", () => ({
+  createDocumentStorageForProviderMode: () => ({ delete: async () => undefined }),
+}));
+vi.mock("@/features/documents/expiry-cleanup", () => ({
+  cleanupExpiredUploadObjects: async () => {
+    fixture.extendedEffects.push("cleanupExpiredUploads");
+    return { expired: 2, deleted: 2, failed: 0 };
+  },
+}));
+vi.mock("@/features/documents/analysis-jobs", () => ({
+  createDocumentAnalysisJobRepository: () => ({ close: async () => undefined }),
+}));
+vi.mock("@/features/documents/analysis-repository", () => ({
+  createDocumentAnalysisRepository: () => ({
+    publishAnalysis: async () => true,
+    close: async () => undefined,
+  }),
+}));
+vi.mock("@/features/documents/ai-provider", () => ({
+  createDocumentAiAnalyzerForProviderMode: () => null,
+}));
+vi.mock("@/features/documents/text-extraction", () => ({
+  extractPdfText: async () => ({}),
+}));
+vi.mock("@/features/documents/analysis-worker", () => ({
+  drainDocumentAnalysisJobs: async () => {
+    fixture.extendedEffects.push("runDocumentAnalysis");
+    return {
+      claimed: 1,
+      analysed: 1,
+      awaitingScan: 0,
+      retried: 0,
+      failed: 0,
+      superseded: 0,
+      providerSkipped: 0,
+    };
+  },
+}));
 vi.mock("@/features/bulk-operations/repository", () => ({
   createBulkOperationsRepository: () => ({}),
 }));
@@ -101,8 +140,11 @@ vi.mock("@/features/bulk-operations/worker", () => ({
     return { jobs: 0, processed: 0 };
   },
 }));
+vi.mock("./provider-mode", () => ({
+  currentProviderMode: () => "local" as const,
+}));
 
-import { runRuntimeMaintenanceTick } from "./maintenance-trigger-runtime";
+import { runRuntimeMaintenanceTick, SAFE_SCHEDULED_JOBS } from "./maintenance-trigger-runtime";
 import { createMaintenanceHttpHandler } from "./maintenance-http";
 const slot = "2026-10-23T00:00:00.000Z";
 const safeJobs: MaintenanceJobKind[] = [
@@ -124,6 +166,7 @@ function input(runId: string): MaintenanceTickInput {
 beforeEach(() => {
   fixture.drafts = [];
   fixture.effects = [];
+  fixture.extendedEffects = [];
   fixture.loseSummary = false;
   fixture.ledger = { present: true, applied: [...EXPECTED_MIGRATIONS] };
   fixture.facts = [
@@ -325,6 +368,30 @@ describe("safe runtime invocation evidence (in-memory repositories only)", () =>
     ).rejects.toThrow("Unapproved scheduled job");
     expect(fixture.effects).toEqual([]);
     expect(fixture.drafts).toEqual([]);
+  });
+
+  it("runs durable upload cleanup and document analysis from the safe runtime", async () => {
+    expect(SAFE_SCHEDULED_JOBS).toEqual(
+      expect.arrayContaining(["cleanupExpiredUploads", "runDocumentAnalysis"]),
+    );
+    const result = await runRuntimeMaintenanceTick({
+      ...input("document-maintenance"),
+      allowedJobs: ["cleanupExpiredUploads", "runDocumentAnalysis"],
+    });
+    expect(fixture.extendedEffects).toEqual(["cleanupExpiredUploads", "runDocumentAnalysis"]);
+    expect(result.outcome).toBe("succeeded");
+    expect(result.jobs).toEqual([
+      expect.objectContaining({
+        job: "cleanupExpiredUploads",
+        state: "succeeded",
+        result: { expired: 2, deleted: 2, failed: 0 },
+      }),
+      expect.objectContaining({
+        job: "runDocumentAnalysis",
+        state: "succeeded",
+        result: expect.objectContaining({ claimed: 1, analysed: 1, storageConfigured: 1 }),
+      }),
+    ]);
   });
 
   it.each(["paused", "cloudflare", "invalid-owner"])(

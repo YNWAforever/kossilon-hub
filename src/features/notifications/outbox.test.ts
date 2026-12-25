@@ -9,7 +9,7 @@ describe("notification outbox contracts", () => {
     expect(source).toContain("channel = any(");
   });
 
-  it("builds stable identity keys", () => {
+  it("builds stable identity keys", async () => {
     const input = {
       companyId: "company-1",
       workItemId: "work-1",
@@ -17,10 +17,19 @@ describe("notification outbox contracts", () => {
       notificationType: "sla_warning",
       recipient: "+85290000000",
     };
-    expect(notificationIdempotencyKey(input)).toBe(notificationIdempotencyKey({ ...input }));
-    expect(notificationIdempotencyKey(input)).not.toBe(
-      notificationIdempotencyKey({ ...input, notificationType: "sla_breach" }),
+    expect(await notificationIdempotencyKey(input)).toBe(
+      await notificationIdempotencyKey({ ...input }),
     );
+    expect(await notificationIdempotencyKey(input)).not.toBe(
+      await notificationIdempotencyKey({ ...input, notificationType: "sla_breach" }),
+    );
+  });
+
+  it("keeps recipient hashing usable in shared client/server module graphs", () => {
+    const outbox = readFileSync(new URL("./outbox.ts", import.meta.url), "utf8");
+    const resend = readFileSync(new URL("./resend-transport.ts", import.meta.url), "utf8");
+    expect(outbox).not.toContain("node:crypto");
+    expect(resend).not.toContain("node:crypto");
   });
 
   it("uses bounded exponential retry delays", () => {
@@ -465,33 +474,35 @@ describe("notificationIdempotencyKey", () => {
    * production two years later. Both recurring sweeps now pass an explicit,
    * period-scoped key instead.
    */
-  it("carries no period at all, so a recurring sweep must supply its own key", () => {
+  it("carries no period at all, so a recurring sweep must supply its own key", async () => {
     // This used to call the function twice with byte-identical arguments and
     // assert the two matched, which is key(X) === key(X) -- true of any
     // function, and blind to the defect it was named for. The signature has no
     // period argument to vary, so the only honest way to pin "this key cannot
     // separate years" is to pin the whole string it produces.
-    expect(
-      notificationIdempotencyKey({
-        companyId: "company-1",
-        channel: "whatsapp",
-        notificationType: "annual_return_reminder_1_month",
-        recipient: "+85291234567",
-      }),
-    ).toBe("notification:company-1:none:whatsapp:annual_return_reminder_1_month:+85291234567");
+    const key = await notificationIdempotencyKey({
+      companyId: "company-1",
+      channel: "whatsapp",
+      notificationType: "annual_return_reminder_1_month",
+      recipient: "+85291234567",
+    });
+    expect(key).toMatch(
+      /^notification:company-1:none:whatsapp:annual_return_reminder_1_month:[0-9a-f]{64}$/,
+    );
+    expect(key).not.toContain("+85291234567");
 
     // Every segment is stable across years. A caller that wants year 2 to be a
     // different row has to put the period in one of them itself -- which is
     // what both recurring sweeps now do, via notificationType.
     expect(
-      notificationIdempotencyKey({
+      await notificationIdempotencyKey({
         companyId: "company-1",
         channel: "whatsapp",
         notificationType: "annual_return_reminder_1_month:2027",
         recipient: "+85291234567",
       }),
     ).not.toBe(
-      notificationIdempotencyKey({
+      await notificationIdempotencyKey({
         companyId: "company-1",
         channel: "whatsapp",
         notificationType: "annual_return_reminder_1_month:2026",
@@ -500,7 +511,7 @@ describe("notificationIdempotencyKey", () => {
     );
   });
 
-  it("separates different milestones, recipients and channels", () => {
+  it("separates different milestones, recipients and channels", async () => {
     const base = {
       companyId: "company-1",
       channel: "whatsapp" as const,
@@ -508,10 +519,13 @@ describe("notificationIdempotencyKey", () => {
       recipient: "+85291234567",
     };
     const keys = new Set([
-      notificationIdempotencyKey(base),
-      notificationIdempotencyKey({ ...base, notificationType: "annual_return_reminder_3_days" }),
-      notificationIdempotencyKey({ ...base, recipient: "+85299999999" }),
-      notificationIdempotencyKey({ ...base, channel: "email" }),
+      await notificationIdempotencyKey(base),
+      await notificationIdempotencyKey({
+        ...base,
+        notificationType: "annual_return_reminder_3_days",
+      }),
+      await notificationIdempotencyKey({ ...base, recipient: "+85299999999" }),
+      await notificationIdempotencyKey({ ...base, channel: "email" }),
     ]);
     expect(keys.size).toBe(4);
   });

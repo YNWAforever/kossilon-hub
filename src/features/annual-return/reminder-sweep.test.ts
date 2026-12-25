@@ -136,7 +136,7 @@ describe("an unknown dispatch outcome is recorded as unknown", () => {
     const select = reconcile.slice(0, reconcile.indexOf("for (const row of rows)"));
 
     expect(select).toContain("last_error_code");
-    expect(select).toContain("dispatch_outcome_unknown");
+    expect(select).toContain("UNKNOWN_DELIVERY_ERROR_CODES");
   });
 
   it("still says something about them, and does not decrement the counter", () => {

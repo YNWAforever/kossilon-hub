@@ -4,6 +4,7 @@ import {
   annualReturnReminderCommandStorageKey,
   annualReturnReminderLatestStorageKey,
   classifyManualReminderCommand,
+  manualReminderReceiptCopy,
   persistAnnualReturnReminderCommand,
   persistLatestAnnualReturnReminderCommand,
   readLatestAnnualReturnReminderCommand,
@@ -22,6 +23,8 @@ function row(overrides: Partial<ManualReminderOutboxRow> = {}): ManualReminderOu
     lastErrorCode: null,
     dispatchStartedAttempt: null,
     redactedAt: null,
+    attemptCount: 5,
+    maxAttempts: 5,
     ...overrides,
   };
 }
@@ -60,10 +63,39 @@ describe("classifyManualReminderCommand", () => {
         row({ status: "failed", lastErrorCode: "dispatch_outcome_unknown" }),
       ),
     ).toEqual({ state: "unknown", messageId: "msg-1" });
+    expect(
+      classifyManualReminderCommand(
+        row({
+          status: "failed",
+          attemptCount: 5,
+          lastErrorCode: "woztell_accepted_without_message_id",
+        }),
+      ),
+    ).toEqual({ state: "unknown", messageId: "msg-1" });
     expect(classifyManualReminderCommand(row({ status: "something-else" }))).toEqual({
       state: "unknown",
       messageId: "msg-1",
     });
+  });
+
+  it("keeps a retry-scheduled failure open instead of inviting a replacement send", () => {
+    const retrying = classifyManualReminderCommand(
+      row({ status: "failed", attemptCount: 1, maxAttempts: 5, lastErrorCode: "resend_503" }),
+    );
+    expect(retrying).toEqual({ state: "retrying", messageId: "msg-1" });
+    expect(manualReminderReceiptCopy(retrying)).toContain("請勿再按發送");
+
+    expect(
+      classifyManualReminderCommand(
+        row({ status: "failed", attemptCount: 5, maxAttempts: 5, lastErrorCode: "resend_422" }),
+      ),
+    ).toEqual({ state: "failed", messageId: "msg-1" });
+    expect(
+      classifyManualReminderCommand(row({ status: "failed", attemptCount: 5, maxAttempts: 5 })),
+    ).toEqual({ state: "failed", messageId: "msg-1" });
+    expect(
+      classifyManualReminderCommand(row({ status: "cancelled", attemptCount: 1, maxAttempts: 5 })),
+    ).toEqual({ state: "failed", messageId: "msg-1" });
   });
 
   it("treats a null payload as redacted and omits the message id", () => {
