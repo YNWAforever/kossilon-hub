@@ -31,7 +31,8 @@ import {
 import { ReadinessConflictError, readinessForCase } from "./readiness";
 import { verifiedPaymentCredit } from "./payment-evidence-state";
 import { ensureWorkItemForEvent } from "@/features/work-items/repository";
-import { enqueueNotification } from "@/features/notifications/outbox";
+import { enqueueNotification, notificationRecipientKey } from "@/features/notifications/outbox";
+import { UNKNOWN_DELIVERY_ERROR_CODES } from "@/features/notifications/delivery-outcome";
 import {
   currentReminderChannels,
   reminderSkipDescription,
@@ -229,6 +230,11 @@ export type CaseFilters = {
   cursor?: string;
   limit?: number;
 };
+
+export type AnnualReturnCaseAccess = Pick<
+  AnnualReturnCase,
+  "companyTeamId" | "ownerId" | "reviewerId" | "remindersSent"
+>;
 
 /**
  * A page of cases plus where to resume.
@@ -498,6 +504,7 @@ export type AnnualReturnRepository = {
   ): Promise<AnnualReturnCase[]>;
   boardTotals(filters: CaseFilters, currentUserId?: string): Promise<BoardTotals>;
   getCase(id: string): Promise<AnnualReturnCase | null>;
+  getCaseAccess(id: string): Promise<AnnualReturnCaseAccess | null>;
   listCompaniesEligibleForCase(filters?: {
     includeFixtures?: boolean;
     q?: string;
@@ -1283,6 +1290,34 @@ export function createAnnualReturnRepository(
     return case_ ?? null;
   }
 
+  async function getCaseAccess(id: string): Promise<AnnualReturnCaseAccess | null> {
+    const [row] = await sql<
+      {
+        company_team_id: string;
+        owner_id: string;
+        reviewer_id: string | null;
+        reminders_sent: number;
+      }[]
+    >`
+      select
+        c.assigned_team_id as company_team_id,
+        arc.owner_id,
+        arc.reviewer_id,
+        arc.reminders_sent
+      from annual_return_cases arc
+      join companies c on c.id = arc.company_id
+      where arc.id = ${id}
+      limit 1
+    `;
+    if (!row) return null;
+    return {
+      companyTeamId: row.company_team_id,
+      ownerId: row.owner_id,
+      reviewerId: row.reviewer_id,
+      remindersSent: row.reminders_sent,
+    };
+  }
+
   async function listCompaniesEligibleForCase(
     filters: { includeFixtures?: boolean; q?: string; teamId?: string; limit?: number } = {},
   ): Promise<EligibleCompanyForCase[]> {
@@ -2042,6 +2077,10 @@ export function createAnnualReturnRepository(
           );
       }
 
+      if (!isAllowedStatusTransition(lockedCase.current_status, nextStatus)) {
+        throw new Error(`Cannot move from ${lockedCase.current_status} to ${nextStatus}.`);
+      }
+
       if (completing) {
         const blockers = await completionBlockerMessagesForLockedCase(
           tx,
@@ -2054,8 +2093,6 @@ export function createAnnualReturnRepository(
         if (blockers.length > 0) {
           throw new Error(`Cannot complete annual return case: ${blockers.join(" ")}`);
         }
-      } else if (!isAllowedStatusTransition(lockedCase.current_status, nextStatus)) {
-        throw new Error(`Cannot move from ${lockedCase.current_status} to ${nextStatus}.`);
       }
 
       const updatedRows = await tx<{ id: string; updated_at: string | Date }[]>`
@@ -2765,11 +2802,7 @@ export function createAnnualReturnRepository(
         -- "milestone" -- mislabelled, and outside the outbox's 90-day redaction.
         idempotency_key,
         id as outbox_id,
-        -- 'dispatch_outcome_unknown' is failStranded saying the provider MAY
-        -- already hold the message. Such a row is 'failed' with its attempts
-        -- spent, so it matched this selector exactly and was retracted as a
-        -- definite non-delivery. It gets its own arm below instead.
-        last_error_code = 'dispatch_outcome_unknown' as outcome_unknown,
+        last_error_code = any(${[...UNKNOWN_DELIVERY_ERROR_CODES]}::text[]) as outcome_unknown,
         status = 'cancelled' and last_error_code in ('stale-superseded','chase_no_longer_applies','company_reminders_paused') as superseded
       from notification_outbox
       where idempotency_key like 'annual-return-reminder:%'
@@ -2778,8 +2811,9 @@ export function createAnnualReturnRepository(
           or (status = 'failed' and attempt_count >= max_attempts)
         )
         -- Already-retracted rows are excluded HERE, not merely skipped inside the
-        -- loop. Nothing about reconciling a row changes it: redactExpired leaves
-        -- idempotency_key alone, so it keeps matching the prefix forever, and
+        -- loop. Nothing about reconciling a row changes it: redaction preserves
+        -- the prefix and case segment while replacing a plaintext recipient, so
+        -- the key keeps matching forever, and
         -- because it is settled its updated_at never moves again -- which puts it
         -- permanently at the front of "order by updated_at asc". Past 200 settled
         -- reminders the window is entirely historical and a reminder that fails
@@ -3124,7 +3158,7 @@ export function createAnnualReturnRepository(
           //
           // One case per company per return year (unique on company_id,
           // return_year), so the case id is the period.
-          idempotencyKey: `annual-return-reminder:${case_.id}:${milestone}:${channel}:${recipient}`,
+          idempotencyKey: `annual-return-reminder:${case_.id}:${milestone}:${channel}:${notificationRecipientKey(recipient)}`,
           payload: {
             reminderActivationId: lockedCase.reminder_activation_id,
             caseId: case_.id,
@@ -3364,35 +3398,46 @@ export function createAnnualReturnRepository(
     // This write is also reached from a GET. Admission must follow the actual
     // effect, rather than relying on the request method to identify mutations.
     await assertApplicationWriteSchema(sql);
-    const rows = await sql<{ id: string }[]>`
-      insert into case_parties (case_id, officer_id, party_type, display_name)
-      select c.id, o.id, o.officer_type, o.name
-      from annual_return_cases c
-      join officers o on o.company_id = c.company_id
-      where c.id = ${caseId}
-        -- Serving officers only. A director who has ceased is not a party to
-        -- this filing, and the register records that with a cessation date.
-        and o.cessation_date is null
-      -- Unconfirmed by construction: confirmed_by and confirmed_at are left
-      -- null, so buildRequirementInstances produces nothing for these until a
-      -- person says they are right.
-      on conflict do nothing
-      returning id
-    `;
-    // An officer who left before anyone confirmed them is no longer a candidate.
-    // Left in place they blocked the return until staff confirmed a departed
-    // person. Unconfirmed rows own no requirements; confirmed ones are kept.
-    await sql`
-      delete from case_parties p
-      using officers o, annual_return_cases c
-      where p.case_id = ${caseId} and o.id = p.officer_id and c.id = p.case_id
-        and o.cessation_date is not null
-        and p.confirmed_by is null and p.confirmed_at is null
-        and c.locked_at is null and c.completed_at is null
-    `;
-    // Cases whose parties were confirmed before the whole checklist was covered.
-    await withTransaction(sql, (tx) => ensureCaseRequirements(tx, caseId));
-    return { created: rows.length };
+    return withTransaction(sql, async (tx) => {
+      const [writableCase] = await tx<{ id: string }[]>`
+        select id from annual_return_cases
+        where id = ${caseId}
+          and locked_at is null
+          and completed_at is null
+          and current_status <> 'Completed'
+        for update
+      `;
+      if (!writableCase) return { created: 0 };
+
+      const rows = await tx<{ id: string }[]>`
+        insert into case_parties (case_id, officer_id, party_type, display_name)
+        select c.id, o.id, o.officer_type, o.name
+        from annual_return_cases c
+        join officers o on o.company_id = c.company_id
+        where c.id = ${caseId}
+          -- Serving officers only. A director who has ceased is not a party to
+          -- this filing, and the register records that with a cessation date.
+          and o.cessation_date is null
+        -- Unconfirmed by construction: confirmed_by and confirmed_at are left
+        -- null, so buildRequirementInstances produces nothing for these until a
+        -- person says they are right.
+        on conflict do nothing
+        returning id
+      `;
+      // An officer who left before anyone confirmed them is no longer a candidate.
+      // Left in place they blocked the return until staff confirmed a departed
+      // person. Unconfirmed rows own no requirements; confirmed ones are kept.
+      await tx`
+        delete from case_parties p
+        using officers o, annual_return_cases c
+        where p.case_id = ${caseId} and o.id = p.officer_id and c.id = p.case_id
+          and o.cessation_date is not null
+          and p.confirmed_by is null and p.confirmed_at is null
+      `;
+      // Cases whose parties were confirmed before the whole checklist was covered.
+      await ensureCaseRequirements(tx, caseId);
+      return { created: rows.length };
+    });
   }
 
   async function listCaseParties(caseId: string): Promise<CasePartyRecord[]> {
@@ -3432,6 +3477,15 @@ export function createAnnualReturnRepository(
     confirmedByUserId: string;
   }): Promise<{ confirmed: boolean; requirementsCreated: number }> {
     return withTransaction(sql, async (tx) => {
+      const [writableCase] = await tx<{ id: string }[]>`
+        select id from annual_return_cases
+        where id = ${input.caseId}
+          and locked_at is null
+          and completed_at is null
+          and current_status <> 'Completed'
+        for update
+      `;
+      if (!writableCase) throw new Error("Completed annual return cases are locked.");
       // Scoped to the case in the UPDATE, so a party id from another case cannot
       // be confirmed by pairing it with a case the actor may see. The check and
       // the write are one statement; nothing can slip between them.
@@ -3465,6 +3519,8 @@ export function createAnnualReturnRepository(
         last_error_code: string | null;
         dispatch_started_attempt: number | null;
         redacted_at: string | null;
+        attempt_count: number;
+        max_attempts: number;
       }[]
     >`
       select
@@ -3472,7 +3528,9 @@ export function createAnnualReturnRepository(
         payload,
         last_error_code,
         dispatch_started_attempt,
-        redacted_at::text as redacted_at
+        redacted_at::text as redacted_at,
+        attempt_count,
+        max_attempts
       from notification_outbox
       where idempotency_key = ${idempotencyKey}
       limit 1
@@ -3485,6 +3543,8 @@ export function createAnnualReturnRepository(
       lastErrorCode: row.last_error_code,
       dispatchStartedAttempt: row.dispatch_started_attempt,
       redactedAt: row.redacted_at,
+      attemptCount: row.attempt_count,
+      maxAttempts: row.max_attempts,
     };
   }
 
@@ -3502,6 +3562,7 @@ export function createAnnualReturnRepository(
     listAllCases,
     boardTotals,
     getCase,
+    getCaseAccess,
     listCompaniesEligibleForCase,
     listAssignableStaff,
     createCase,

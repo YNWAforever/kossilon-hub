@@ -27,6 +27,7 @@ const COUNT_WORDS: Record<number, string> = {
   7: "七",
   8: "八",
   9: "九",
+  10: "十",
 };
 
 describe("operations execution scope copy", () => {

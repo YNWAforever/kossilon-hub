@@ -1,5 +1,6 @@
 import type { DocumentCategory } from "@/features/documents/types";
 import type { NotificationStatus } from "@/features/notifications/types";
+import { isUnknownDeliveryErrorCode } from "@/features/notifications/delivery-outcome";
 import type { AnnualReturnCase } from "./types";
 import { buildReminderDraft } from "./workflow";
 import { shouldChaseClient } from "./outstanding";
@@ -114,11 +115,7 @@ function deliveryStatus(
 ): ProductionFollowUpDraft["status"] {
   const stableKey = stableFollowUpIdempotencyKey(identity);
   const delivery = state.deliveries.find((candidate) => candidate.idempotencyKey === stableKey);
-  if (
-    delivery?.lastErrorCode === "dispatch_outcome_unknown" ||
-    delivery?.lastErrorCode === "woztell_accepted_without_message_id" ||
-    delivery?.dispatchStarted
-  )
+  if (isUnknownDeliveryErrorCode(delivery?.lastErrorCode) || delivery?.dispatchStarted)
     return "unknown";
   if (delivery?.status === "sent") {
     if (delivery.delivery !== "provider" || !delivery.providerMessageId) return "unknown";

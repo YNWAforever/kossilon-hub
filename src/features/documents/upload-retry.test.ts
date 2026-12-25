@@ -310,8 +310,19 @@ function memorySql(existing: object | null = null, savedDocument: object | null 
   const tag = vi.fn(async (parts: TemplateStringsArray, ...values: unknown[]) => {
     const q = parts.join("?").replace(/\s+/g, " ").trim();
     calls.push(q);
-    if (q.startsWith("select company_id from annual_return_cases"))
-      return [{ company_id: companyId }];
+    if (
+      q.startsWith(
+        "select company_id, current_status, locked_at, completed_at from annual_return_cases",
+      )
+    )
+      return [
+        {
+          company_id: companyId,
+          current_status: "Documents pending",
+          locked_at: null,
+          completed_at: null,
+        },
+      ];
     // The fake requirement is bound to no document, so an upload naming it is
     // additive evidence rather than a replacement; the replacement path is
     // covered by the repository integration test and versions unit tests.

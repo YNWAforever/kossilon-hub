@@ -10,6 +10,7 @@ import { lockStaffLifecycleShared } from "@/features/auth/staff-lifecycle";
 import { rankAssignmentCandidates } from "./assignment";
 import { snapshotSla, thresholdFor } from "./sla";
 import { enqueueNotification } from "@/features/notifications/outbox";
+import { currentOperatingProfile } from "@/features/runtime/operating-profile";
 import {
   createAnnualReturnRepository,
   type CaseFilters,
@@ -752,6 +753,9 @@ export function createWorkItemRepository(
     },
     async evaluateEscalations(now = readNow()) {
       const items = await repository.listQueue();
+      const profile = currentOperatingProfile();
+      const alertsAllowed =
+        profile.id === "standard" && profile.allows.outboundClientChannels.includes("email");
       let warnings = 0;
       let breaches = 0;
       for (const candidate of items) {
@@ -815,7 +819,7 @@ export function createWorkItemRepository(
             // notification_outbox_redaction_check forbids a null recipient on a
             // non-redacted row, so with nobody to tell we record the escalation
             // event above and skip the notification rather than failing the write.
-            if (escalationRecipient?.email) {
+            if (alertsAllowed && escalationRecipient?.email) {
               await enqueueNotification(tx, {
                 companyId: item.companyId,
                 workItemId: item.id,

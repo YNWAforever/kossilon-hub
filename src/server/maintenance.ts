@@ -7,6 +7,7 @@ import {
 import type { DispatchSummary } from "@/features/notifications/types";
 import { createDocumentAiAnalyzerForProviderMode } from "@/features/documents/ai-provider";
 import { extractPdfText } from "@/features/documents/text-extraction";
+import { cleanupExpiredUploadObjects } from "@/features/documents/expiry-cleanup";
 // Static, and honest about it. It was a dynamic import, which implied a
 // code-split that cannot happen: analysis-worker below imports ai-provider
 // statically, so the module is already in this graph either way. maintenance.ts
@@ -83,6 +84,10 @@ type MaintenanceServiceSubscriptionRepository = {
 
 type MaintenanceDocumentRepository = {
   expireUploads(now: string): Promise<readonly { objectKey: string }[]>;
+  listPendingUploadObjectDeletions?(
+    limit: number,
+  ): Promise<readonly { id: string; objectKey: string }[]>;
+  markUploadObjectDeleted?(intentId: string, now: string): Promise<void>;
   listStalledQuarantine(now: string, limit?: number): Promise<readonly { id: string }[]>;
   close(): Promise<void>;
 };
@@ -365,10 +370,12 @@ async function runScheduledMaintenancePasses(
         return { stalled: stalled.length };
       },
       cleanupExpiredUploads: async (now) => {
-        const expired = await documents.expireUploads(now);
-        const storage = dependencies.createDocumentStorage();
-        await Promise.all(expired.map((intent) => storage.delete(intent.objectKey)));
-        return { expired: expired.length };
+        const result = await cleanupExpiredUploadObjects(
+          documents,
+          () => dependencies.createDocumentStorage(),
+          now,
+        );
+        return { expired: result.expired };
       },
       failStrandedNotifications: (now) => outbox.failStranded(now),
       redactNotifications: (now) => outbox.redactExpired(now),

@@ -44,6 +44,8 @@ export const SAFE_SCHEDULED_JOBS: readonly MaintenanceJobKind[] = [
   // enablement after a long silence reviewable instead of a mass mailing.
   "runReminderSweeps",
   "dispatchNotifications",
+  "cleanupExpiredUploads",
+  "runDocumentAnalysis",
   // The document lifecycle. Bounded per tick (see DOCUMENT_SCAN_BATCH_LIMIT) and deliberately
   // separate from the reminder sweep: a scan provider timeout must not decide
   // whether a reminder was evaluated, and vice versa.
@@ -196,6 +198,103 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
       await documents.close();
     }
   }
+  if (job === "cleanupExpiredUploads") {
+    const [
+      providerModeModule,
+      runtimeEnvModule,
+      documentsModule,
+      documentServerFnsModule,
+      cleanupModule,
+    ] = await Promise.all([
+      import("./provider-mode"),
+      import("./runtime-env"),
+      import("@/features/documents/repository"),
+      import("@/features/documents/server-fns"),
+      import("@/features/documents/expiry-cleanup"),
+    ]);
+    const repository = documentsModule.createDocumentRepository();
+    try {
+      const providerMode = providerModeModule.currentProviderMode();
+      return await cleanupModule.cleanupExpiredUploadObjects(
+        repository,
+        () =>
+          documentServerFnsModule.createDocumentStorageForProviderMode(
+            providerMode,
+            providerMode === "live" ? runtimeEnvModule.getDocumentsBucketBinding() : undefined,
+          ),
+        now,
+      );
+    } finally {
+      await repository.close();
+    }
+  }
+  if (job === "runDocumentAnalysis") {
+    const [
+      providerModeModule,
+      runtimeEnvModule,
+      documentServerFnsModule,
+      analysisJobsModule,
+      analysisRepositoryModule,
+      analysisWorkerModule,
+      aiProviderModule,
+      textExtractionModule,
+    ] = await Promise.all([
+      import("./provider-mode"),
+      import("./runtime-env"),
+      import("@/features/documents/server-fns"),
+      import("@/features/documents/analysis-jobs"),
+      import("@/features/documents/analysis-repository"),
+      import("@/features/documents/analysis-worker"),
+      import("@/features/documents/ai-provider"),
+      import("@/features/documents/text-extraction"),
+    ]);
+    const providerMode = providerModeModule.currentProviderMode();
+    let storage: ReturnType<typeof documentServerFnsModule.createDocumentStorageForProviderMode>;
+    try {
+      storage = documentServerFnsModule.createDocumentStorageForProviderMode(
+        providerMode,
+        providerMode === "live" ? runtimeEnvModule.getDocumentsBucketBinding() : undefined,
+      );
+    } catch {
+      return {
+        storageConfigured: 0,
+        claimed: 0,
+        analysed: 0,
+        awaitingScan: 0,
+        retried: 0,
+        failed: 0,
+        superseded: 0,
+        providerSkipped: 0,
+      };
+    }
+    const jobs = analysisJobsModule.createDocumentAnalysisJobRepository();
+    const analysis = analysisRepositoryModule.createDocumentAnalysisRepository();
+    try {
+      const analyzer = aiProviderModule.createDocumentAiAnalyzerForProviderMode(providerMode, {
+        config: providerMode === "live" ? runtimeEnvModule.getDocumentAiConfig() : null,
+      });
+      const summary = await analysisWorkerModule.drainDocumentAnalysisJobs(
+        { now, limit: 20 },
+        {
+          jobs,
+          versions: analysis,
+          findings: analysis,
+          storage,
+          analyzer,
+          extractor: {
+            extract: (input) =>
+              textExtractionModule.extractPdfText({ ...input, includePages: true }),
+          },
+          texts: analysis,
+          ocr: null,
+          publish: analysis.publishAnalysis,
+        },
+      );
+      return { ...summary, storageConfigured: 1 };
+    } finally {
+      await Promise.all([jobs.close(), analysis.close()]);
+    }
+  }
   if (job === "dispatchNotifications") {
     const profile = currentOperatingProfile();
     const allowedChannels = profile.allows.outboundClientChannels;
@@ -226,9 +325,12 @@ async function runSafeJob(job: MaintenanceJobKind, now: string): Promise<Record<
       sent: summary.sent,
       retried: summary.retried,
       permanentlyFailed: summary.permanentlyFailed,
+      sentButUnrecorded: summary.sentButUnrecorded,
       staleSuperseded: summary.staleSuperseded ?? 0,
       suppressedRecipient: summary.suppressedRecipient ?? 0,
+      suppressedFixtureOrigin: summary.suppressedFixtureOrigin,
       deferredForSendWindow: summary.deferredForSendWindow ?? 0,
+      cancelledNoLongerApplicable: summary.cancelledNoLongerApplicable ?? 0,
     };
   }
   if (job === "settleNotificationAttempts" || job === "redactNotifications") {

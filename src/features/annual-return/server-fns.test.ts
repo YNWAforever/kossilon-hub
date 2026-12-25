@@ -7,6 +7,7 @@ import {
   assignAnnualReturnCaseOwnerForActor,
   listAnnualReturnCaseFindingsForActor,
   listAnnualReturnCaseHistoryForActor,
+  listAnnualReturnCaseNotesForActor,
   resolveAnnualReturnCaseFindingForActor,
   listAnnualReturnCasePageForActor,
   getAnnualReturnBoardTotalsForActor,
@@ -165,6 +166,29 @@ describe("origin diagnostics server authorization", () => {
     expect(listCasePage).toHaveBeenLastCalledWith({ includeFixtures: true });
     await listAnnualReturnCasePageForActor(actor, {}, { repository: { listCasePage } });
     expect(listCasePage).toHaveBeenLastCalledWith({ includeFixtures: false });
+  });
+});
+
+describe("case subresource authorization", () => {
+  it("uses the lightweight case access lookup instead of hydrating the full case", async () => {
+    const getCase = vi.fn();
+    const getCaseAccess = vi.fn(async () => ({
+      companyTeamId: staffActor.teamId,
+      ownerId: staffId,
+      reviewerId: null,
+      remindersSent: 0,
+    }));
+    const listNotes = vi.fn(async () => []);
+    await expect(
+      listAnnualReturnCaseNotesForActor(
+        staffActor,
+        { caseId },
+        { repository: { getCase, getCaseAccess, listNotes } as unknown as AnnualReturnRepository },
+      ),
+    ).resolves.toEqual([]);
+    expect(getCaseAccess).toHaveBeenCalledWith(caseId);
+    expect(getCase).not.toHaveBeenCalled();
+    expect(listNotes).toHaveBeenCalledWith(caseId);
   });
 });
 

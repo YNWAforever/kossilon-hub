@@ -4,6 +4,7 @@ import { optionalSearch } from "@/lib/optional-search";
 import { assertStaffAccess } from "@/features/auth/authorization";
 import type { AuthenticatedActor } from "@/features/auth/types";
 import type {
+  AnnualReturnCaseAccess,
   AnnualReturnRepository,
   AssignableStaffMember,
   CaseFilters,
@@ -157,6 +158,25 @@ function requireStaffUserId(actor: AuthenticatedActor): string {
   }
 
   return staff.userId;
+}
+
+type AnnualReturnCaseLookup = Pick<AnnualReturnRepository, "getCase"> &
+  Partial<Pick<AnnualReturnRepository, "getCaseAccess">>;
+
+async function loadCaseAccess(
+  repository: AnnualReturnCaseLookup,
+  caseId: string,
+): Promise<AnnualReturnCaseAccess | null> {
+  if (repository.getCaseAccess) return repository.getCaseAccess(caseId);
+  const case_ = await repository.getCase(caseId);
+  return case_
+    ? {
+        companyTeamId: case_.companyTeamId,
+        ownerId: case_.ownerId,
+        reviewerId: case_.reviewerId,
+        remindersSent: case_.remindersSent,
+      }
+    : null;
 }
 
 /**
@@ -339,16 +359,14 @@ export async function listAnnualReturnCasePartiesForActor(
   actor: AuthenticatedActor,
   input: { caseId: string },
   dependencies: {
-    repository: Pick<
-      AnnualReturnRepository,
-      "getCase" | "syncCasePartiesFromOfficers" | "listCaseParties"
-    >;
+    repository: AnnualReturnCaseLookup &
+      Pick<AnnualReturnRepository, "syncCasePartiesFromOfficers" | "listCaseParties">;
   },
 ) {
   requireStaffUserId(actor);
-  const case_ = await dependencies.repository.getCase(input.caseId);
-  if (!case_) throw new Error("Annual return case not found.");
-  assertAnnualReturnCaseVisible(boardActorFrom(actor), case_);
+  const caseAccess = await loadCaseAccess(dependencies.repository, input.caseId);
+  if (!caseAccess) throw new Error("Annual return case not found.");
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), caseAccess);
 
   await dependencies.repository.syncCasePartiesFromOfficers(input.caseId);
   return dependencies.repository.listCaseParties(input.caseId);
@@ -365,13 +383,13 @@ export async function confirmAnnualReturnCasePartyForActor(
   actor: AuthenticatedActor,
   input: { caseId: string; partyId: string },
   dependencies: {
-    repository: Pick<AnnualReturnRepository, "getCase" | "confirmCaseParty">;
+    repository: AnnualReturnCaseLookup & Pick<AnnualReturnRepository, "confirmCaseParty">;
   },
 ) {
   const confirmedByUserId = requireStaffUserId(actor);
-  const case_ = await dependencies.repository.getCase(input.caseId);
-  if (!case_) throw new Error("Annual return case not found.");
-  assertAnnualReturnCaseVisible(boardActorFrom(actor), case_);
+  const caseAccess = await loadCaseAccess(dependencies.repository, input.caseId);
+  if (!caseAccess) throw new Error("Annual return case not found.");
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), caseAccess);
 
   return dependencies.repository.confirmCaseParty({
     caseId: input.caseId,
@@ -384,7 +402,7 @@ export async function listAnnualReturnCaseFindingsForActor(
   actor: AuthenticatedActor,
   input: { caseId: string },
   dependencies: {
-    repository: Pick<AnnualReturnRepository, "getCase">;
+    repository: AnnualReturnCaseLookup;
     analysis: {
       listFindingsForCase(
         caseId: string,
@@ -393,9 +411,9 @@ export async function listAnnualReturnCaseFindingsForActor(
     };
   },
 ) {
-  const case_ = await dependencies.repository.getCase(input.caseId);
-  if (!case_) throw new Error("Annual return case not found.");
-  assertAnnualReturnCaseVisible(boardActorFrom(actor), case_);
+  const caseAccess = await loadCaseAccess(dependencies.repository, input.caseId);
+  if (!caseAccess) throw new Error("Annual return case not found.");
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), caseAccess);
 
   return dependencies.analysis.listFindingsForCase(input.caseId, actor);
 }
@@ -419,7 +437,7 @@ export async function resolveAnnualReturnCaseFindingForActor(
     expectedDocumentVersionId: string;
   },
   dependencies: {
-    repository: Pick<AnnualReturnRepository, "getCase">;
+    repository: AnnualReturnCaseLookup;
     analysis: {
       resolveFinding(input: {
         findingId: string;
@@ -438,9 +456,9 @@ export async function resolveAnnualReturnCaseFindingForActor(
   // attributable to nobody.
   const resolvedByUserId = requireStaffUserId(actor);
 
-  const case_ = await dependencies.repository.getCase(input.caseId);
-  if (!case_) throw new Error("Annual return case not found.");
-  assertAnnualReturnCaseVisible(boardActorFrom(actor), case_);
+  const caseAccess = await loadCaseAccess(dependencies.repository, input.caseId);
+  if (!caseAccess) throw new Error("Annual return case not found.");
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), caseAccess);
 
   const applied = await dependencies.analysis.resolveFinding({
     findingId: input.findingId,
@@ -460,15 +478,15 @@ export async function resolveAnnualReturnCaseFindingForActor(
 export async function listAnnualReturnCaseNotesForActor(
   actor: AuthenticatedActor,
   input: { caseId: string },
-  dependencies: { repository: Pick<AnnualReturnRepository, "getCase" | "listNotes"> },
+  dependencies: { repository: AnnualReturnCaseLookup & Pick<AnnualReturnRepository, "listNotes"> },
 ) {
-  const case_ = await dependencies.repository.getCase(input.caseId);
+  const caseAccess = await loadCaseAccess(dependencies.repository, input.caseId);
 
-  if (!case_) {
+  if (!caseAccess) {
     throw new Error("Annual return case not found.");
   }
 
-  assertAnnualReturnCaseVisible(boardActorFrom(actor), case_);
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), caseAccess);
   return dependencies.repository.listNotes(input.caseId);
 }
 
@@ -476,19 +494,17 @@ export async function listAnnualReturnCaseHistoryForActor(
   actor: AuthenticatedActor,
   input: { caseId: string },
   dependencies: {
-    repository: Pick<
-      AnnualReturnRepository,
-      "getCase" | "listAuditEventsForCase" | "listAssignmentEventsForCase"
-    >;
+    repository: AnnualReturnCaseLookup &
+      Pick<AnnualReturnRepository, "listAuditEventsForCase" | "listAssignmentEventsForCase">;
   },
 ): Promise<CaseHistoryEntry[]> {
-  const case_ = await dependencies.repository.getCase(input.caseId);
+  const caseAccess = await loadCaseAccess(dependencies.repository, input.caseId);
 
-  if (!case_) {
+  if (!caseAccess) {
     throw new Error("Annual return case not found.");
   }
 
-  assertAnnualReturnCaseVisible(boardActorFrom(actor), case_);
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), caseAccess);
 
   const [auditEvents, assignmentEvents] = await Promise.all([
     dependencies.repository.listAuditEventsForCase(input.caseId),
@@ -510,19 +526,19 @@ export async function listAnnualReturnReminderEvidenceForActor(
   actor: AuthenticatedActor,
   input: { caseId: string },
   dependencies: {
-    repository: Pick<AnnualReturnRepository, "getCase" | "listReminderDeliveryEvents">;
+    repository: AnnualReturnCaseLookup & Pick<AnnualReturnRepository, "listReminderDeliveryEvents">;
   },
 ): Promise<{ remindersSent: number; events: ReminderDeliveryEventRow[] }> {
-  const case_ = await dependencies.repository.getCase(input.caseId);
+  const caseAccess = await loadCaseAccess(dependencies.repository, input.caseId);
 
-  if (!case_) {
+  if (!caseAccess) {
     throw new Error("Annual return case not found.");
   }
 
-  assertAnnualReturnCaseVisible(boardActorFrom(actor), case_);
+  assertAnnualReturnCaseVisible(boardActorFrom(actor), caseAccess);
 
   return {
-    remindersSent: case_.remindersSent,
+    remindersSent: caseAccess.remindersSent,
     events: await dependencies.repository.listReminderDeliveryEvents(input.caseId),
   };
 }
@@ -781,6 +797,9 @@ export function assertAnnualReturnStatusActionAllowed(
   current: AnnualReturnCase,
   nextStatus: AnnualReturnStatus,
 ): void {
+  if (!isAllowedStatusTransition(current.currentStatus, nextStatus)) {
+    throw new Error(`Cannot move from ${current.currentStatus} to ${nextStatus}.`);
+  }
   if (nextStatus === "Completed") {
     const blockers = completionBlockers(current);
 
@@ -789,10 +808,6 @@ export function assertAnnualReturnStatusActionAllowed(
     }
 
     return;
-  }
-
-  if (!isAllowedStatusTransition(current.currentStatus, nextStatus)) {
-    throw new Error(`Cannot move from ${current.currentStatus} to ${nextStatus}.`);
   }
 }
 

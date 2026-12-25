@@ -44,10 +44,11 @@ failures. `PASS route-data-mode` and the other local checks must pass.
 
 - Merging to `main` triggers the **Post-deploy smoke** workflow after CI. It waits for
   `/api/version` to report the merge SHA, then checks production and demo entry, SEO, auth-proxy
-  and health endpoints. A schedule runs the same checks every 15 minutes.
+  and health endpoints. A schedule runs the same checks every two hours during the paused pilot.
 - `GET /api/version` — live commit, environment and data mode (no secrets).
-- `GET /api/health` — app + five-minute maintenance tick; `503` when the scheduler never ran,
-  went stale or failed.
+- `GET /api/health` — app + maintenance tick; `503` when the scheduler never ran, went stale or
+  failed, or when the live profile runs on a cadence slower than its five-minute limit. The paused
+  pilot runs the declared hourly maintenance tick; see `docs/runbooks/pilot-operations.md`.
 - Deployment history: [`docs/releases/deployments.json`](docs/releases/deployments.json).
 - How to deploy, verify and roll back: [`docs/runbooks/releases.md`](docs/runbooks/releases.md).
 
@@ -66,8 +67,9 @@ Demo mode is **read-only** by decision: [`docs/adr/0001-demo-mode-is-read-only.m
 
 - Forward-only SQL in `db/migrations/`; never edit a migration that has run.
 - `npm run db:migrate` against any non-local `DATABASE_URL` requires **explicit approval**.
-- The production migration ledger is a 66-row historical release reconciled by receipt; see
-  `docs/runbooks/firm-deployment.md` and `integration-audit/20-production-release-receipt-2026-11-08.md`.
+- Production migration receipts and ledger counts are recorded under `docs/releases/` (most
+  recently `docs/releases/2026-12-22-production-migration-0089-0103.md`); deployment requirements
+  remain in `docs/runbooks/firm-deployment.md`.
 
 ## Project layout
 

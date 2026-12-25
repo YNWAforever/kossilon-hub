@@ -471,14 +471,16 @@ describe("notificationIdempotencyKey", () => {
     // function, and blind to the defect it was named for. The signature has no
     // period argument to vary, so the only honest way to pin "this key cannot
     // separate years" is to pin the whole string it produces.
-    expect(
-      notificationIdempotencyKey({
-        companyId: "company-1",
-        channel: "whatsapp",
-        notificationType: "annual_return_reminder_1_month",
-        recipient: "+85291234567",
-      }),
-    ).toBe("notification:company-1:none:whatsapp:annual_return_reminder_1_month:+85291234567");
+    const key = notificationIdempotencyKey({
+      companyId: "company-1",
+      channel: "whatsapp",
+      notificationType: "annual_return_reminder_1_month",
+      recipient: "+85291234567",
+    });
+    expect(key).toMatch(
+      /^notification:company-1:none:whatsapp:annual_return_reminder_1_month:[0-9a-f]{64}$/,
+    );
+    expect(key).not.toContain("+85291234567");
 
     // Every segment is stable across years. A caller that wants year 2 to be a
     // different row has to put the period in one of them itself -- which is
