@@ -40,13 +40,14 @@ gate model. Take a fresh baseline rather than copying a prior receipt.
 
 ## Preflight baseline — 25 December 2026
 
-Captured read-only at about `2026-12-25T11:27Z`. This record does not authorize
-the pilot, change production controls, or satisfy the authorization gates below.
-Re-capture every value immediately before any future execution window.
+Refreshed read-only on 25 December 2026 after the 14:00 UTC scheduled tick.
+This record does not authorize the pilot, change production controls, or satisfy
+the authorization gates below. Re-capture every value immediately before any
+future execution window.
 
 | Item                      | Observed value                                                                                                                    |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Production and demo SHA   | `5671d12821ca7abb8594a3f2cd5a94b14b296d65`                                                                                        |
+| Production and demo SHA   | `053175791c0369913da01f150dbe3e539972952e`                                                                                        |
 | Attestation               | `vercel-git-and-build`                                                                                                            |
 | Production identity       | `environment=production`, `dataMode=production`                                                                                   |
 | Demo identity             | `dataMode=demo`                                                                                                                   |
@@ -56,15 +57,15 @@ Re-capture every value immediately before any future execution window.
 | Configured capabilities   | firm, database, auth, document storage, email, scheduler                                                                          |
 | Unconfigured capabilities | WhatsApp and document scanner                                                                                                     |
 | Health                    | HTTP 200; scheduler running, platform-verified, maintenance healthy                                                               |
-| Last scheduled tick       | `2026-12-25T11:00:38.772Z` on `5671d128`; 10 of 10 jobs succeeded                                                                 |
+| Last scheduled tick       | `2026-12-25T14:00:34.249Z` on `05317579`; 10 of 10 jobs succeeded                                                                 |
 | Paused job outcomes       | reminder sweep, notification dispatch and document pipeline reported `policyBlocked`                                              |
 | Schema ledger             | 89 entries, including `0104_upload_object_cleanup.sql` and `0105_document_maintenance_jobs.sql`                                   |
 | Safety counters           | 0 active company reminders; 0 queued or processing outbox rows; 0 unknown deliveries; 0 upload intents; 0 scan jobs               |
 | Outbox                    | 4 rows remain `cancelled` / `stale-superseded`                                                                                    |
 | Document analysis         | 14 jobs remain `pending` / `awaiting-scan-verdict` with attempt count 0                                                           |
 | Filing locks              | 0 completed cases without a lock; 0 open cases with a lock                                                                        |
-| Rollback candidate        | previous READY production SHA `ade53ebf870d0863f1d7f7fa3e8e837a758c5372`; read-only rehearsal passed with no alias switch         |
-| Release checks            | main CI and post-deploy smoke for `5671d128` succeeded                                                                            |
+| Rollback candidate        | previous READY production SHA `b3ff64bd9b8d6fad239ba9e0b92956979f0d7ddc`; read-only rehearsal passed with no alias switch         |
+| Release checks            | main CI and post-deploy smoke for `05317579` succeeded                                                                            |
 | Open alert                | ops-alert issue #244 remains open from 19 December 2026 and needs review before any execution window                              |
 
 No client names, addresses, tokens, file contents or provider payloads are
@@ -72,16 +73,16 @@ recorded here.
 
 ## Remaining authorization gates
 
-None of the gates below is closed by this preflight. The technical readings in
-the baseline are evidence only.
+All five gates still require human input. The technical readings in the
+refreshed baseline are evidence only and do not close a gate.
 
-| Gate                                       | Status              | Still required                                                                                                                                                                            |
-| ------------------------------------------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| G0 — Plan adopted                          | Open                | Record plan review, named sponsor, operator, reviewer, incident/rollback owner and protected evidence location.                                                                           |
-| G1 — One-firm scope frozen                 | Open                | Nominate exactly one firm, company, return year and filing, plus approved accounts, recipients, scanner scope and observation end time.                                                   |
-| G2 — Production baseline and control proof | Partially evidenced | Technical baseline and rollback rehearsal are captured. Still required: approved release identity, nomination record, and any single-capability exception with its revert action.         |
-| G3 — Provider and recovery readiness       | Open                | Name any approved sender/recipient, upload or scanner path, retention rule and isolated restore target. Communication, upload and scan steps stay out of scope until separately approved. |
-| G4 — Time-boxed execution authorization    | Open                | Written approval naming the firm, filing, people, actions, windows, start/end time and stop authority.                                                                                    |
+| Gate                                       | Status                      | Human input still required                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| G0 — Plan adopted                          | Open                        | Plan review outcome and approval reference; named sponsor, release/control owner, operator, reviewer, incident/rollback owner, provider/storage and data protection/support contacts; protected evidence location; selected capability windows or explicit none.                                                                    |
+| G1 — One-firm scope frozen                 | Open                        | Nomination of exactly one firm, company, return year and filing; company/requirement details; approved staff and client accounts; sender/recipients or out-of-scope decision; scanner scope or out-of-scope decision; observation window and data-boundary attestation.                                                             |
+| G2 — Production baseline and control proof | Technical evidence captured | Release/control owner approval of the refreshed baseline and rollback target; rollback owner acceptance; nomination record link; ops-alert #244 disposition; named no-exception approval or exact temporary exception approvals with start/end and revert owner.                                                                    |
+| G3 — Provider and recovery readiness       | Open                        | Approved sender/recipient and delivery reconciliation or out-of-scope decision; client link/invitation scope; upload storage, retention and checksum rules; scanner provider/validation or out-of-scope decision; isolated recovery target and owner where a document is in scope; approved access, retention and support contacts. |
+| G4 — Time-boxed execution authorization    | Open                        | Written approval ID naming the firm, filing, people, authorized actions and capability windows, start/end times, stop/revert authority, rollback acknowledgement, privacy attestation, revocation/closure owner and required sign-offs.                                                                                             |
 
 The pilot cannot start until G0–G4 are recorded. Automatic reminders, client
 messaging, uploads and scan release stay paused.
