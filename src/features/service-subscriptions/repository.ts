@@ -382,7 +382,7 @@ export function createServiceSubscriptionRepository(
         }
         if (!locked.activation_id) return "skipped" as const;
         const { channel, recipient } = target;
-        const key = `service-subscription-reminder:${candidate.id}:${subscription.renewalDate}:${milestone}:${channel}:${notificationRecipientKey(recipient)}`;
+        const key = `service-subscription-reminder:${candidate.id}:${subscription.renewalDate}:${milestone}:${channel}:${await notificationRecipientKey(recipient)}`;
         const notification = {
           companyId: locked.company_id,
           channel,

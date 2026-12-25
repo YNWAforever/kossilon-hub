@@ -244,7 +244,7 @@ describe.skipIf(!databaseUrl)("stabilization audit regressions", () => {
           channel: "whatsapp",
           notificationType: "annual_return_reminder_1_month",
           recipient: "+85290000001",
-          idempotencyKey: `annual-return-reminder:${filing.id}:1_month:whatsapp:${notificationRecipientKey("+85290000001")}`,
+          idempotencyKey: `annual-return-reminder:${filing.id}:1_month:whatsapp:${await notificationRecipientKey("+85290000001")}`,
           payload: { caseId: filing.id, milestone: "1_month", whatsappMessageId: "wa-unknown" },
         });
         await tx`

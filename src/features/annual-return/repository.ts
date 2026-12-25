@@ -3158,7 +3158,7 @@ export function createAnnualReturnRepository(
           //
           // One case per company per return year (unique on company_id,
           // return_year), so the case id is the period.
-          idempotencyKey: `annual-return-reminder:${case_.id}:${milestone}:${channel}:${notificationRecipientKey(recipient)}`,
+          idempotencyKey: `annual-return-reminder:${case_.id}:${milestone}:${channel}:${await notificationRecipientKey(recipient)}`,
           payload: {
             reminderActivationId: lockedCase.reminder_activation_id,
             caseId: case_.id,

@@ -1,5 +1,4 @@
 import type postgres from "postgres";
-import { createHash } from "node:crypto";
 
 import {
   createSqlClient,
@@ -20,6 +19,7 @@ import {
   isAutomaticReminderNotification,
 } from "@/features/runtime/operating-profile";
 import { CLIENT_SEND_WINDOW_EXEMPT_LIKE } from "./send-window";
+import { sha256Hex } from "@/lib/sha256";
 
 type QueryClient = SqlClient | postgres.TransactionSql;
 
@@ -149,41 +149,44 @@ export function nextRetryAt(attempt: number, now: string): string {
  * Idempotency keys must distinguish recipients without retaining their email
  * address or phone number after the outbox row is redacted.
  */
-export function notificationRecipientKey(recipient: string | null | undefined): string {
+export async function notificationRecipientKey(
+  recipient: string | null | undefined,
+): Promise<string> {
   if (recipient === null || recipient === undefined) return "none";
-  return createHash("sha256").update(recipient).digest("hex");
+  return sha256Hex(recipient);
 }
 
 /**
  * Replaces a legacy plaintext recipient embedded in an existing key while
  * preserving the surrounding key shape and any replay lookup contract.
  */
-export function redactNotificationIdempotencyKey(
+export async function redactNotificationIdempotencyKey(
   key: string,
   recipient: string | null,
   rowId: string,
-): string {
+): Promise<string> {
   if (!recipient) return key;
   const segments = key.split(":");
   if (!segments.includes(recipient)) return key;
-  const replacement = createHash("sha256").update(`${recipient}\u0000${rowId}`).digest("hex");
-  return segments.map((segment) => (segment === recipient ? replacement : segment)).join(":");
+  return sha256Hex(`${recipient}\u0000${rowId}`).then((replacement) =>
+    segments.map((segment) => (segment === recipient ? replacement : segment)).join(":"),
+  );
 }
 
-export function notificationIdempotencyKey(input: {
+export async function notificationIdempotencyKey(input: {
   companyId: string;
   workItemId?: string | null;
   channel: string;
   notificationType: string;
   recipient?: string | null;
-}): string {
+}): Promise<string> {
   return [
     "notification",
     input.companyId,
     input.workItemId ?? "none",
     input.channel,
     input.notificationType,
-    notificationRecipientKey(input.recipient),
+    await notificationRecipientKey(input.recipient),
   ].join(":");
 }
 
@@ -229,13 +232,13 @@ export async function enqueueNotification(
   }
   const idempotencyKey =
     input.idempotencyKey ??
-    notificationIdempotencyKey({
+    (await notificationIdempotencyKey({
       companyId: input.companyId,
       workItemId: input.workItemId,
       channel: input.channel,
       notificationType: input.notificationType,
       recipient: input.recipient,
-    });
+    }));
   const rows = await client<NotificationRow[]>`
     insert into notification_outbox (
       work_item_id, company_id, channel, notification_type, idempotency_key,
@@ -843,7 +846,7 @@ export function createNotificationOutboxRepository(
                 provider_message_id = null,
                 last_error_code = null,
                 last_error_message = null,
-                idempotency_key = ${redactNotificationIdempotencyKey(row.idempotency_key, row.recipient, row.id)},
+                idempotency_key = ${await redactNotificationIdempotencyKey(row.idempotency_key, row.recipient, row.id)},
                 updated_at = now()
             where id = ${row.id}
           `;

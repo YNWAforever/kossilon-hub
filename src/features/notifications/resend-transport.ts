@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
-
 import type { ResendConfig } from "@/server/runtime-env";
 import { PRODUCT_NAME } from "@/lib/brand";
+import { sha256Hex } from "@/lib/sha256";
 import { notificationPayload, type NotificationTransport } from "./types";
 
 export function createResendNotificationTransport(
@@ -19,7 +18,7 @@ export function createResendNotificationTransport(
       if (!body) throw new Error("Email notification is missing a message body.");
       const subject =
         typeof payload.subject === "string" ? payload.subject : `${PRODUCT_NAME} notification`;
-      const idempotencyKey = createHash("sha256").update(notification.idempotencyKey).digest("hex");
+      const idempotencyKey = await sha256Hex(notification.idempotencyKey);
 
       const response = await fetchImpl("https://api.resend.com/emails", {
         method: "POST",
