@@ -40,14 +40,14 @@ gate model. Take a fresh baseline rather than copying a prior receipt.
 
 ## Preflight baseline — 25 December 2026
 
-Refreshed read-only on 25 December 2026 after the 14:00 UTC scheduled tick.
+Refreshed read-only on 25 December 2026 after the 15:00 UTC scheduled tick.
 This record does not authorize the pilot, change production controls, or satisfy
 the authorization gates below. Re-capture every value immediately before any
 future execution window.
 
 | Item                      | Observed value                                                                                                                    |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Production and demo SHA   | `053175791c0369913da01f150dbe3e539972952e`                                                                                        |
+| Production and demo SHA   | `b00489680b54d209fda4f90ed7280382f42641b2`                                                                                        |
 | Attestation               | `vercel-git-and-build`                                                                                                            |
 | Production identity       | `environment=production`, `dataMode=production`                                                                                   |
 | Demo identity             | `dataMode=demo`                                                                                                                   |
@@ -57,15 +57,15 @@ future execution window.
 | Configured capabilities   | firm, database, auth, document storage, email, scheduler                                                                          |
 | Unconfigured capabilities | WhatsApp and document scanner                                                                                                     |
 | Health                    | HTTP 200; scheduler running, platform-verified, maintenance healthy                                                               |
-| Last scheduled tick       | `2026-12-25T14:00:34.249Z` on `05317579`; 10 of 10 jobs succeeded                                                                 |
+| Last scheduled tick       | `2026-12-25T15:00:34.410Z` on `b0048968`; 10 of 10 jobs succeeded                                                                 |
 | Paused job outcomes       | reminder sweep, notification dispatch and document pipeline reported `policyBlocked`                                              |
 | Schema ledger             | 89 entries, including `0104_upload_object_cleanup.sql` and `0105_document_maintenance_jobs.sql`                                   |
 | Safety counters           | 0 active company reminders; 0 queued or processing outbox rows; 0 unknown deliveries; 0 upload intents; 0 scan jobs               |
 | Outbox                    | 4 rows remain `cancelled` / `stale-superseded`                                                                                    |
 | Document analysis         | 14 jobs remain `pending` / `awaiting-scan-verdict` with attempt count 0                                                           |
 | Filing locks              | 0 completed cases without a lock; 0 open cases with a lock                                                                        |
-| Rollback candidate        | previous READY production SHA `b3ff64bd9b8d6fad239ba9e0b92956979f0d7ddc`; read-only rehearsal passed with no alias switch         |
-| Release checks            | main CI and post-deploy smoke for `05317579` succeeded                                                                            |
+| Rollback candidate        | previous READY production SHA `053175791c0369913da01f150dbe3e539972952e`; read-only rehearsal passed with no alias switch         |
+| Release checks            | main CI and post-deploy smoke for `b0048968` succeeded                                                                            |
 | Open alert                | ops-alert issue #244 remains open from 19 December 2026 and needs review before any execution window                              |
 
 No client names, addresses, tokens, file contents or provider payloads are
