@@ -84,6 +84,8 @@ For the pilot-control changes, rehearse migrations `0089` through `0092` on an i
 
 For a controlled first-firm rollout, use the [controlled pilot release runbook](./controlled-pilot-release.md) and its fail-closed release gate. It records the current no-go state and keeps PR #260 in draft until the candidate, migration/rollback rehearsal, compatible shadow deployment and first-firm approval are separately completed.
 
+The [controlled single-firm filing pilot plan](./controlled-single-firm-filing-pilot.md) is a draft planning artifact and acceptance checklist for a possible first-firm exercise. It does not authorize activation or change production controls.
+
 ## Failure modes and what to do
 
 | Symptom                                      | Meaning                                 | Action                                                                             |
