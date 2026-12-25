@@ -211,6 +211,236 @@ scope, owner and timestamp for each gate that applies.
 - Production configuration is changed only by the release process, not by this
   plan and not by the named operator working alone.
 
+## Authorization intake template
+
+Copy this blank template into the approved protected operator record and fill it
+there. Do not commit a completed copy to this repository or paste secrets,
+recipient addresses, tokens, file contents or client-identifying data into Git,
+tickets or chat. A blank required field, unchecked mandatory box, missing
+approval reference or unexplained baseline difference leaves the corresponding
+gate open. Mark a conditional item not applicable only with a named reason and
+approval reference.
+
+### Intake header
+
+- Intake format version: `v1`
+- Plan reviewed: `docs/runbooks/controlled-single-firm-filing-pilot.md` at commit `__________`
+- Completed by: `__________`
+- Completed at (UTC): `__________`
+- Protected evidence location and access owner: `__________`
+- Intake status: `[ ] Draft  [ ] Ready for review  [ ] Approved  [ ] Rejected`
+
+### Gate summary
+
+| Gate                               | Status (Open / Partial / Closed) | Approval or record reference | Reviewed by  | Reviewed at (UTC) |
+| ---------------------------------- | -------------------------------- | ---------------------------- | ------------ | ----------------- |
+| G0 — Plan adopted                  | `__________`                     | `__________`                 | `__________` | `__________`      |
+| G1 — One-firm scope frozen         | `__________`                     | `__________`                 | `__________` | `__________`      |
+| G2 — Baseline and control proof    | `__________`                     | `__________`                 | `__________` | `__________`      |
+| G3 — Provider and recovery ready   | `__________`                     | `__________`                 | `__________` | `__________`      |
+| G4 — Time-boxed execution approved | `__________`                     | `__________`                 | `__________` | `__________`      |
+
+### G0 — Plan adopted
+
+- Plan reviewer: `__________`
+- Review timestamp (UTC): `__________`
+- Review outcome and conditions: `__________`
+- Rules reviewed: `[ ] releases.md  [ ] pilot-launch.md  [ ] document-quarantine.md`
+- Pilot sponsor: `__________`
+- Release / control owner: `__________`
+- Primary operator: `__________`
+- Independent reviewer: `__________`
+- Incident / rollback owner: `__________`
+- Provider / storage owner: `__________`
+- Data protection / support contact: `__________`
+- Protected evidence location confirmed: `[ ] Yes`
+- Draft filing reference: `__________`
+- Capability windows selected:
+  - [ ] None
+  - [ ] Client communication
+  - [ ] Client link or staff invitation
+  - [ ] Document upload
+  - [ ] Scanner release
+- Approval reference, approver and timestamp (UTC): `__________`
+- G0 decision: `[ ] Closed  [ ] Open`
+
+### G1 — One-firm scope frozen
+
+- Firm legal/display name: `__________`
+- `FIRM_ID` slug and workspace/tenant identifier: `__________`
+- Company UUID and display name: `__________`
+- Registration identifiers, protected record only: `__________`
+- Annual-return case UUID and return year: `__________`
+- Made-up date, filing due date and current status: `__________`
+- Assigned company owner ID and team ID: `__________`
+- Checklist requirement IDs, due dates and current states: `__________`
+- Approved staff user IDs and roles: `__________`
+- Primary operator user ID and role: `__________`
+- Independent reviewer user ID and role: `__________`
+- Reviewer separation exception, if any: `__________`
+- Client account ID, or `[ ] Client access out of scope`: `__________`
+- Sender and recipient references, or `[ ] Communication out of scope`: `__________`
+- Scanner/provider scope, or `[ ] Scanning out of scope`: `__________`
+- Observation start and end timestamps, time zone and checkpoints: `__________`
+- Data boundary attestation: `[ ] Only the nominated firm, company, filing and approved accounts are included`
+- Approval reference, approver and timestamp (UTC): `__________`
+- G1 decision: `[ ] Closed  [ ] Open`
+
+### G2 — Production baseline and control proof
+
+- Baseline captured by and at (UTC): `__________`
+- Production `/api/version`: SHA `__________`; environment `__________`;
+  data mode `__________`; attestation `__________`; deployment ID `__________`
+- Demo `/api/version`: SHA `__________`; data mode `__________`; attestation `__________`
+- Control-state SHA-256: `__________`
+- `/api/capabilities`: profile `__________`; validity `__________`;
+  outbound channels `__________`; automatic sweeps `__________`;
+  upload intake `__________`; scan release `__________`
+- Emergency pause states: `__________`
+- `/api/health`: HTTP status `__________`; `ok` `__________`; scheduler
+  running/evidence/last tick `__________`; maintenance state `__________`
+- Schema ledger: entry count `__________`; latest migration IDs `__________`
+- Safety counters: active company reminders `__________`; queued/processing
+  outbox `__________`; unknown deliveries `__________`; upload intents
+  `__________`; unfinished/exhausted analysis jobs `__________`; unfinished scan
+  jobs `__________`
+- Known non-zero baseline rows and approved disposition: `__________`
+- Ops-alert review: issue/reference `__________`; reviewer `__________`;
+  disposition `__________`; evidence `__________`
+- Rollback candidate deployment ID and SHA: `__________`
+- Read-only rollback rehearsal time, result and reference: `__________`
+- Rollback owner acceptance: `__________`
+
+Repeat the block below for every planned temporary capability exception. Write
+`none` and record a named no-exception approval if every control stays paused.
+
+- Exact setting or variable: `__________`
+- Capability and approved target/scope: `__________`
+- Current value: `__________`
+- Temporary value: `__________`
+- Approval reference and approver: `__________`
+- Start and end (UTC): `__________`
+- Revert action and reverting owner: `__________`
+- Restored at (UTC) and verification reference: `__________`
+
+- Pre-window baseline check by and at (UTC): `__________`
+- Observed control-state SHA-256: `__________`
+- Observed hash matches approved baseline: `[ ] Yes  [ ] No — explanation and approval: __________`
+- Immediate pre-window safety counter recheck reference: `__________`
+- Approval reference, approver and timestamp (UTC): `__________`
+- G2 decision: `[ ] Closed  [ ] Open`
+
+### G3 — Provider and recovery readiness
+
+Complete every applicable block. An out-of-scope selection needs the named
+approver and reason from G0/G4.
+
+#### Client communication
+
+- Scope: `[ ] In scope  [ ] Out of scope — reason/approver: __________`
+- Channel and mode (application or approved manual process): `__________`
+- Approved sender identity/reference: `__________`
+- Approved recipient references: `__________`
+- Permitted message/link type and wording scope: `__________`
+- Provider owner, send limit and suppression/quota check: `__________`
+- Receipt reconciliation method and owner: `__________`
+- Unknown/duplicate handling owner: `__________`
+- Approval reference: `__________`
+
+#### Client access and link/invitation
+
+- Scope: `[ ] In scope  [ ] Out of scope — reason/approver: __________`
+- Approved client account or invitation reference: `__________`
+- Link/invitation type, single-use rule and expiry: `__________`
+- Permitted company, return year and filing: `__________`
+- Creation and revocation owner: `__________`
+- Approval reference: `__________`
+
+#### Upload and storage
+
+- Scope: `[ ] In scope  [ ] Out of scope — reason/approver: __________`
+- Approved bucket/namespace and storage owner: `__________`
+- Authorized uploader reference: `__________`
+- Target checklist requirement ID: `__________`
+- Allowed content types, maximum bytes and checksum requirements: `__________`
+- Quarantine retention, deletion and hold rule: `__________`
+- Approval reference: `__________`
+
+#### Scanner
+
+- Scope: `[ ] In scope  [ ] Out of scope — reason/approver: __________`
+- Approved provider identity and version: `__________`
+- Processing region, terms and retention: `__________`
+- Validation references for clean and rejected verdicts: `__________`
+- Provider owner and failure/timeout stop response: `__________`
+- Approval reference: `__________`
+
+#### Isolated recovery
+
+- Scope: `[ ] In scope  [ ] Not applicable — no document accepted, approver/reason: __________`
+- Named isolated database target: `__________`
+- Named isolated object-storage target: `__________`
+- Source capture/archive reference: `__________`
+- Isolated-target confirmation (`isolated: true`) and verifier: `__________`
+- Recovery owner and checksum/version comparison method: `__________`
+- Recovery evidence reference: `__________`
+
+#### Data policy and out-of-scope attestations
+
+- Retention duration, approved access and hold/disposal rule: `__________`
+- Support contact and escalation reference: `__________`
+- `[ ] Automatic reminder sweeps remain off`
+- `[ ] Broad client messaging and WhatsApp remain off`
+- `[ ] Live card payments remain off`
+- `[ ] Second firm, other companies and unapproved clients remain excluded`
+- `[ ] Production configuration changes are limited to the approved G2 exceptions`
+- Approval reference, approver and timestamp (UTC): `__________`
+- G3 decision: `[ ] Closed  [ ] Open`
+
+### G4 — Time-boxed execution authorization
+
+- Approval ID and issuing authority: `__________`
+- Approval issued at (UTC) and expires at (UTC): `__________`
+- Approved firm, company, filing and G1 record reference: `__________`
+- Authorized people and role references: `__________`
+
+Repeat the block below for each authorized action window.
+
+- Step/action and capability gate: `__________`
+- Named operator and required approver: `__________`
+- Start and end (UTC): `__________`
+- Exact capability/window approval reference: `__________`
+- Stop/revert owner and escalation contact reference: `__________`
+
+- Observation checkpoints and end time (UTC): `__________`
+- Primary stop authority and backup: `__________`
+- Emergency-pause invocation owner: `__________`
+- Rollback owner, target deployment and acknowledgement: `__________`
+- `[ ] Automatic reminder sweeps remain off`
+- `[ ] Broad client messaging and WhatsApp remain off`
+- `[ ] Live card payments remain off`
+- `[ ] No second firm, other company, unapproved client or unlisted production change is authorized`
+- `[ ] All evidence stays in the protected location; no secrets or personal data enter Git, tickets or chat`
+- Revocation/closure owner, method and planned close time (UTC): `__________`
+
+| Role                      | Named approver/reference | Decision (Approve / Reject) | Timestamp (UTC) | Approval reference |
+| ------------------------- | ------------------------ | --------------------------- | --------------- | ------------------ |
+| Firm sponsor              | `__________`             | `__________`                | `__________`    | `__________`       |
+| Release / control owner   | `__________`             | `__________`                | `__________`    | `__________`       |
+| Incident / rollback owner | `__________`             | `__________`                | `__________`    | `__________`       |
+| Provider / storage owner  | `__________`             | `__________`                | `__________`    | `__________`       |
+| Data protection / support | `__________`             | `__________`                | `__________`    | `__________`       |
+
+- Approval reference, timestamp (UTC) and any conditions: `__________`
+- G4 decision: `[ ] Closed  [ ] Open`
+
+### Closure record
+
+- Remaining conditions or follow-ups: `__________`
+- Evidence bundle reference: `__________`
+- Gate summary updated by and at (UTC): `__________`
+- Final gate review outcome: `[ ] Pass  [ ] Revise  [ ] Stop`
+
 ## Execution plan
 
 ### 1. Preflight and freeze
