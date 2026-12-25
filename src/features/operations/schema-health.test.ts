@@ -53,6 +53,7 @@ describe("EXPECTED_MIGRATIONS tracks db/migrations", () => {
     "0102_dispute_won_restores_balance.sql",
     "0103_checkout_after_reversal.sql",
     "0104_upload_object_cleanup.sql",
+    "0105_document_maintenance_jobs.sql",
   ])("keeps %s rollout-optional until its feature is enabled", (id) => {
     expect(ROLLOUT_OPTIONAL_MIGRATIONS).toContain(id);
     const before = ledger(EXPECTED_MIGRATIONS.filter((name) => name !== id));
@@ -250,6 +251,7 @@ describe("reviewed historical lineage", () => {
     "0102_dispute_won_restores_balance.sql",
     "0103_checkout_after_reversal.sql",
     "0104_upload_object_cleanup.sql",
+    "0105_document_maintenance_jobs.sql",
   ]);
   const receipt = {
     id: HISTORICAL_RELEASE_RECEIPT.id,

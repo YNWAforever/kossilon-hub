@@ -1946,15 +1946,16 @@ create index if not exists notification_outbox_dispatch_marker_idx
 create table if not exists maintenance_job_runs (
   id uuid primary key default gen_random_uuid(),
   scheduled_for timestamptz not null,
-  -- Union of both lineages plus the proactive jobs. A fresh database never had
-  -- the three historical kinds and production always did; 0085 converges them on
-  -- this list rather than narrowing production, which would fail on any row that
-  -- already recorded one of them.
+  -- Union of both lineages plus the proactive and document maintenance jobs.
+  -- A fresh database never had the three historical kinds and production always
+  -- did; 0085 and 0105 widen this list rather than narrowing production, which
+  -- would fail on any row that already recorded one of them.
   job_kind text not null check (job_kind in (
     'evaluateEscalations','settleNotificationAttempts','redactNotifications',
     'escalateStalledQuarantine','runBulkOperations','drainInboundMediaDownloads',
     'runNarImportStageJobs','runBulkAssignments',
-    'runReminderSweeps','dispatchNotifications','runDocumentPipeline'
+    'runReminderSweeps','dispatchNotifications','runDocumentPipeline',
+    'cleanupExpiredUploads','runDocumentAnalysis'
   )),
   trigger_source text not null check (trigger_source in ('scheduled','manual')),
   run_id text not null,
